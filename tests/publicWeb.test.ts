@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classifyUrlAddressSpace, redactSecrets } from "../src/core/collector.js";
 import {
+  LOW_NEIGHBOR_COPY_EN,
+  LOW_NEIGHBOR_COPY_ZH,
+  getLowNeighborNotice,
+} from "../src/core/i18n.js";
+import {
   clearCustomBaselines,
   deleteBaseline,
   getDemos,
@@ -297,6 +302,36 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
 
     expect(finalPayload).not.toBeNull();
     expect(finalPayload!.report.verdict).toBe("mismatch");
+    expect(finalPayload!.report.attributionGate?.policy).toBe("abg-core");
+    expect(finalPayload!.report.attributionGate?.mode).toBe("quick");
+    expect(finalPayload!.report.attributionGate?.modeCutoff).toBe(74);
+    expect(finalPayload!.report.attributionGate?.passed).toBe(false);
+    expect(finalPayload!.report.attributionGate?.reason).toBe("below_cutoff");
+    expect(finalPayload!.report.topCandidates.length).toBe(10);
+    expect(finalPayload!.report.headline).toContain(LOW_NEIGHBOR_COPY_ZH);
+    expect(finalPayload!.report.summary).toContain("74");
+    expect(
+      getLowNeighborNotice(finalPayload!.report.topCandidates, "zh-CN", {
+        verdict: finalPayload!.report.verdict,
+        attributionGate: finalPayload!.report.attributionGate,
+      })
+    ).toBe(`Top-10 最近邻均低于 74 分：${LOW_NEIGHBOR_COPY_ZH}。`);
+    expect(
+      getLowNeighborNotice(finalPayload!.report.topCandidates, "en-US", {
+        verdict: finalPayload!.report.verdict,
+        attributionGate: {
+          policy: "abg-core",
+          mode: "deep",
+          modeCutoff: 84,
+          passed: false,
+          reason: "excess_dispersion",
+          refMedianN: 6,
+          top1ScoreU: 88,
+          gap12: 6,
+          excessDispersion: 0.142,
+        },
+      })
+    ).toBe(`Elevated within-cell dispersion (Δ=0.142 > 0.080): ${LOW_NEIGHBOR_COPY_EN}.`);
     expect(Object.keys(finalPayload!.queryPointsByCell).length).toBeGreaterThan(0);
 
     // Re-localize to English without re-probing
@@ -309,6 +344,51 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     });
     expect(relocalized.report.locale).toBe("en-US");
     expect(relocalized.report.verdict).toBe("mismatch");
+    expect(relocalized.report.headline).toContain(LOW_NEIGHBOR_COPY_EN);
+    expect(relocalized.report.summary).toContain("below 74");
+
+    // Offline Downgrade demo uses neutral same-family substitution copy (not "降级"/"downgraded") and passes ABG-Core quick gate
+    let downgradePayload: AuditResultPayload | null = null;
+    await runDemoStream(
+      { scenarioId: "downgrade", stage: 1, instant: true, locale: "en-US" },
+      {
+        onResult: (res) => {
+          downgradePayload = res;
+        },
+      }
+    );
+    expect(downgradePayload!.report.sameFamilyDowngrade).toBe(true);
+    expect(downgradePayload!.report.attributionConfirmed).toBe(true);
+    expect(downgradePayload!.report.attributionGate?.mode).toBe("quick");
+    expect(downgradePayload!.report.attributionGate?.passed).toBe(true);
+    expect(downgradePayload!.report.attributionGate?.reason).toBe("mode_cutoff");
+    expect(downgradePayload!.report.headline).toContain("Likely substituted with same-family");
+    expect(downgradePayload!.report.headline).not.toContain("downgraded");
+
+    // Injected system prompt & bimodal upstream telemetry detection in web engine
+    const mixedReport = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "openai/gpt-6-luna",
+      stageUsed: "stage1",
+      locale: "zh-CN",
+      samples: finalPayload!.samples.slice(0, 10).map((s, idx) => ({
+        ...s,
+        protocol: "openai-responses",
+        reported_model: "gpt-6-luna",
+        response_id:
+          idx < 8
+            ? `resp_05630edce42f2e22016b0efa5df51887d1ab210d7d2bb93e3${idx}`
+            : `resp_bc95b4c752bf49e6288bb30d95ebc53826085e5263dbcb1${idx}`,
+        usage: {
+          input_tokens: idx < 8 ? 4530 : 79,
+          output_tokens: 8,
+          reasoning_tokens: 0,
+          cached_tokens: idx < 8 ? 4308 : 0,
+        },
+      })),
+    });
+    expect(mixedReport.report.anomalies.some((a) => a.code === "injected_system_prompt")).toBe(true);
+    expect(mixedReport.report.anomalies.some((a) => a.code === "mixed_upstream_telemetry")).toBe(true);
   });
 
   it("runs live audit via Edge Relay (/api/probe) and A/B compare via Browser Direct", async () => {
