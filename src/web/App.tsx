@@ -20,8 +20,10 @@ import {
   LibraryInspectorDialog,
   SettingsDialog,
 } from "./components/Dialogs.js";
+import { EasyWizardView } from "./components/EasyWizardView.js";
 import { Header } from "./components/Header.js";
 import { LibraryView } from "./components/LibraryView.js";
+import type { EasyInjectedAudit, EasyInjectedCompare } from "./easy/types.js";
 import { getWebStrings } from "./i18n/webI18n.js";
 import type {
   AppTab,
@@ -31,6 +33,7 @@ import type {
   LabelsPreference,
   LibraryModelSummary,
   ThemePreference,
+  UiMode,
 } from "./types.js";
 import { hexToRgb100 } from "./utils/color.js";
 
@@ -82,7 +85,13 @@ interface HoverLoupeState {
 }
 
 export const App: React.FC = () => {
+  const [uiMode, setUiMode] = useState<UiMode>(() =>
+    readDatasetPref("hueprint-ui-mode", ["easy", "expert"] as const, "easy")
+  );
   const [activeTab, setActiveTab] = useState<AppTab>("check");
+  const [injectedAudit, setInjectedAudit] = useState<EasyInjectedAudit | null>(null);
+  const [injectedCompare, setInjectedCompare] = useState<EasyInjectedCompare | null>(null);
+  const injectCounterRef = React.useRef(0);
   const [locale, setLocale] = useState<Locale>(readInitialLocale);
   const [theme, setTheme] = useState<ThemePreference>(readInitialTheme);
   const [concurrency, setConcurrency] = useState<number>(readInitialConcurrency);
@@ -307,8 +316,39 @@ export const App: React.FC = () => {
 
   const handleVerifyModelFromLibrary = useCallback((id: string) => {
     setPrefillModel(id);
+    setUiMode("expert");
+    try {
+      localStorage.setItem("hueprint-ui-mode", "expert");
+    } catch {}
     setActiveTab("check");
   }, []);
+
+  const handleUiModeChange = useCallback((next: UiMode) => {
+    setUiMode(next);
+    try {
+      localStorage.setItem("hueprint-ui-mode", next);
+    } catch {}
+  }, []);
+
+  const handleOpenAuditInExpert = useCallback(
+    (req: Omit<EasyInjectedAudit, "token">) => {
+      injectCounterRef.current += 1;
+      setInjectedAudit({ ...req, token: injectCounterRef.current });
+      handleUiModeChange("expert");
+      setActiveTab("check");
+    },
+    [handleUiModeChange]
+  );
+
+  const handleOpenCompareInExpert = useCallback(
+    (req: Omit<EasyInjectedCompare, "token">) => {
+      injectCounterRef.current += 1;
+      setInjectedCompare({ ...req, token: injectCounterRef.current });
+      handleUiModeChange("expert");
+      setActiveTab("compare");
+    },
+    [handleUiModeChange]
+  );
 
   return (
     <>
@@ -324,6 +364,8 @@ export const App: React.FC = () => {
       </div>
 
       <Header
+        uiMode={uiMode}
+        onUiModeChange={handleUiModeChange}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         locale={locale}
@@ -356,8 +398,26 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Keep all 3 views mounted via `hidden` so switching tabs preserves form inputs & paid results */}
-        <div hidden={activeTab !== "check"}>
+        {/* Easy Mode guided 4-step wizard (mounted via hidden to preserve results on mode switch) */}
+        <div hidden={uiMode !== "easy"}>
+          <EasyWizardView
+            libraryModels={libraryModels}
+            demos={demos}
+            locale={locale}
+            concurrency={concurrency}
+            transport={transport}
+            onTransportChange={handleTransportChange}
+            onActiveSwatchesChange={setStampColors}
+            strings={strings}
+            onAnnounce={setAnnouncement}
+            onInspectModel={handleInspectModel}
+            onOpenAuditInExpert={handleOpenAuditInExpert}
+            onOpenCompareInExpert={handleOpenCompareInExpert}
+          />
+        </div>
+
+        {/* Keep all 3 expert views mounted via `hidden` so switching tabs preserves form inputs & paid results */}
+        <div hidden={uiMode !== "expert" || activeTab !== "check"}>
           <CheckView
             libraryModels={libraryModels}
             demos={demos}
@@ -376,10 +436,11 @@ export const App: React.FC = () => {
             onBaselineSaved={() => {
               void refreshLibrary();
             }}
+            injectedAudit={injectedAudit}
           />
         </div>
 
-        <div hidden={activeTab !== "compare"}>
+        <div hidden={uiMode !== "expert" || activeTab !== "compare"}>
           <CompareView
             libraryModels={libraryModels}
             prompts={prompts}
@@ -391,10 +452,11 @@ export const App: React.FC = () => {
             onActiveSwatchesChange={setStampColors}
             strings={strings}
             onAnnounce={setAnnouncement}
+            injectedCompare={injectedCompare}
           />
         </div>
 
-        <div hidden={activeTab !== "library"}>
+        <div hidden={uiMode !== "expert" || activeTab !== "library"}>
           <LibraryView
             models={libraryModels}
             locale={locale}

@@ -280,7 +280,7 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
         ctx.strokeStyle = p.hex;
         ctx.stroke();
       } else if (p.layer === "top") {
-        // · Solid dot for Closest Candidate
+        // Solid dot for Closest Candidate
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.7 * s, 0, Math.PI * 2);
         ctx.fillStyle = p.hex;

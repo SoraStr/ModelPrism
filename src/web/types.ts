@@ -8,6 +8,7 @@ import type {
   VerificationReport,
 } from "../core/types.js";
 
+export type UiMode = "easy" | "expert";
 export type AppTab = "check" | "compare" | "library";
 export type ThemePreference = "system" | "light" | "dark";
 export type LabelsPreference = "hover" | "always";

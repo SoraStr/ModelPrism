@@ -438,12 +438,17 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       </div>
 
       <div className="dlg-sec">
-        <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+        <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
           {strings.settings.aboutTitle}
         </div>
-        <p style={{ margin: 0, fontSize: "12.5px", color: "var(--ink-2)" }}>
-          {strings.settings.aboutDesc}
-        </p>
+        <div style={{ display: "grid", gap: "3px", fontSize: "12.5px", color: "var(--ink-2)" }}>
+          <div>{strings.settings.aboutAuthor}</div>
+          <div>{strings.settings.aboutDoi}</div>
+          <div>{strings.settings.aboutLicense}</div>
+          <div className="mono" style={{ fontSize: "11.5px", color: "var(--ink-3)", marginTop: "2px" }}>
+            {strings.settings.aboutVersion}
+          </div>
+        </div>
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "16px" }}>
           <button type="button" className="btn primary" onClick={onClose}>
             {strings.settings.closeBtn}

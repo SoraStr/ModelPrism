@@ -10,6 +10,7 @@ import type {
 } from "../../core/types.js";
 import { reanalyzeCompare, runCompareStream } from "../api.js";
 import type { WebStrings } from "../i18n/webI18n.js";
+import type { EasyInjectedCompare } from "../easy/types.js";
 import type {
   CompareResultPayload,
   LibraryModelSummary,
@@ -33,6 +34,7 @@ interface CompareViewProps {
   onActiveSwatchesChange?: (swatches: string[]) => void;
   strings: WebStrings;
   onAnnounce: (msg: string) => void;
+  injectedCompare?: EasyInjectedCompare | null;
 }
 
 type ProviderKey = "openai" | "anthropic" | "openrouter" | "deepseek" | "custom";
@@ -96,6 +98,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   onActiveSwatchesChange,
   strings,
   onAnnounce,
+  injectedCompare,
 }) => {
   const [sideA, setSideA] = useState<EndpointFieldsState>({
     provider: "openai",
@@ -134,12 +137,54 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const abortRef = useRef<AbortController | null>(null);
   const deepSecRef = useRef<HTMLElement | null>(null);
+  const lastInjectedTokenRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!injectedCompare || lastInjectedTokenRef.current === injectedCompare.token) return;
+    lastInjectedTokenRef.current = injectedCompare.token;
+    abortRef.current?.abort();
+    setRunning(false);
+    setSideA({
+      provider: "custom",
+      baseUrl: injectedCompare.endpointA.baseUrl,
+      apiKey: injectedCompare.endpointA.apiKey,
+      model: injectedCompare.endpointA.model,
+      protocol: injectedCompare.endpointA.protocol,
+      accountId: injectedCompare.endpointA.accountId ?? "",
+      showKey: false,
+      urlInvalid: false,
+      modelInvalid: false,
+    });
+    setSideB({
+      provider: "custom",
+      baseUrl: injectedCompare.endpointB.baseUrl,
+      apiKey: injectedCompare.endpointB.apiKey,
+      model: injectedCompare.endpointB.model,
+      protocol: injectedCompare.endpointB.protocol,
+      accountId: injectedCompare.endpointB.accountId ?? "",
+      showKey: false,
+      urlInvalid: false,
+      modelInvalid: false,
+    });
+    setPreset(injectedCompare.preset);
+    onTransportChange(injectedCompare.transport);
+    setComparedLabels({
+      a: injectedCompare.endpointA.model,
+      b: injectedCompare.endpointB.model,
+    });
+    setSamplesA(injectedCompare.payload.samplesA);
+    setSamplesB(injectedCompare.payload.samplesB);
+    setTotalPerSide(injectedCompare.payload.samplesA.length);
+    setErrorMsg(null);
+    setSelectedCell(null);
+    setResult(injectedCompare.payload);
+  }, [injectedCompare, onTransportChange]);
 
   useEffect(() => {
     if (!result || running) return;

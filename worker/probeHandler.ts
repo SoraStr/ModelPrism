@@ -21,6 +21,11 @@ export interface ProbeRelayRequestPayload {
   body: string;
 }
 
+export interface ModelsRelayRequestPayload {
+  url: string;
+  headers?: Record<string, string>;
+}
+
 export interface ProbeRelayResponsePayload {
   ok: boolean;
   status: number;
@@ -28,8 +33,10 @@ export interface ProbeRelayResponsePayload {
 }
 
 const MAX_PROBE_REQUEST_BYTES = 64 * 1024; // 64 KiB
+const MAX_MODELS_REQUEST_BYTES = 8 * 1024; // 8 KiB
 const MAX_UPSTREAM_RESPONSE_BYTES = 512 * 1024; // 512 KiB
 const UPSTREAM_TIMEOUT_MS = 45_000;
+const MODELS_UPSTREAM_TIMEOUT_MS = 15_000;
 const MAX_REDIRECT_HOPS = 3;
 
 const FALLBACK_WINDOW_MS = 60_000;
@@ -335,6 +342,17 @@ export function assertPublicOutboundUrl(
   return parsed;
 }
 
+/**
+ * Enforces that `/api/models` can only target URL paths ending with `/models`
+ * (for example `/v1/models` or `/api/v1/models`), preventing open read-only proxying.
+ */
+export function assertModelsEndpointPath(url: URL): void {
+  const normalizedPath = url.pathname.replace(/\/+$/, "").toLowerCase();
+  if (normalizedPath !== "/models" && !normalizedPath.endsWith("/models")) {
+    throw new Error("Target path for /api/models must end with /models");
+  }
+}
+
 function registrableTail(hostname: string): string {
   const clean = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (clean.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(clean)) return clean;
@@ -388,162 +406,111 @@ export interface HandleProbeOptions extends PublicUrlValidationOptions {
   rateLimitPerMin?: number;
 }
 
-/**
- * Handle `/api/health` and stateless single-probe `/api/probe` requests.
- * Zero persistence, zero request logging, strict Fetch Metadata + Origin isolation,
- * Edge Rate Limiting, and hop-by-hop SSRF validation.
- */
-export async function handleWorkerApiRequest(
+async function readRelayJsonObject(
   request: Request,
-  env: WorkerEnv = {},
-  options: HandleProbeOptions = {}
-): Promise<Response> {
-  const reqUrl = new URL(request.url);
-  const pathname = reqUrl.pathname;
-
-  // Reject cross-site and untrusted subdomain requests early via Fetch Metadata
-  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase() ?? "";
-  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
-    return jsonResponse(403, { error: "Cross-site API requests are forbidden" });
-  }
-
-  if (pathname === "/api/health" && request.method === "GET") {
-    return jsonResponse(200, {
-      ok: true,
-      stateless: true,
-      edgeRateLimiter: Boolean(env.PROBE_RATE_LIMITER),
-      mode: "stateless-edge-relay",
-      version: "1.0.0",
-    });
-  }
-
-  if (pathname !== "/api/probe") {
-    return jsonResponse(404, { error: `Unknown API route: ${request.method} ${pathname}` });
-  }
-
-  if (request.method !== "POST") {
-    return jsonResponse(405, { error: "Method not allowed; expected POST" }, { Allow: "POST" });
-  }
-
-  // Strict Same-Origin verification on POST /api/probe
-  const originHeader = request.headers.get("origin") ?? "";
-  const extraOrigins = (env.ALLOWED_ORIGINS ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (!isTrustedSameOrigin(originHeader, request.url, extraOrigins)) {
-    return jsonResponse(403, { error: "Forbidden Origin; /api/probe only accepts same-origin WebUI requests" });
-  }
-
-  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
-  if (!contentType.startsWith("application/json")) {
-    return jsonResponse(415, { error: "Content-Type must be application/json" });
-  }
-
-  // Rate limiting: prefer Cloudflare Workers Paid native binding, fallback to isolate window
-  const clientIp =
-    request.headers.get("cf-connecting-ip")?.trim() ||
-    request.headers.get("x-real-ip")?.trim() ||
-    "local-client";
-
-  if (env.PROBE_RATE_LIMITER && typeof env.PROBE_RATE_LIMITER.limit === "function") {
-    const { success } = await env.PROBE_RATE_LIMITER.limit({ key: clientIp });
-    if (!success) {
-      return jsonResponse(
-        429,
-        { error: "Rate limit exceeded on public Edge Relay. Please wait a minute or switch to Browser Direct mode." },
-        { "Retry-After": "60" }
-      );
-    }
-  } else if (!checkFallbackRateLimit(clientIp, options.rateLimitPerMin)) {
-    return jsonResponse(
-      429,
-      { error: "Rate limit exceeded on public Edge Relay. Please wait a minute or switch to Browser Direct mode." },
-      { "Retry-After": "60" }
-    );
-  }
-
+  maxBytes: number,
+  exceedLabel: string
+): Promise<{ ok: true; obj: Record<string, unknown> } | { ok: false; response: Response }> {
   const declaredReqLen = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declaredReqLen) && declaredReqLen > MAX_PROBE_REQUEST_BYTES) {
-    return jsonResponse(413, { error: "Probe request payload exceeds 64 KiB limit" });
+  if (Number.isFinite(declaredReqLen) && declaredReqLen > maxBytes) {
+    return {
+      ok: false,
+      response: jsonResponse(413, { error: `${exceedLabel} exceeds ${maxBytes} bytes limit` }),
+    };
   }
 
   let rawReqText: string;
   try {
-    rawReqText = await readBoundedBytesAsText(
-      request.body,
-      MAX_PROBE_REQUEST_BYTES,
-      "Probe request payload"
-    );
+    rawReqText = await readBoundedBytesAsText(request.body, maxBytes, exceedLabel);
   } catch (err) {
     if (err instanceof RangeError) {
-      return jsonResponse(413, { error: err.message });
+      return { ok: false, response: jsonResponse(413, { error: err.message }) };
     }
-    return jsonResponse(400, { error: "Failed to read request body" });
+    return { ok: false, response: jsonResponse(400, { error: "Failed to read request body" }) };
   }
 
-  let payload: Partial<ProbeRelayRequestPayload>;
   try {
     const parsed = JSON.parse(rawReqText) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return jsonResponse(400, { error: "Request payload must be a JSON object" });
+      return {
+        ok: false,
+        response: jsonResponse(400, { error: "Request payload must be a JSON object" }),
+      };
     }
-    payload = parsed as Partial<ProbeRelayRequestPayload>;
+    return { ok: true, obj: parsed as Record<string, unknown> };
   } catch {
-    return jsonResponse(400, { error: "Malformed JSON request payload" });
+    return {
+      ok: false,
+      response: jsonResponse(400, { error: "Malformed JSON request payload" }),
+    };
   }
+}
 
-  const rawTargetUrl = typeof payload.url === "string" ? payload.url.trim() : "";
-  const rawBody = typeof payload.body === "string" ? payload.body : "";
-  if (!rawTargetUrl || !rawBody) {
-    return jsonResponse(400, { error: "Missing required `url` or `body` string" });
-  }
-  if (rawBody.length > 32 * 1024) {
-    return jsonResponse(413, { error: "Forwarded LLM prompt payload exceeds 32 KiB limit" });
-  }
-
-  // Ensure forwarded body is a valid JSON object (prevents abusing relay for non-LLM payloads)
-  try {
-    const parsedForwardBody = JSON.parse(rawBody) as unknown;
-    if (!parsedForwardBody || typeof parsedForwardBody !== "object" || Array.isArray(parsedForwardBody)) {
-      return jsonResponse(400, { error: "Forwarded `body` must be a JSON object" });
-    }
-  } catch {
-    return jsonResponse(400, { error: "Forwarded `body` must be valid JSON" });
-  }
-
-  // Collect secret values early so any validation or upstream error is scrubbed
-  const requestSecrets: string[] = [];
+function collectForwardHeaders(
+  rawHeaders: unknown,
+  includeJsonContentType: boolean
+):
+  | { ok: true; headers: Record<string, string>; secrets: string[] }
+  | { ok: false; response: Response } {
+  const secrets: string[] = [];
   const forwardHeaders: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(includeJsonContentType ? { "Content-Type": "application/json" } : {}),
     Accept: "application/json",
     "User-Agent": "HuePrint-WebRelay/1.0",
   };
 
-  if (payload.headers && typeof payload.headers === "object" && !Array.isArray(payload.headers)) {
-    for (const [rawKey, rawVal] of Object.entries(payload.headers)) {
+  if (rawHeaders && typeof rawHeaders === "object" && !Array.isArray(rawHeaders)) {
+    for (const [rawKey, rawVal] of Object.entries(rawHeaders)) {
       if (typeof rawVal !== "string") continue;
       const cleanName = rawKey.trim();
       const lowerName = cleanName.toLowerCase();
       if (!ALLOWED_FORWARD_HEADERS.has(lowerName)) continue;
       if (/[\r\n\0]/.test(rawVal)) {
-        return jsonResponse(400, { error: "Invalid control characters in forwarded header" });
+        return {
+          ok: false,
+          response: jsonResponse(400, { error: "Invalid control characters in forwarded header" }),
+        };
       }
       forwardHeaders[cleanName] = rawVal;
       if (SECRET_FORWARD_HEADERS.has(lowerName) && rawVal.trim().length >= 6) {
         const trimmedVal = rawVal.trim();
-        requestSecrets.push(trimmedVal);
+        secrets.push(trimmedVal);
         const bearerMatch = /^Bearer\s+(.+)$/i.exec(trimmedVal);
-        if (bearerMatch?.[1]) requestSecrets.push(bearerMatch[1].trim());
+        if (bearerMatch?.[1]) secrets.push(bearerMatch[1].trim());
       }
     }
   }
+
+  return { ok: true, headers: forwardHeaders, secrets };
+}
+
+async function executeGuardedRelayFetch(params: {
+  rawTargetUrl: string;
+  initialMethod: "POST" | "GET";
+  initialBody?: string;
+  forwardHeaders: Record<string, string>;
+  requestSecrets: string[];
+  timeoutMs: number;
+  options: HandleProbeOptions;
+  validateUrl?: (url: URL) => void;
+}): Promise<Response> {
+  const {
+    rawTargetUrl,
+    initialMethod,
+    initialBody,
+    forwardHeaders,
+    requestSecrets,
+    timeoutMs,
+    options,
+    validateUrl,
+  } = params;
 
   let initialUrl: URL;
   try {
     initialUrl = assertPublicOutboundUrl(rawTargetUrl, {
       allowLoopbackForTest: options.allowLoopbackForTest,
     });
+    validateUrl?.(initialUrl);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Blocked target URL";
     return jsonResponse(400, { error: redactSecrets(msg, requestSecrets) });
@@ -551,14 +518,14 @@ export async function handleWorkerApiRequest(
 
   const fetchImpl = options.upstreamFetch ?? fetch;
   const abortController = new AbortController();
-  const timeoutId = setTimeout(() => abortController.abort(), UPSTREAM_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => abortController.abort(), timeoutMs);
 
   try {
     let currentUrl = initialUrl;
     const initialSiteTail = registrableTail(initialUrl.hostname);
     let currentHeaders: Record<string, string> = { ...forwardHeaders };
-    let method = "POST";
-    let bodyToSend: string | undefined = rawBody;
+    let method: "POST" | "GET" = initialMethod;
+    let bodyToSend: string | undefined = initialBody;
     let upstreamResp: Response | null = null;
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
@@ -600,6 +567,7 @@ export async function handleWorkerApiRequest(
         nextUrl = assertPublicOutboundUrl(nextResolved, {
           allowLoopbackForTest: options.allowLoopbackForTest,
         });
+        validateUrl?.(nextUrl);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Blocked redirect target URL";
         return jsonResponse(400, { error: redactSecrets(msg, requestSecrets) });
@@ -660,7 +628,7 @@ export async function handleWorkerApiRequest(
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
       return jsonResponse(504, {
-        error: `Upstream endpoint timed out after ${Math.round(UPSTREAM_TIMEOUT_MS / 1000)}s (${redactUrlCredentials(initialUrl.origin)})`,
+        error: `Upstream endpoint timed out after ${Math.round(timeoutMs / 1000)}s (${redactUrlCredentials(initialUrl.origin)})`,
       });
     }
     if (err instanceof RangeError) {
@@ -673,4 +641,151 @@ export async function handleWorkerApiRequest(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+/**
+ * Handle `/api/health`, stateless `/api/probe`, and read-only `/models` discovery `/api/models` requests.
+ * Zero persistence, zero request logging, strict Fetch Metadata + Origin isolation,
+ * Edge Rate Limiting, and hop-by-hop SSRF validation.
+ */
+export async function handleWorkerApiRequest(
+  request: Request,
+  env: WorkerEnv = {},
+  options: HandleProbeOptions = {}
+): Promise<Response> {
+  const reqUrl = new URL(request.url);
+  const pathname = reqUrl.pathname;
+
+  // Reject cross-site and untrusted subdomain requests early via Fetch Metadata
+  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase() ?? "";
+  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+    return jsonResponse(403, { error: "Cross-site API requests are forbidden" });
+  }
+
+  if (pathname === "/api/health" && request.method === "GET") {
+    return jsonResponse(200, {
+      ok: true,
+      stateless: true,
+      edgeRateLimiter: Boolean(env.PROBE_RATE_LIMITER),
+      mode: "stateless-edge-relay",
+      version: "1.0.0",
+    });
+  }
+
+  if (pathname !== "/api/probe" && pathname !== "/api/models") {
+    return jsonResponse(404, { error: `Unknown API route: ${request.method} ${pathname}` });
+  }
+
+  if (request.method !== "POST") {
+    return jsonResponse(405, { error: "Method not allowed; expected POST" }, { Allow: "POST" });
+  }
+
+  // Strict Same-Origin verification on POST /api/probe and POST /api/models
+  const originHeader = request.headers.get("origin") ?? "";
+  const extraOrigins = (env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!isTrustedSameOrigin(originHeader, request.url, extraOrigins)) {
+    return jsonResponse(403, { error: `Forbidden Origin; ${pathname} only accepts same-origin WebUI requests` });
+  }
+
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  if (!contentType.startsWith("application/json")) {
+    return jsonResponse(415, { error: "Content-Type must be application/json" });
+  }
+
+  // Rate limiting: prefer Cloudflare Workers Paid native binding, fallback to isolate window
+  const clientIp =
+    request.headers.get("cf-connecting-ip")?.trim() ||
+    request.headers.get("x-real-ip")?.trim() ||
+    "local-client";
+
+  if (env.PROBE_RATE_LIMITER && typeof env.PROBE_RATE_LIMITER.limit === "function") {
+    const { success } = await env.PROBE_RATE_LIMITER.limit({ key: clientIp });
+    if (!success) {
+      return jsonResponse(
+        429,
+        { error: "Rate limit exceeded on public Edge Relay. Please wait a minute or switch to Browser Direct mode." },
+        { "Retry-After": "60" }
+      );
+    }
+  } else if (!checkFallbackRateLimit(clientIp, options.rateLimitPerMin)) {
+    return jsonResponse(
+      429,
+      { error: "Rate limit exceeded on public Edge Relay. Please wait a minute or switch to Browser Direct mode." },
+      { "Retry-After": "60" }
+    );
+  }
+
+  if (pathname === "/api/models") {
+    const reqParsed = await readRelayJsonObject(
+      request,
+      MAX_MODELS_REQUEST_BYTES,
+      "Models relay request payload"
+    );
+    if (!reqParsed.ok) return reqParsed.response;
+    const payload = reqParsed.obj as Partial<ModelsRelayRequestPayload> & { body?: unknown };
+
+    if ("body" in payload && payload.body !== undefined) {
+      return jsonResponse(400, { error: "/api/models is read-only and does not accept a request body" });
+    }
+    const rawTargetUrl = typeof payload.url === "string" ? payload.url.trim() : "";
+    if (!rawTargetUrl) {
+      return jsonResponse(400, { error: "Missing required `url` string" });
+    }
+
+    const headerRes = collectForwardHeaders(payload.headers, false);
+    if (!headerRes.ok) return headerRes.response;
+
+    return executeGuardedRelayFetch({
+      rawTargetUrl,
+      initialMethod: "GET",
+      forwardHeaders: headerRes.headers,
+      requestSecrets: headerRes.secrets,
+      timeoutMs: MODELS_UPSTREAM_TIMEOUT_MS,
+      options,
+      validateUrl: assertModelsEndpointPath,
+    });
+  }
+
+  const reqParsed = await readRelayJsonObject(
+    request,
+    MAX_PROBE_REQUEST_BYTES,
+    "Probe request payload"
+  );
+  if (!reqParsed.ok) return reqParsed.response;
+  const payload = reqParsed.obj as Partial<ProbeRelayRequestPayload>;
+
+  const rawTargetUrl = typeof payload.url === "string" ? payload.url.trim() : "";
+  const rawBody = typeof payload.body === "string" ? payload.body : "";
+  if (!rawTargetUrl || !rawBody) {
+    return jsonResponse(400, { error: "Missing required `url` or `body` string" });
+  }
+  if (rawBody.length > 32 * 1024) {
+    return jsonResponse(413, { error: "Forwarded LLM prompt payload exceeds 32 KiB limit" });
+  }
+
+  // Ensure forwarded body is a valid JSON object (prevents abusing relay for non-LLM payloads)
+  try {
+    const parsedForwardBody = JSON.parse(rawBody) as unknown;
+    if (!parsedForwardBody || typeof parsedForwardBody !== "object" || Array.isArray(parsedForwardBody)) {
+      return jsonResponse(400, { error: "Forwarded `body` must be a JSON object" });
+    }
+  } catch {
+    return jsonResponse(400, { error: "Forwarded `body` must be valid JSON" });
+  }
+
+  const headerRes = collectForwardHeaders(payload.headers, true);
+  if (!headerRes.ok) return headerRes.response;
+
+  return executeGuardedRelayFetch({
+    rawTargetUrl,
+    initialMethod: "POST",
+    initialBody: rawBody,
+    forwardHeaders: headerRes.headers,
+    requestSecrets: headerRes.secrets,
+    timeoutMs: UPSTREAM_TIMEOUT_MS,
+    options,
+  });
 }

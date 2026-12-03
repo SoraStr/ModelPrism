@@ -1,0 +1,1075 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { resolveStage2Preset } from "../../core/prompts.js";
+import type {
+  ApiProtocol,
+  Locale,
+  ProbePreset,
+  ProbeSample,
+  TransportMode,
+} from "../../core/types.js";
+import {
+  reanalyzeCompare,
+  reanalyzeVerify,
+  runAuditStream,
+  runCompareStream,
+  runDemoStream,
+} from "../api.js";
+import type { WebStrings } from "../i18n/webI18n.js";
+import type {
+  AuditResultPayload,
+  CompareResultPayload,
+  DemoScenarioSummary,
+  LibraryModelSummary,
+} from "../types.js";
+import { rgb255ToHex } from "../utils/color.js";
+import {
+  classifyDiscoveredModels,
+  discoverEndpointModels,
+  pickRecommendedModels,
+} from "../easy/modelDiscovery.js";
+import {
+  MAX_EASY_BATCH_MODELS,
+  buildEasyAuditPlan,
+  buildEasyComparePlan,
+  estimatePresetCalls,
+  evaluateSuspicionChecklist,
+  synthesizeModelOutcome,
+} from "../easy/planBuilder.js";
+import type {
+  DiscoveredModelEntry,
+  EasyCompareEndpointInput,
+  EasyCompareOutcome,
+  EasyCompareSuspicion,
+  EasyInjectedAudit,
+  EasyInjectedCompare,
+  EasyModelOutcome,
+  EasyModelPlan,
+  EasyScenario,
+  EasySingleSuspicion,
+} from "../easy/types.js";
+import { EasyReportView } from "./EasyReportView.js";
+import {
+  EasyStep1Card,
+  EasyStep2Card,
+  EasyStep3CompareCard,
+  EasyStep3SingleCard,
+} from "./EasyStepCards.js";
+
+interface EasyWizardViewProps {
+  libraryModels: readonly LibraryModelSummary[];
+  demos: readonly DemoScenarioSummary[];
+  locale: Locale;
+  concurrency: number;
+  transport: TransportMode;
+  onTransportChange: (next: TransportMode) => void;
+  onActiveSwatchesChange?: (swatches: string[]) => void;
+  strings: WebStrings;
+  onAnnounce: (msg: string) => void;
+  onInspectModel: (id: string) => void;
+  onOpenAuditInExpert: (req: Omit<EasyInjectedAudit, "token">) => void;
+  onOpenCompareInExpert: (req: Omit<EasyInjectedCompare, "token">) => void;
+}
+
+function downloadSanitizedReport(filename: string, data: unknown) {
+  const safeName = filename.replace(/[^A-Za-z0-9._-]+/g, "-");
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = safeName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function extractSwatchesFromSamples(samples: readonly ProbeSample[]): string[] {
+  return samples
+    .map((s) =>
+      s.parsed?.status === "valid" && s.parsed.rgb
+        ? s.parsed.canonical_hex ?? rgb255ToHex(s.parsed.rgb)
+        : null
+    )
+    .filter((h): h is string => Boolean(h));
+}
+
+export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
+  libraryModels,
+  demos,
+  locale,
+  concurrency,
+  transport,
+  onTransportChange,
+  onActiveSwatchesChange,
+  strings,
+  onAnnounce,
+  onInspectModel,
+  onOpenAuditInExpert,
+  onOpenCompareInExpert,
+}) => {
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [scenario, setScenario] = useState<EasyScenario>("third_party_relay");
+  const [singleSuspicions, setSingleSuspicions] = useState<EasySingleSuspicion[]>(["cheap_swap"]);
+  const [compareSuspicions, setCompareSuspicions] = useState<EasyCompareSuspicion[]>([
+    "different_weights",
+  ]);
+
+  // Step 3 single-endpoint state (keys stay purely in memory)
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [protocol, setProtocol] = useState<ApiProtocol>("auto");
+  const [discovered, setDiscovered] = useState<DiscoveredModelEntry[]>([]);
+  const [manualModels, setManualModels] = useState<DiscoveredModelEntry[]>([]);
+  const [selectedModels, setSelectedModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchAttempted, setFetchAttempted] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [upgradeToDeep, setUpgradeToDeep] = useState(false);
+
+  // Step 3 compare-two state
+  const [endpointA, setEndpointA] = useState<EasyCompareEndpointInput>({
+    baseUrl: "https://api.openai.com/v1",
+    apiKey: "",
+    model: "gpt-4o",
+    protocol: "auto",
+  });
+  const [endpointB, setEndpointB] = useState<EasyCompareEndpointInput>({
+    baseUrl: "",
+    apiKey: "",
+    model: "",
+    protocol: "auto",
+  });
+  const [discoveredA, setDiscoveredA] = useState<DiscoveredModelEntry[]>([]);
+  const [discoveredB, setDiscoveredB] = useState<DiscoveredModelEntry[]>([]);
+  const [fetchingA, setFetchingA] = useState(false);
+  const [fetchingB, setFetchingB] = useState(false);
+  const [errorA, setErrorA] = useState<string | null>(null);
+  const [errorB, setErrorB] = useState<string | null>(null);
+
+  // Step 4 execution & results state
+  const [running, setRunning] = useState(false);
+  const [aborted, setAborted] = useState(false);
+  const [isDemoReplay, setIsDemoReplay] = useState(false);
+  const [progressText, setProgressText] = useState("");
+  const [progressCurrent, setProgressCurrent] = useState(0);
+  const [progressTotal, setProgressTotal] = useState(0);
+  const [modelOutcomes, setModelOutcomes] = useState<EasyModelOutcome[]>([]);
+  const [compareOutcome, setCompareOutcome] = useState<EasyCompareOutcome | null>(null);
+
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const auditPlan = useMemo(
+    () =>
+      buildEasyAuditPlan({
+        scenario,
+        suspicions: singleSuspicions,
+        selectedModels,
+        libraryModels,
+        upgradeToDeep,
+      }),
+    [scenario, singleSuspicions, selectedModels, libraryModels, upgradeToDeep]
+  );
+
+  const comparePlan = useMemo(
+    () => buildEasyComparePlan({ suspicions: compareSuspicions }),
+    [compareSuspicions]
+  );
+
+  // Re-localize results cleanly when user toggles zh-CN <-> en-US after completion
+  useEffect(() => {
+    if (running) return;
+    if (scenario === "compare_two") {
+      if (!compareOutcome) return;
+      const cmp = compareOutcome;
+      const needStd = cmp.standardResult && cmp.standardResult.report.locale !== locale;
+      const needStl = cmp.stealthResult && cmp.stealthResult.report.locale !== locale;
+      if (!needStd && !needStl) return;
+      let cancelled = false;
+      (async () => {
+        try {
+          const nextStd =
+            needStd && cmp.standardResult
+              ? {
+                  ...cmp.standardResult,
+                  report: (
+                    await reanalyzeCompare({
+                      kind: "compare",
+                      samplesA: cmp.standardResult.samplesA,
+                      samplesB: cmp.standardResult.samplesB,
+                      locale,
+                    })
+                  ).report,
+                }
+              : cmp.standardResult;
+          const nextStl =
+            needStl && cmp.stealthResult
+              ? {
+                  ...cmp.stealthResult,
+                  report: (
+                    await reanalyzeCompare({
+                      kind: "compare",
+                      samplesA: cmp.stealthResult.samplesA,
+                      samplesB: cmp.stealthResult.samplesB,
+                      locale,
+                    })
+                  ).report,
+                }
+              : cmp.stealthResult;
+          if (!cancelled) {
+            setCompareOutcome((prev) =>
+              prev ? { ...prev, standardResult: nextStd, stealthResult: nextStl } : prev
+            );
+          }
+        } catch {}
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (modelOutcomes.length === 0) return;
+    const stale = modelOutcomes.some(
+      (m) =>
+        (m.standardResult && m.standardResult.report.locale !== locale) ||
+        (m.stealthResult && m.stealthResult.report.locale !== locale) ||
+        (m.jointResult && m.jointResult.report.locale !== locale)
+    );
+    if (!stale) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const updated = await Promise.all(
+          modelOutcomes.map(async (item) => {
+            if (item.status === "failed") {
+              return synthesizeModelOutcome({ plan: item.plan, error: item.error, locale });
+            }
+            const relocRound = async (
+              res: AuditResultPayload | undefined
+            ): Promise<AuditResultPayload | undefined> => {
+              if (!res || res.report.locale === locale) return res;
+              const mb = res.report.modelBinding;
+              const { report: nextReport } = await reanalyzeVerify({
+                kind: "verify",
+                samples: res.samples,
+                claimedModel: res.report.claimedModelInput,
+                requestModelId: mb?.requestModelId,
+                refModelId: mb?.claimedModelId ?? item.plan.claimedModelId ?? undefined,
+                claimedBinding: mb ? (mb.source === "manual" ? "manual" : "auto") : undefined,
+                stageUsed: res.report.stageUsed,
+                locale,
+              });
+              return { ...res, report: nextReport };
+            };
+            const [nextStd, nextStl, nextJoint] = await Promise.all([
+              relocRound(item.standardResult),
+              relocRound(item.stealthResult),
+              relocRound(item.jointResult),
+            ]);
+            return synthesizeModelOutcome({
+              plan: item.plan,
+              standardResult: nextStd,
+              stealthResult: nextStl,
+              jointResult: nextJoint,
+              error: item.error,
+              locale,
+            });
+          })
+        );
+        if (!cancelled) setModelOutcomes(updated);
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [locale, running, scenario, modelOutcomes, compareOutcome]);
+
+  const activeSuspicions = useMemo(() => {
+    if (isDemoReplay) return ["cheap_swap"] as EasySingleSuspicion[];
+    return scenario === "compare_two" ? compareSuspicions : singleSuspicions;
+  }, [isDemoReplay, scenario, compareSuspicions, singleSuspicions]);
+
+  const evaluation = useMemo(
+    () =>
+      evaluateSuspicionChecklist({
+        scenario: isDemoReplay ? "third_party_relay" : scenario,
+        suspicions: activeSuspicions,
+        modelOutcomes,
+        compareOutcome,
+        locale,
+        running,
+      }),
+    [isDemoReplay, scenario, activeSuspicions, modelOutcomes, compareOutcome, locale, running]
+  );
+
+  const handleSelectScenario = (next: EasyScenario) => {
+    setScenario(next);
+    if (next === "third_party_relay") {
+      setProtocol("auto");
+    } else if (next === "official_cloud" && !baseUrl.trim()) {
+      setBaseUrl("https://api.openai.com/v1");
+    }
+  };
+
+  const handleToggleSingleSuspicion = (id: EasySingleSuspicion) => {
+    setSingleSuspicions((prev) => {
+      if (id === "unsure") {
+        return prev.includes("unsure") ? [] : ["unsure"];
+      }
+      const withoutUnsure = prev.filter((item) => item !== "unsure");
+      if (withoutUnsure.includes(id)) {
+        return withoutUnsure.filter((item) => item !== id);
+      }
+      return [...withoutUnsure, id];
+    });
+  };
+
+  const handleToggleCompareSuspicion = (id: EasyCompareSuspicion) => {
+    setCompareSuspicions((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleModel = (modelId: string) => {
+    setSelectedModels((prev) => {
+      if (prev.includes(modelId)) {
+        return prev.filter((m) => m !== modelId);
+      }
+      if (prev.length >= MAX_EASY_BATCH_MODELS) return prev;
+      return [...prev, modelId];
+    });
+  };
+
+  const handleAddManualModels = (rawText: string) => {
+    const tokens = rawText
+      .split(/[\n,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    const entries = classifyDiscoveredModels(tokens, libraryModels);
+    setManualModels((prev) => {
+      const seen = new Set(prev.map((m) => m.id));
+      const added = entries.filter((e) => !seen.has(e.id));
+      return added.length > 0 ? [...prev, ...added] : prev;
+    });
+    setSelectedModels((prev) => {
+      const next = [...prev];
+      for (const e of entries) {
+        if (next.length >= MAX_EASY_BATCH_MODELS) break;
+        if (!next.includes(e.id)) next.push(e.id);
+      }
+      return next;
+    });
+  };
+
+  const handlePickTop3 = () => {
+    const picked = pickRecommendedModels(discovered, 3);
+    if (picked.length > 0) setSelectedModels(picked);
+  };
+
+  const handleFetchModels = async () => {
+    if (!baseUrl.trim()) return;
+    setFetchingModels(true);
+    setFetchAttempted(true);
+    setFetchError(null);
+    try {
+      const res = await discoverEndpointModels({
+        baseUrl: baseUrl.trim(),
+        apiKey,
+        transport,
+        libraryModels,
+      });
+      setDiscovered(res.entries);
+      if (res.entries.length === 0) {
+        setFetchError(
+          locale === "zh-CN"
+            ? "未从 /models 返回中发现对话模型，可在下方手动添加。"
+            : "No chat models found in /models response; add model IDs manually below."
+        );
+      } else if (selectedModels.length === 0) {
+        const autoPicked = pickRecommendedModels(res.entries, 3);
+        if (autoPicked.length > 0) setSelectedModels(autoPicked);
+      }
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleFetchCompareSide = async (side: "A" | "B") => {
+    const ep = side === "A" ? endpointA : endpointB;
+    if (!ep.baseUrl.trim()) return;
+    if (side === "A") {
+      setFetchingA(true);
+      setErrorA(null);
+    } else {
+      setFetchingB(true);
+      setErrorB(null);
+    }
+    try {
+      const res = await discoverEndpointModels({
+        baseUrl: ep.baseUrl.trim(),
+        apiKey: ep.apiKey,
+        transport,
+        libraryModels,
+      });
+      if (side === "A") setDiscoveredA(res.entries);
+      else setDiscoveredB(res.entries);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (side === "A") setErrorA(msg);
+      else setErrorB(msg);
+    } finally {
+      if (side === "A") setFetchingA(false);
+      else setFetchingB(false);
+    }
+  };
+
+  const runSingleRound = async (params: {
+    requestModelId: string;
+    preset: ProbePreset;
+    claimedModelId?: string | null;
+    previousSamples?: ProbeSample[];
+    signal: AbortSignal;
+    onStepProgress: (completedDelta: number, latestSample?: ProbeSample) => void;
+  }): Promise<AuditResultPayload> => {
+    let payload: AuditResultPayload | null = null;
+    let streamErr: string | null = null;
+    let lastCount = 0;
+
+    await runAuditStream(
+      {
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim() || undefined,
+        model: params.requestModelId,
+        protocol,
+        preset: params.preset,
+        refModelId: params.claimedModelId ?? undefined,
+        claimedBinding: params.claimedModelId ? "auto" : "manual",
+        locale,
+        concurrency,
+        previousSamples: params.previousSamples,
+        transport,
+      },
+      {
+        onSample: (d) => {
+          const cur = d.progress?.completed ?? lastCount + 1;
+          const delta = Math.max(0, cur - lastCount);
+          lastCount = cur;
+          params.onStepProgress(delta, d.sample);
+        },
+        onResult: (res) => {
+          payload = res;
+        },
+        onError: (msg) => {
+          streamErr = msg;
+        },
+      },
+      params.signal
+    );
+
+    if (params.signal.aborted) {
+      throw Object.assign(new Error(strings.common.aborted), { name: "AbortError" });
+    }
+    if (!payload) {
+      throw new Error(streamErr || "Verification stream did not complete");
+    }
+    return payload;
+  };
+
+  const executeSingleModelPlan = async (
+    plan: EasyModelPlan,
+    index: number,
+    totalModels: number,
+    controller: AbortController,
+    completedOffsetRef: { value: number }
+  ): Promise<EasyModelOutcome> => {
+    const swatches: string[] = [];
+    const onSampleUpdate = (delta: number, sample?: ProbeSample) => {
+      completedOffsetRef.value += delta;
+      setProgressCurrent(completedOffsetRef.value);
+      if (sample?.parsed?.status === "valid" && sample.parsed.rgb) {
+        swatches.push(sample.parsed.canonical_hex ?? rgb255ToHex(sample.parsed.rgb));
+        onActiveSwatchesChange?.(swatches);
+      }
+    };
+
+    try {
+      setProgressText(
+        strings.easy.runningQueueProgress(
+          index + 1,
+          totalModels,
+          plan.requestModelId,
+          strings.easy.roundStandardLabel
+        )
+      );
+      let standardResult = await runSingleRound({
+        requestModelId: plan.requestModelId,
+        preset: plan.primaryPreset,
+        claimedModelId: plan.claimedModelId,
+        signal: controller.signal,
+        onStepProgress: onSampleUpdate,
+      });
+
+      if (
+        plan.autoStage2 &&
+        !controller.signal.aborted &&
+        standardResult.report.stageUsed === "stage1" &&
+        (standardResult.report.recommendStage2 ||
+          standardResult.report.verdict === "suspicious")
+      ) {
+        const extra = standardResult.samples.length;
+        setProgressTotal((prev) => prev + extra);
+        standardResult = await runSingleRound({
+          requestModelId: plan.requestModelId,
+          preset: resolveStage2Preset(plan.primaryPreset, standardResult.samples),
+          claimedModelId: plan.claimedModelId,
+          previousSamples: standardResult.samples,
+          signal: controller.signal,
+          onStepProgress: onSampleUpdate,
+        });
+      }
+
+      let stealthResult: AuditResultPayload | undefined;
+      if (plan.includeStealth && !controller.signal.aborted) {
+        setProgressText(
+          strings.easy.runningQueueProgress(
+            index + 1,
+            totalModels,
+            plan.requestModelId,
+            strings.easy.roundStealthLabel
+          )
+        );
+        stealthResult = await runSingleRound({
+          requestModelId: plan.requestModelId,
+          preset: "stealth",
+          claimedModelId: plan.claimedModelId,
+          signal: controller.signal,
+          onStepProgress: onSampleUpdate,
+        });
+      }
+
+      let jointResult: AuditResultPayload | undefined;
+      if (standardResult && stealthResult && !controller.signal.aborted) {
+        try {
+          const jointSamples = [...standardResult.samples, ...stealthResult.samples];
+          const { report: jointReport } = await reanalyzeVerify({
+            kind: "verify",
+            samples: jointSamples,
+            claimedModel: standardResult.report.claimedModelInput,
+            requestModelId: plan.requestModelId,
+            refModelId: plan.claimedModelId ?? undefined,
+            claimedBinding: plan.claimedModelId ? "auto" : "manual",
+            locale,
+          });
+          jointResult = {
+            report: jointReport,
+            samples: jointSamples,
+            referencePointsByCell: {
+              ...standardResult.referencePointsByCell,
+              ...stealthResult.referencePointsByCell,
+            },
+            queryPointsByCell: {
+              ...standardResult.queryPointsByCell,
+              ...stealthResult.queryPointsByCell,
+            },
+            cellDistancesByCell: {
+              ...(standardResult.cellDistancesByCell ?? {}),
+              ...(stealthResult.cellDistancesByCell ?? {}),
+            },
+            targetModelId:
+              jointReport.claimedModelResolved?.modelId ??
+              jointReport.topCandidate?.modelId ??
+              null,
+            usageSummary: {
+              inputTokens:
+                (standardResult.usageSummary?.inputTokens ?? 0) +
+                (stealthResult.usageSummary?.inputTokens ?? 0),
+              outputTokens:
+                (standardResult.usageSummary?.outputTokens ?? 0) +
+                (stealthResult.usageSummary?.outputTokens ?? 0),
+              reasoningTokens:
+                (standardResult.usageSummary?.reasoningTokens ?? 0) +
+                (stealthResult.usageSummary?.reasoningTokens ?? 0),
+            },
+          };
+        } catch {}
+      }
+
+      return synthesizeModelOutcome({
+        plan,
+        standardResult,
+        stealthResult,
+        jointResult,
+        locale,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return synthesizeModelOutcome({
+        plan,
+        error: msg,
+        locale,
+      });
+    }
+  };
+
+  const handleStartCheck = async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setStep(4);
+    setRunning(true);
+    setAborted(false);
+    setIsDemoReplay(false);
+    setModelOutcomes([]);
+    setCompareOutcome(null);
+    setProgressCurrent(0);
+    onActiveSwatchesChange?.([]);
+    onAnnounce(strings.probing.running);
+
+    if (scenario === "compare_two") {
+      const effB: EasyCompareEndpointInput = {
+        ...endpointB,
+        model: endpointB.model.trim() || endpointA.model.trim(),
+      };
+      setProgressTotal(comparePlan.totalEstimatedCalls);
+
+      let stdRes: CompareResultPayload | undefined;
+      let stlRes: CompareResultPayload | undefined;
+      let errMsg: string | undefined;
+      let baseDone = 0;
+
+      try {
+        for (const roundPreset of comparePlan.rounds) {
+          if (controller.signal.aborted) break;
+          const isStealth = roundPreset === "stealth";
+          setProgressText(
+            strings.easy.runningCompareProgress(
+              isStealth ? strings.easy.roundStealthLabel : strings.easy.roundStandardLabel
+            )
+          );
+          let roundDoneA = 0;
+          let roundDoneB = 0;
+          const roundSwatches: string[] = [];
+          let roundErr: string | null = null;
+          let roundRes: CompareResultPayload | null = null;
+
+          await runCompareStream(
+            {
+              endpointA: {
+                baseUrl: endpointA.baseUrl.trim(),
+                apiKey: endpointA.apiKey.trim() || undefined,
+                model: endpointA.model.trim(),
+                protocol: endpointA.protocol,
+              },
+              endpointB: {
+                baseUrl: effB.baseUrl.trim(),
+                apiKey: effB.apiKey.trim() || undefined,
+                model: effB.model.trim(),
+                protocol: effB.protocol,
+              },
+              preset: roundPreset,
+              locale,
+              concurrency,
+              transport,
+            },
+            {
+              onSample: (d) => {
+                if (d.side === "A") roundDoneA = d.progress?.completed ?? roundDoneA + 1;
+                if (d.side === "B") roundDoneB = d.progress?.completed ?? roundDoneB + 1;
+                setProgressCurrent(baseDone + roundDoneA + roundDoneB);
+                if (d.sample?.parsed?.status === "valid" && d.sample.parsed.rgb) {
+                  roundSwatches.push(
+                    d.sample.parsed.canonical_hex ?? rgb255ToHex(d.sample.parsed.rgb)
+                  );
+                  onActiveSwatchesChange?.(roundSwatches);
+                }
+              },
+              onResult: (payload) => {
+                roundRes = payload;
+              },
+              onError: (msg) => {
+                roundErr = msg;
+              },
+            },
+            controller.signal
+          );
+
+          if (controller.signal.aborted) break;
+          if (!roundRes) {
+            errMsg = roundErr || "Comparison round failed";
+            break;
+          }
+          baseDone += estimatePresetCalls(roundPreset) * 2;
+          if (isStealth) stlRes = roundRes;
+          else stdRes = roundRes;
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          errMsg = err instanceof Error ? err.message : String(err);
+        }
+      } finally {
+        setCompareOutcome({
+          plan: comparePlan,
+          standardResult: stdRes,
+          stealthResult: stlRes,
+          error: errMsg,
+        });
+        if (controller.signal.aborted) setAborted(true);
+        setRunning(false);
+      }
+      return;
+    }
+
+    // Sequential multi-model sweep
+    const plans = auditPlan.models;
+    setProgressTotal(auditPlan.totalEstimatedCalls);
+    const completedOffsetRef = { value: 0 };
+
+    try {
+      for (let i = 0; i < plans.length; i++) {
+        if (controller.signal.aborted) {
+          setAborted(true);
+          break;
+        }
+        const outcome = await executeSingleModelPlan(
+          plans[i],
+          i,
+          plans.length,
+          controller,
+          completedOffsetRef
+        );
+        if (controller.signal.aborted && outcome.status === "failed") {
+          setAborted(true);
+          break;
+        }
+        setModelOutcomes((prev) => [...prev, outcome]);
+      }
+    } finally {
+      if (controller.signal.aborted) setAborted(true);
+      setRunning(false);
+    }
+  };
+
+  const handleRetryModel = async (modelId: string) => {
+    const existing = modelOutcomes.find((m) => m.requestModelId === modelId);
+    if (!existing || running) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setRunning(true);
+    setAborted(false);
+    setProgressCurrent(0);
+    setProgressTotal(existing.plan.estimatedCalls);
+    const offsetRef = { value: 0 };
+    try {
+      const refreshed = await executeSingleModelPlan(
+        existing.plan,
+        0,
+        1,
+        controller,
+        offsetRef
+      );
+      if (!controller.signal.aborted) {
+        setModelOutcomes((prev) =>
+          prev.map((m) => (m.requestModelId === modelId ? refreshed : m))
+        );
+      }
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleReplayDemo = async (demoId: string) => {
+    const demoMeta = demos.find((d) => d.id === demoId);
+    if (!demoMeta || running) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const demoPreset: ProbePreset = demoId === "drift" ? "standard" : "quick";
+    const plan: EasyModelPlan = {
+      requestModelId: demoMeta.claimedModel,
+      claimedModelId: demoMeta.claimedModel,
+      blindOnly: false,
+      hasImplicitCanary: false,
+      primaryPreset: demoPreset,
+      includeStealth: false,
+      autoStage2: false,
+      estimatedCalls: demoId === "drift" ? 60 : 30,
+    };
+
+    setStep(4);
+    setIsDemoReplay(true);
+    setRunning(true);
+    setAborted(false);
+    setModelOutcomes([]);
+    setCompareOutcome(null);
+    setProgressCurrent(0);
+    setProgressTotal(plan.estimatedCalls);
+    setProgressText(
+      strings.easy.runningQueueProgress(1, 1, plan.requestModelId, strings.easy.roundStandardLabel)
+    );
+    onActiveSwatchesChange?.([]);
+
+    let payload: AuditResultPayload | null = null;
+    let streamErr: string | null = null;
+    const swatches: string[] = [];
+
+    try {
+      await runDemoStream(
+        {
+          scenarioId: demoId,
+          stage: demoId === "drift" ? 2 : 1,
+          locale,
+        },
+        {
+          onSample: (d) => {
+            setProgressCurrent(d.progress?.completed ?? 0);
+            if (d.sample?.parsed?.status === "valid" && d.sample.parsed.rgb) {
+              swatches.push(d.sample.parsed.canonical_hex ?? rgb255ToHex(d.sample.parsed.rgb));
+              onActiveSwatchesChange?.(swatches);
+            }
+          },
+          onResult: (res) => {
+            payload = res;
+            const sw = extractSwatchesFromSamples(res.samples);
+            if (sw.length > 0) onActiveSwatchesChange?.(sw);
+          },
+          onError: (msg) => {
+            streamErr = msg;
+          },
+        },
+        controller.signal
+      );
+
+      if (!controller.signal.aborted) {
+        const synthesized = synthesizeModelOutcome({
+          plan,
+          standardResult: payload ?? undefined,
+          error: streamErr ?? undefined,
+          locale,
+        });
+        setModelOutcomes([synthesized]);
+      } else {
+        setAborted(true);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setModelOutcomes([
+          synthesizeModelOutcome({
+            plan,
+            error: err instanceof Error ? err.message : String(err),
+            locale,
+          }),
+        ]);
+      } else {
+        setAborted(true);
+      }
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleExportSiteJson = () => {
+    downloadSanitizedReport(`hueprint-site-audit-${Date.now()}.json`, {
+      exportedAt: new Date().toISOString(),
+      scenario: isDemoReplay ? "demo_replay" : scenario,
+      suspicions: activeSuspicions,
+      evaluation,
+      outcomes: modelOutcomes.map((m) => ({
+        requestModelId: m.requestModelId,
+        status: m.status,
+        headline: m.headline,
+        explanation: m.explanation,
+        standardReport: m.standardResult?.report,
+        stealthReport: m.stealthResult?.report,
+      })),
+      ...(compareOutcome ? { compareOutcome } : {}),
+    });
+  };
+
+  const stepItems: readonly { num: 1 | 2 | 3 | 4; label: string }[] = [
+    { num: 1, label: strings.easy.steps.target },
+    { num: 2, label: strings.easy.steps.suspicions },
+    { num: 3, label: strings.easy.steps.models },
+    { num: 4, label: strings.easy.steps.run },
+  ];
+
+  return (
+    <div className="easy-wrap">
+      <nav className="easy-stepper" aria-label={strings.uiMode.easy}>
+        {stepItems.map((it) => {
+          const isCurrent = step === it.num;
+          const canJump = it.num < step && !running;
+          return (
+            <button
+              key={it.num}
+              type="button"
+              className={`easy-step-btn ${isCurrent ? "is-current" : ""} ${it.num < step ? "is-done" : ""}`}
+              disabled={!canJump && !isCurrent}
+              aria-current={isCurrent ? "step" : undefined}
+              onClick={() => {
+                if (canJump) setStep(it.num);
+              }}
+            >
+              <span className="easy-step-num">{it.num}</span>
+              <span className="easy-step-label">{it.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {step === 1 && (
+        <EasyStep1Card
+          scenario={scenario}
+          demos={demos}
+          locale={locale}
+          strings={strings}
+          onSelectScenario={handleSelectScenario}
+          onReplayDemo={(id) => void handleReplayDemo(id)}
+          onNext={() => setStep(2)}
+        />
+      )}
+
+      {step === 2 && (
+        <EasyStep2Card
+          scenario={scenario}
+          singleSuspicions={singleSuspicions}
+          compareSuspicions={compareSuspicions}
+          strings={strings}
+          onToggleSingle={handleToggleSingleSuspicion}
+          onToggleCompare={handleToggleCompareSuspicion}
+          onBack={() => setStep(1)}
+          onNext={() => setStep(3)}
+        />
+      )}
+
+      {step === 3 && scenario !== "compare_two" && (
+        <EasyStep3SingleCard
+          scenario={scenario}
+          locale={locale}
+          transport={transport}
+          onTransportChange={onTransportChange}
+          baseUrl={baseUrl}
+          onBaseUrlChange={setBaseUrl}
+          apiKey={apiKey}
+          onApiKeyChange={setApiKey}
+          protocol={protocol}
+          onProtocolChange={setProtocol}
+          discovered={discovered}
+          manualModels={manualModels}
+          selectedModels={selectedModels}
+          onToggleModel={handleToggleModel}
+          onAddManualModels={handleAddManualModels}
+          onPickTop3={handlePickTop3}
+          fetchingModels={fetchingModels}
+          fetchAttempted={fetchAttempted}
+          fetchError={fetchError}
+          onFetchModels={() => void handleFetchModels()}
+          upgradeToDeep={upgradeToDeep}
+          onUpgradeToDeepChange={setUpgradeToDeep}
+          auditPlan={auditPlan}
+          strings={strings}
+          onBack={() => setStep(2)}
+          onStart={() => void handleStartCheck()}
+        />
+      )}
+
+      {step === 3 && scenario === "compare_two" && (
+        <EasyStep3CompareCard
+          transport={transport}
+          onTransportChange={onTransportChange}
+          endpointA={endpointA}
+          endpointB={endpointB}
+          onChangeEndpointA={setEndpointA}
+          onChangeEndpointB={setEndpointB}
+          discoveredA={discoveredA}
+          discoveredB={discoveredB}
+          fetchingA={fetchingA}
+          fetchingB={fetchingB}
+          errorA={errorA}
+          errorB={errorB}
+          onFetchA={() => void handleFetchCompareSide("A")}
+          onFetchB={() => void handleFetchCompareSide("B")}
+          comparePlan={comparePlan}
+          strings={strings}
+          onBack={() => setStep(2)}
+          onStart={() => void handleStartCheck()}
+        />
+      )}
+
+      {step === 4 && (
+        <EasyReportView
+          scenario={isDemoReplay ? "third_party_relay" : scenario}
+          locale={locale}
+          libraryCount={libraryModels.length}
+          running={running}
+          aborted={aborted}
+          progressText={progressText}
+          progressCurrent={progressCurrent}
+          progressTotal={progressTotal}
+          modelOutcomes={modelOutcomes}
+          compareOutcome={compareOutcome}
+          evaluation={evaluation}
+          strings={strings}
+          onAbort={() => {
+            abortRef.current?.abort();
+            setAborted(true);
+          }}
+          onRetryModel={(id) => void handleRetryModel(id)}
+          onInspectModel={onInspectModel}
+          onOpenAuditInExpert={(outcome, round) => {
+            const payload =
+              round === "stealth" ? outcome.stealthResult : outcome.standardResult;
+            if (!payload) return;
+            onOpenAuditInExpert({
+              payload,
+              endpointContext: {
+                baseUrl: isDemoReplay ? "" : baseUrl.trim(),
+                apiKey: isDemoReplay ? "" : apiKey.trim(),
+                requestModelId: outcome.requestModelId,
+                claimedModelId:
+                  outcome.plan.claimedModelId ??
+                  payload.report.claimedModelResolved?.modelId ??
+                  "",
+                protocol,
+                preset: round === "stealth" ? "stealth" : outcome.plan.primaryPreset,
+                transport,
+              },
+            });
+          }}
+          onOpenCompareInExpert={(payload, round) => {
+            const effB: EasyCompareEndpointInput = {
+              ...endpointB,
+              model: endpointB.model.trim() || endpointA.model.trim(),
+            };
+            onOpenCompareInExpert({
+              payload,
+              endpointA,
+              endpointB: effB,
+              preset:
+                round === "stealth"
+                  ? "stealth"
+                  : comparePlan.rounds[0] ?? "quick",
+              transport,
+            });
+          }}
+          onExportJson={handleExportSiteJson}
+          onRestart={() => {
+            setStep(isDemoReplay ? 1 : 3);
+            setIsDemoReplay(false);
+          }}
+        />
+      )}
+    </div>
+  );
+};

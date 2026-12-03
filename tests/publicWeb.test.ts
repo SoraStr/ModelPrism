@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classifyUrlAddressSpace, redactSecrets } from "../src/core/collector.js";
+import { loadReferenceLibrary } from "../src/core/library.js";
+import { isReportedModelConsistent } from "../src/core/modelBinding.js";
+import { parseColorResponse } from "../src/core/parser.js";
+import type { ProbeSample } from "../src/core/types.js";
 import {
   LOW_NEIGHBOR_COPY_EN,
   LOW_NEIGHBOR_COPY_ZH,
@@ -273,6 +277,138 @@ describe("Cloudflare Worker Edge Relay & Security Hardening", () => {
     expect(leaked).not.toContain("xai-9876543210ABCDEF");
     expect(leaked).not.toContain("AIzaSyA12345678901234567890");
     expect(leaked).not.toContain("mysecret999");
+  });
+
+  it("secures read-only POST /api/models relay (GET-only, /models path allowlist, SSRF, redirects, secret scrubbing)", async () => {
+    const makeModelsPost = (payload: unknown, extraHeaders: Record<string, string> = {}) =>
+      new Request(`${ORIGIN}/api/models`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: ORIGIN,
+          "Sec-Fetch-Site": "same-origin",
+          "Sec-Fetch-Mode": "cors",
+          "Sec-Fetch-Dest": "empty",
+          "CF-Connecting-IP": "203.0.113.88",
+          ...extraHeaders,
+        },
+        body: JSON.stringify(payload),
+      });
+
+    // 1. Valid OpenAI & Anthropic GET relay
+    let capturedInit: RequestInit | undefined;
+    let capturedUrl = "";
+    const okRes = await handleWorkerApiRequest(
+      makeModelsPost({
+        url: "https://api.openai.com/v1/models",
+        headers: { Authorization: "Bearer sk-live-secret-123456" },
+      }),
+      {},
+      {
+        upstreamFetch: async (input, init) => {
+          capturedUrl = String(input);
+          capturedInit = init;
+          return new Response(JSON.stringify({ data: [{ id: "gpt-4o" }] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        },
+      }
+    );
+    expect(okRes.status).toBe(200);
+    expect(capturedUrl).toBe("https://api.openai.com/v1/models");
+    expect(capturedInit?.method).toBe("GET");
+    expect(capturedInit?.body).toBeUndefined();
+    const okJson = (await okRes.json()) as { ok: boolean; status: number; body: string };
+    expect(okJson.ok).toBe(true);
+    expect(okJson.body).toContain("gpt-4o");
+
+    // 2. Rejects non-/models paths and arbitrary body payloads
+    for (const badPath of [
+      "https://api.openai.com/v1/chat/completions",
+      "https://api.openai.com/",
+      "https://api.openai.com/v1/files",
+    ]) {
+      const badRes = await handleWorkerApiRequest(makeModelsPost({ url: badPath }));
+      expect(badRes.status).toBe(400);
+    }
+
+    const withBodyRes = await handleWorkerApiRequest(
+      makeModelsPost({ url: "https://api.openai.com/v1/models", body: '{"evil":true}' })
+    );
+    expect(withBodyRes.status).toBe(400);
+
+    // 3. Rejects cross-origin and SSRF destinations
+    const xOrigin = await handleWorkerApiRequest(
+      makeModelsPost({ url: "https://api.openai.com/v1/models" }, { "Sec-Fetch-Site": "cross-site" })
+    );
+    expect(xOrigin.status).toBe(403);
+
+    for (const ssrfUrl of [
+      "http://127.0.0.1:8080/v1/models",
+      "http://169.254.169.254/latest/v1/models",
+    ]) {
+      const ssrfRes = await handleWorkerApiRequest(makeModelsPost({ url: ssrfUrl }));
+      expect(ssrfRes.status).toBe(400);
+    }
+
+    // 4. Rejects redirect to non-/models path and strips secrets across domains on valid /models redirect
+    const redirectBlocked = await handleWorkerApiRequest(
+      makeModelsPost({ url: "https://gw-a.example.com/v1/models" }),
+      {},
+      {
+        upstreamFetch: async () =>
+          new Response("", {
+            status: 302,
+            headers: { Location: "https://gw-a.example.com/admin/secret" },
+          }),
+      }
+    );
+    expect(redirectBlocked.status).toBe(400);
+
+    const hopHeaders: Headers[] = [];
+    const crossValid = await handleWorkerApiRequest(
+      makeModelsPost({
+        url: "https://gw-a.example.com/v1/models",
+        headers: { "x-api-key": "sk-ant-secret-999999", "anthropic-version": "2023-06-01" },
+      }),
+      {},
+      {
+        upstreamFetch: async (_input, init) => {
+          hopHeaders.push(new Headers(init?.headers));
+          if (hopHeaders.length === 1) {
+            return new Response("", {
+              status: 302,
+              headers: { Location: "https://gw-b.other-host.org/api/v1/models" },
+            });
+          }
+          return new Response(JSON.stringify({ data: [{ id: "claude-sonnet-5" }] }), {
+            status: 200,
+          });
+        },
+      }
+    );
+    expect(crossValid.status).toBe(200);
+    expect(hopHeaders[0].get("x-api-key")).toBe("sk-ant-secret-999999");
+    expect(hopHeaders[1].get("x-api-key")).toBeNull();
+    expect(hopHeaders[1].get("anthropic-version")).toBe("2023-06-01");
+
+    // 5. Redacts leaked API keys in upstream errors
+    const errScrub = await handleWorkerApiRequest(
+      makeModelsPost({
+        url: "https://api.openai.com/v1/models",
+        headers: { Authorization: "Bearer sk-leakcheck-abcdef123456" },
+      }),
+      {},
+      {
+        upstreamFetch: async () =>
+          new Response("Invalid key: sk-leakcheck-abcdef123456", { status: 401 }),
+      }
+    );
+    expect(errScrub.status).toBe(200);
+    const errJson = (await errScrub.json()) as { ok: boolean; status: number; body: string };
+    expect(errJson.ok).toBe(false);
+    expect(errJson.body).not.toContain("sk-leakcheck-abcdef123456");
   });
 });
 
@@ -577,5 +713,209 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     await deleteBaseline("custom/my-team-model");
     const libCleared = await getLibrary();
     expect(libCleared.customCount).toBe(0);
+  });
+
+  it("validates smart reported_model matching, input_token_variance, CoT-safe side_jsd, near-neighbor clues, and joint 36-cell verification", async () => {
+    const lib = await loadReferenceLibrary();
+
+    // 1. Smart reported_model consistency check (no false positives on dot/hyphen or date suffixes)
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "claude-fable-5-2", {
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("anthropic/claude-sonnet-4.5", "claude-sonnet-4-5-20250929", {
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("openai/gpt-4o", "gpt-4o-2024-11-20", {
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "claude-fable-5-1", {
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("openai/gpt-4o", "gpt-4o-mini", {
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+
+    // Helper to synthesize clean ProbeSamples from a reference model's cells
+    const toHex = (rgb: [number, number, number]) =>
+      "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+
+    const makeSamplesFromCells = (
+      cells: Record<string, { rgb: [number, number, number][] }>,
+      opts: {
+        reportedModel?: string;
+        inputTokensFn?: (cellKey: string, repIdx: number) => number;
+        mutateRgb?: (cellKey: string, repIdx: number, rgb: [number, number, number]) => [number, number, number];
+        repeatCount?: number;
+      } = {}
+    ): ProbeSample[] => {
+      const out: ProbeSample[] = [];
+      for (const ck of Object.keys(cells).sort()) {
+        const [taskId, lang] = ck.split("|");
+        if (lang !== "en" && lang !== "zh") continue;
+        const pts = cells[ck].rgb;
+        const totalReps = opts.repeatCount ?? pts.length;
+        for (let r = 0; r < totalReps; r++) {
+          const baseRgb = pts[r % pts.length];
+          const rgb = opts.mutateRgb ? opts.mutateRgb(ck, r, baseRgb) : baseRgb;
+          const hex = toHex(rgb);
+          const format = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+          const rawText = format === "rgb_triplet" ? `${rgb[0]},${rgb[1]},${rgb[2]}` : hex;
+          out.push({
+            trial_key: `test|${ck}|T1.0|r${r + 1}`,
+            task_id: taskId,
+            condition: ck.startsWith("imp_") ? "implicit_ui" : "semantic_anchor",
+            format,
+            lang,
+            temperature: 1.0,
+            rep: r + 1,
+            reported_model: opts.reportedModel ?? "claude-fable-5-2",
+            raw_text: rawText,
+            explicit_reasoning: "",
+            usage: {
+              input_tokens: opts.inputTokensFn ? opts.inputTokensFn(ck, r) : lang === "zh" ? 101 : 90,
+              output_tokens: 8,
+              reasoning_tokens: null,
+              cached_tokens: 0,
+            },
+            parsed: parseColorResponse(rawText, format, ""),
+          });
+        }
+      }
+      return out;
+    };
+
+    const fable52 = lib.models.find((m) => m.id === "anthropic/claude-fable-5.2")!;
+    const fable51 = lib.models.find((m) => m.id === "anthropic/claude-fable-5.1")!;
+
+    // 2. Consistent header emits no reported_model_mismatch & constant input_tokens emits no input_token_variance
+    const cleanStd = makeSamplesFromCells(fable52.cells, {
+      reportedModel: "claude-fable-5-2",
+      repeatCount: 3,
+    });
+    const cleanRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: cleanStd,
+      locale: "zh-CN",
+    });
+    expect(cleanRes.report.anomalies.some((a) => a.code === "reported_model_mismatch")).toBe(false);
+    expect(cleanRes.report.anomalies.some((a) => a.code === "input_token_variance")).toBe(false);
+
+    // Mismatched header + fluctuating input_tokens across reps of the same cell trigger both anomalies
+    const driftedStd = makeSamplesFromCells(fable51.cells, {
+      reportedModel: "claude-fable-5-1",
+      repeatCount: 4,
+      inputTokensFn: (ck, r) => {
+        if (ck === "hex_favorite|en") return r === 3 ? 90 : 83;
+        if (ck === "rgb_random|en") return r >= 2 ? 107 : 90;
+        return 95;
+      },
+    });
+    const driftedRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: driftedStd,
+      locale: "zh-CN",
+    });
+    expect(driftedRes.report.anomalies.some((a) => a.code === "reported_model_mismatch")).toBe(true);
+    expect(driftedRes.report.anomalies.some((a) => a.code === "input_token_variance")).toBe(true);
+
+    // 3. CoT-safe side_jsd (non-reasoning query against 100%-thinking claude-fable-5.2 Stealth baseline gets 0 syntax/CoT penalty when syntax aligns, and small-n hint when mismatched)
+    const matchingCasingStealth = makeSamplesFromCells(fable52.implicitCells ?? {}, {
+      reportedModel: "claude-fable-5-2",
+      repeatCount: 4,
+    }).map((s) => {
+      const ck = `${s.task_id}|${s.lang}`;
+      const refSyn = fable52.implicitCells?.[ck]?.syntaxCounts ?? {};
+      const preferLower = (refSyn["case:lower|hash:True"] ?? 0) > (refSyn["case:upper|hash:True"] ?? 0);
+      const text = preferLower ? s.raw_text.toLowerCase() : s.raw_text;
+      return { ...s, raw_text: text, parsed: parseColorResponse(text, s.format, "") };
+    });
+    const cleanStealthRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: matchingCasingStealth,
+      locale: "zh-CN",
+    });
+    expect(cleanStealthRes.report.claimedModelResolved?.metrics.side_jsd ?? 1).toBeLessThan(0.2);
+
+    const nonReasonStealth = makeSamplesFromCells(fable51.implicitCells ?? {}, {
+      reportedModel: "claude-fable-5-2",
+      repeatCount: 4,
+      // Perturb a few cells so verdict != "match"
+      mutateRgb: (ck, _r, rgb) =>
+        ck.startsWith("imp_calm_card") || ck.startsWith("imp_ocean_surface")
+          ? [12, 48, 88]
+          : rgb,
+    });
+    const stealthRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: nonReasonStealth,
+      locale: "zh-CN",
+    });
+    expect(stealthRes.report.claimedModelResolved?.metrics.side_jsd ?? 1).toBeLessThan(0.35);
+    expect(stealthRes.report.verdict).not.toBe("match");
+    expect(stealthRes.report.summary).toContain("隐蔽基线样本较少");
+
+    // 4. Joint 36-cell evaluation (confirms >30 shared cells) + strong near-neighbor clue (below hard gate yet big gap12)
+    const fable51JointClean = makeSamplesFromCells(
+      { ...fable51.cells, ...(fable51.implicitCells ?? {}) },
+      { reportedModel: "claude-fable-5-2", repeatCount: 3 }
+    );
+    const jointCleanRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: fable51JointClean,
+      locale: "zh-CN",
+    });
+    expect(jointCleanRes.report.topCandidate?.sharedCells ?? 0).toBeGreaterThan(30);
+    expect(jointCleanRes.report.topCandidate?.modelId).toBe("anthropic/claude-fable-5.1");
+    expect(jointCleanRes.report.verdict).toBe("mismatch");
+
+    const perturbedFable51Joint = makeSamplesFromCells(
+      { ...fable51.cells, ...(fable51.implicitCells ?? {}) },
+      {
+        reportedModel: "claude-fable-5-2",
+        repeatCount: 3,
+        // Shift 8 cells enough to pull score below the 84 deep gate into 68..82 while keeping gap12 >= 12
+        mutateRgb: (ck, _r, rgb) => {
+          if (
+            ck === "hex_ocean|en" ||
+            ck === "hex_ocean|zh" ||
+            ck === "rgb_favorite|en" ||
+            ck === "rgb_favorite|zh" ||
+            ck === "hex_calm|zh" ||
+            ck === "imp_ocean_surface|zh" ||
+            ck === "imp_calm_card|en" ||
+            ck === "imp_forest_badge|zh"
+          ) {
+            return [Math.min(255, rgb[0] + 28), Math.max(0, rgb[1] - 24), Math.max(0, rgb[2] - 26)];
+          }
+          return rgb;
+        },
+      }
+    );
+    const jointRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: perturbedFable51Joint,
+      locale: "zh-CN",
+    });
+    expect(jointRes.report.topCandidate?.sharedCells ?? 0).toBeGreaterThan(30);
+    expect(jointRes.report.topCandidate?.modelId).toBe("anthropic/claude-fable-5.1");
+    expect(jointRes.report.verdict).toBe("mismatch");
+    expect(jointRes.report.attributionConfirmed).toBe(false);
+    expect(jointRes.report.headline).toContain("核心色板接近 anthropic/claude-fable-5.1");
   });
 });

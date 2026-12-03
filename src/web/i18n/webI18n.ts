@@ -2,6 +2,11 @@ import type { Locale } from "../../core/types.js";
 
 export interface WebStrings {
   brandSubtitle: string;
+  uiMode: {
+    switcherLabel: string;
+    easy: string;
+    expert: string;
+  };
   tabs: {
     check: string;
     compare: string;
@@ -212,8 +217,112 @@ export interface WebStrings {
     clearBaselinesConfirm: string;
     cliHint: string;
     aboutTitle: string;
-    aboutDesc: string;
+    aboutAuthor: string;
+    aboutDoi: string;
+    aboutLicense: string;
+    aboutVersion: string;
     closeBtn: string;
+  };
+  easy: {
+    steps: {
+      target: string;
+      suspicions: string;
+      models: string;
+      run: string;
+    };
+    navBack: string;
+    navNext: string;
+    step1Title: string;
+    step1Subtitle: string;
+    scenarios: {
+      third_party_relay: { title: string; desc: string };
+      official_cloud: { title: string; desc: string };
+      compare_two: { title: string; desc: string };
+    };
+    demoEntryLabel: string;
+    demoEntryHint: string;
+    step2Title: string;
+    step2Subtitle: string;
+    step2CompareSubtitle: string;
+    step2MinOneHint: string;
+    singleSuspicions: {
+      cheap_swap: { title: string; desc: string; note: string };
+      mixed_routing: { title: string; desc: string };
+      prompt_injection: { title: string; desc: string };
+      cache_replay: { title: string; desc: string };
+      billing_overhead: { title: string; desc: string };
+      unsure: { title: string; desc: string };
+    };
+    compareSuspicions: {
+      different_weights: { title: string; desc: string };
+      silent_drift: { title: string; desc: string };
+      stealth_evasion: { title: string; desc: string };
+    };
+    step3Title: string;
+    step3Subtitle: string;
+    step3CompareSubtitle: string;
+    fetchModelsBtn: string;
+    fetchingModels: string;
+    fetchFailedTitle: string;
+    onlyLibraryToggle: string;
+    pickTop3Btn: string;
+    searchModelsPlaceholder: string;
+    manualAddLabel: string;
+    manualAddPlaceholder: string;
+    manualAddBtn: string;
+    fallbackPillsLabel: string;
+    selectedModelsCount: (count: number, max: number) => string;
+    maxModelsWarning: (max: number) => string;
+    upgradeDeepToggle: string;
+    upgradeDeepHint: string;
+    tierLibraryStealth: string;
+    tierLibraryStandard: string;
+    tierBlind: string;
+    stealthSkippedBadge: string;
+    budgetSummary: (models: number, calls: number) => string;
+    budgetSelectPrompt: string;
+    startCheckBtn: string;
+    compareSideATitle: string;
+    compareSideBTitle: string;
+    compareFetchDropdown: string;
+    compareSameModelHint: string;
+    step4Title: string;
+    runningQueueProgress: (current: number, total: number, modelId: string, roundLabel: string) => string;
+    runningCompareProgress: (roundLabel: string) => string;
+    roundStandardLabel: string;
+    roundStealthLabel: string;
+    abortBtn: string;
+    abortedNotice: string;
+    reportTitle: string;
+    checklistTitle: string;
+    accessNotesTitle: string;
+    modelsSectionTitle: string;
+    expandEvidenceBtn: string;
+    collapseEvidenceBtn: string;
+    openInExpertBtn: string;
+    openStandardInExpertBtn: string;
+    openStealthInExpertBtn: string;
+    retryModelBtn: string;
+    exportSiteJsonBtn: string;
+    restartBtn: string;
+    scoreStandardLabel: string;
+    scoreStealthLabel: string;
+    statusLabels: {
+      verified_match: string;
+      base_match_with_prompt_offset: string;
+      suspected_anti_probe: string;
+      mismatch_confirmed: string;
+      mismatch_unattributed: string;
+      blind_completed: string;
+      failed: string;
+    };
+    checkingClearLabel: string;
+    checkStatusLabels: {
+      clear: string;
+      signal: string;
+      confirmed: string;
+      note: string;
+    };
   };
   common: {
     close: string;
@@ -225,6 +334,11 @@ export interface WebStrings {
 
 const ZH_CN: WebStrings = {
   brandSubtitle: "基于色彩偏好的模型一致性检测工具",
+  uiMode: {
+    switcherLabel: "界面模式",
+    easy: "简易模式",
+    expert: "专业模式",
+  },
   tabs: {
     check: "验真",
     compare: "对比",
@@ -267,7 +381,7 @@ const ZH_CN: WebStrings = {
     modelPlaceholder: "例如 gpt-6.2-astra、gw-gpt-6-astra 或 claude-sonnet-5",
     claimedLabel: "声称模型",
     rebindAuto: "↺ 重新自动绑定",
-    blindOption: "未收录 · 盲测",
+    blindOption: "未收录（盲测）",
     matchedLibraryBadge: "已收录",
     blindTestBadge: "未收录  将进行全库盲比",
     stealthMissingWarn: (modelId) =>
@@ -440,9 +554,150 @@ const ZH_CN: WebStrings = {
     clearBaselinesConfirm: "确认清空当前浏览器保存的全部自定义基线？",
     cliHint: "如需在本地终端或内网环境离线运行 CLI / TUI：",
     aboutTitle: "关于影色舞 HuePrint",
-    aboutDesc:
-      "基于色彩偏好的模型一致性检测工具，结合 RGB100 正则化能量距离、分层置换检验与隐蔽 CSS/JSON 探针完成黑盒校验。",
+    aboutAuthor: "工具及论文作者: Kirarin (kirarin@kirarin.dev)",
+    aboutDoi: "影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930",
+    aboutLicense: "本工具采用 MIT 协议。",
+    aboutVersion: "当前版本: v1.0.0",
     closeBtn: "完成",
+  },
+  easy: {
+    steps: {
+      target: "你想检测什么",
+      suspicions: "哪些地方可疑",
+      models: "提供了哪些模型",
+      run: "开始检测",
+    },
+    navBack: "返回上一步",
+    navNext: "下一步",
+    step1Title: "你想检测什么？",
+    step1Subtitle: "选择当前接口的来源或用途，系统会自动匹配合适的连接与默认策略。",
+    scenarios: {
+      third_party_relay: {
+        title: "第三方中转站 / 聚合 API",
+        desc: "适用于商业中转站、OneAPI / NewAPI / Sub2API、订阅号池与各类聚合接口。",
+      },
+      official_cloud: {
+        title: "官方或云厂商 API",
+        desc: "适用于 OpenAI、Anthropic、OpenRouter、DeepSeek、Cloudflare 等官方与云平台端点。",
+      },
+      compare_two: {
+        title: "对比两个接口",
+        desc: "适用于官方 vs 中转、同一中转站不同渠道分组，或模型版本更新前后比对。",
+      },
+    },
+    demoEntryLabel: "没有 Key？直接回放离线演示案例（看个乐呵）",
+    demoEntryHint: "使用本地内置留出集回放真实检测效果，不发送网络请求。",
+    step2Title: "你认为它有哪些地方可疑？",
+    step2Subtitle: "可多选你感受到的异常现象，系统会按需自动编排常规或双轮隐蔽对比方案。",
+    step2CompareSubtitle: "可多选对比疑点，决定两侧接口的探测深度与是否交叉隐蔽核验。",
+    step2MinOneHint: "请至少选择一项可疑点或对比目标后再继续。",
+    singleSuspicions: {
+      cheap_swap: {
+        title: "价格异常便宜或体感变傻",
+        desc: "怀疑将高价主力模型偷换或降级为更廉价的型号。",
+        note: "注：色彩指纹仅检测底层模型权重是否被替换，无法检测同一模型调低“思考预算 / reasoning_effort”导致的降智。",
+      },
+      mixed_routing: {
+        title: "时好时坏、回答水准飘忽",
+        desc: "怀疑同一模型背后挂了多个号池混流掺水，或按请求粘性切池。",
+      },
+      prompt_injection: {
+        title: "回复风格怪异，或输入 Token 莫名多出几千",
+        desc: "怀疑接口前置注入固定系统提示词干扰，或对测试题做特殊路由（反侦察）。",
+      },
+      cache_replay: {
+        title: "响应快得反常或答案死板重复",
+        desc: "怀疑网关开启了响应缓存、低熵重放或温度被锁死。",
+      },
+      billing_overhead: {
+        title: "输出很短但 Token 账单虚高",
+        desc: "怀疑接口暗藏隐藏思考链或计费开销异常。",
+      },
+      unsure: {
+        title: "说不清哪里怪，先全面摸个底",
+        desc: "不指定单一症状，自动采用中英双语标准采样与多维度异常体检。",
+      },
+    },
+    compareSuspicions: {
+      different_weights: {
+        title: "怀疑两端底层不是同一个模型",
+        desc: "用核心颜色偏好几何对比两端模型权重是否一致。",
+      },
+      silent_drift: {
+        title: "怀疑近期悄悄更新、漂移或换了网关",
+        desc: "加量使用中英双语探针捕捉中等程度的行为与格式漂移。",
+      },
+      stealth_evasion: {
+        title: "怀疑一侧存在前置提示词或反侦察策略",
+        desc: "在隐蔽 CSS / JSON 语境下追加交叉对照，剥离系统指令干扰。",
+      },
+    },
+    step3Title: "它提供了哪些模型？",
+    step3Subtitle: "填写接口地址与 Key 并一键拉取模型列表（失败也可手动添加），最多勾选 6 个主力模型顺序体检。",
+    step3CompareSubtitle: "填写接口 A 与接口 B 的地址、密钥和对应模型名称（可各自拉取模型下拉选择）。",
+    fetchModelsBtn: "拉取模型列表",
+    fetchingModels: "正在拉取…",
+    fetchFailedTitle: "未能自动拉取 /v1/models（可能已关闭或鉴权受限），可直接手动添加或点选常见模型：",
+    onlyLibraryToggle: "只看指纹库已收录",
+    pickTop3Btn: "帮我挑 3 个主力模型",
+    searchModelsPlaceholder: "搜索模型 ID（如 gpt-6.2、claude、deepseek）…",
+    manualAddLabel: "手动添加模型 ID（支持逗号或换行一次粘贴多个）",
+    manualAddPlaceholder: "例如 gpt-6-luna, claude-opus-5.5, deepseek-v3.2",
+    manualAddBtn: "添加到检测清单",
+    fallbackPillsLabel: "常见主力模型快选：",
+    selectedModelsCount: (count, max) => `已选 ${count} / ${max} 个模型`,
+    maxModelsWarning: (max) => `单次顺检上限为 ${max} 个模型，超出请分批测验以免触发站点限流。`,
+    upgradeDeepToggle: "升级深度四语核验（120 次）",
+    upgradeDeepHint: "单模型可选：四语全量分布，适合疑难细微差异复查。",
+    tierLibraryStealth: "已收录 / 支持隐蔽",
+    tierLibraryStandard: "已收录 / 仅常规",
+    tierBlind: "未收录 / 仅盲测",
+    stealthSkippedBadge: "该模型暂无隐蔽基线，将跳过隐蔽轮并联动注入遥测",
+    budgetSummary: (models, calls) => `已选 ${models} 个模型，预计共发送 ${calls} 次探测请求`,
+    budgetSelectPrompt: "请先从左侧列表勾选或手动添加至少 1 个模型。",
+    startCheckBtn: "开始检测",
+    compareSideATitle: "接口 A（参照方）",
+    compareSideBTitle: "接口 B（待比对方）",
+    compareFetchDropdown: "从拉取清单选择",
+    compareSameModelHint: "若接口 B 模型留空，将自动沿用接口 A 的模型名称。",
+    step4Title: "站点巡检与体检报告",
+    runningQueueProgress: (current, total, modelId, roundLabel) =>
+      `正在检测第 ${current} / ${total} 个模型：${modelId}（${roundLabel}）`,
+    runningCompareProgress: (roundLabel) => `正在并发对比两个接口（${roundLabel}）`,
+    roundStandardLabel: "常规色板轮",
+    roundStealthLabel: "隐蔽探针轮",
+    abortBtn: "停止剩余检测",
+    abortedNotice: "已手动停止剩余队列，以下保留已完成的模型体检结果。",
+    reportTitle: "站点体检总单",
+    checklistTitle: "你的疑点核验清单",
+    accessNotesTitle: "接入特征与客观提示",
+    modelsSectionTitle: "逐模型明细结果",
+    expandEvidenceBtn: "显示 TOP-5",
+    collapseEvidenceBtn: "收起 TOP-5",
+    openInExpertBtn: "在专业暗房中深度查看",
+    openStandardInExpertBtn: "暗房查看常规轮",
+    openStealthInExpertBtn: "暗房查看隐蔽轮",
+    retryModelBtn: "重试此模型",
+    exportSiteJsonBtn: "导出完整体检 JSON",
+    restartBtn: "重新配置检测",
+    scoreStandardLabel: "常规分",
+    scoreStealthLabel: "隐蔽分",
+    statusLabels: {
+      verified_match: "验证一致",
+      base_match_with_prompt_offset: "底座一致（受前置提示词干扰）",
+      suspected_anti_probe: "疑似反侦察",
+      mismatch_confirmed: "模型不符",
+      mismatch_unattributed: "异常且未归因",
+      blind_completed: "盲测完成",
+      failed: "探测失败",
+    },
+    checkingClearLabel: "检测中：暂未发现异常",
+    checkStatusLabels: {
+      clear: "未发现异常",
+      signal: "存在迹象",
+      confirmed: "实锤检出",
+      note: "能力说明",
+    },
   },
   common: {
     close: "关闭",
@@ -454,6 +709,11 @@ const ZH_CN: WebStrings = {
 
 const EN_US: WebStrings = {
   brandSubtitle: "Color-Preference Model Consistency Detection Tool",
+  uiMode: {
+    switcherLabel: "Mode",
+    easy: "Easy",
+    expert: "Expert",
+  },
   tabs: {
     check: "Verify",
     compare: "Compare",
@@ -499,7 +759,7 @@ const EN_US: WebStrings = {
     modelPlaceholder: "e.g. gpt-6.2-astra, gw-gpt-6-astra, or claude-sonnet-5",
     claimedLabel: "Claimed Model",
     rebindAuto: "↺ Auto-bind",
-    blindOption: "Unlisted · Blind Attribution",
+    blindOption: "Unlisted (Blind Attribution)",
     matchedLibraryBadge: "Matched baseline",
     blindTestBadge: "Custom model (full-library match)",
     stealthMissingWarn: (modelId) =>
@@ -677,9 +937,150 @@ const EN_US: WebStrings = {
     clearBaselinesConfirm: "Clear all custom baselines stored in this browser?",
     cliHint: "For local terminal or private intranet CLI / TUI audits:",
     aboutTitle: "About HuePrint",
-    aboutDesc:
-      "Black-box LLM identity verification using RGB100 color geometry, regularized energy distance, permutation tests, and implicit CSS/JSON probes.",
+    aboutAuthor: "Tool & Paper Author: Kirarin (kirarin@kirarin.dev)",
+    aboutDoi: "HuePrint Preprint DOI: 10.5281/zenodo.24340930",
+    aboutLicense: "Licensed under the MIT License.",
+    aboutVersion: "Version: v1.0.0",
     closeBtn: "Done",
+  },
+  easy: {
+    steps: {
+      target: "Target",
+      suspicions: "Suspicions",
+      models: "Models",
+      run: "Run Check",
+    },
+    navBack: "Back",
+    navNext: "Continue",
+    step1Title: "What would you like to check?",
+    step1Subtitle: "Pick your endpoint type or goal so HuePrint selects sensible connection and probe defaults.",
+    scenarios: {
+      third_party_relay: {
+        title: "Third-Party Relay / Aggregator API",
+        desc: "Commercial relays, OneAPI / NewAPI / Sub2API gateways, shared pools, or proxy routers.",
+      },
+      official_cloud: {
+        title: "Official or Cloud Provider API",
+        desc: "OpenAI, Anthropic, OpenRouter, DeepSeek, Cloudflare, or your own deployment.",
+      },
+      compare_two: {
+        title: "Compare Two Endpoints",
+        desc: "Check whether Official vs. Relay, Group A vs. Group B, or Pre/Post update serve the same model.",
+      },
+    },
+    demoEntryLabel: "No API key? Replay offline demo cases (just for fun)",
+    demoEntryHint: "Replays built-in held-out test cohorts locally with zero external API calls.",
+    step2Title: "What feels suspicious about this endpoint?",
+    step2Subtitle: "Select all that apply so HuePrint plans standard and Stealth cross-checks automatically.",
+    step2CompareSubtitle: "Select the concerns behind your A/B comparison to pick depth and Stealth pairing.",
+    step2MinOneHint: "Select at least one suspicion or check goal to continue.",
+    singleSuspicions: {
+      cheap_swap: {
+        title: "Suspiciously cheap or feels downgraded",
+        desc: "Suspect a flagship model was swapped or downgraded to a cheaper weight tier.",
+        note: "Note: Color fingerprinting detects underlying model weight substitution, not reduced thinking budget / reasoning_effort throttling on the same model.",
+      },
+      mixed_routing: {
+        title: "Inconsistent quality across replies",
+        desc: "Suspect multiple upstream pools are mixed randomly or via sticky prompt routing.",
+      },
+      prompt_injection: {
+        title: "Odd response style or thousands of extra input tokens",
+        desc: "Suspect prepended hidden system prompts skewing behavior, or anti-probe routing on obvious tests.",
+      },
+      cache_replay: {
+        title: "Unnaturally fast or repetitive answers",
+        desc: "Suspect response caching, replay, or locked sampling distributions.",
+      },
+      billing_overhead: {
+        title: "Short text output but inflated output tokens",
+        desc: "Suspect hidden reasoning overhead or abnormal token billing.",
+      },
+      unsure: {
+        title: "Not sure what is wrong, run a general screen",
+        desc: "Bilingual Standard baseline sweep combined with multi-signal anomaly telemetry.",
+      },
+    },
+    compareSuspicions: {
+      different_weights: {
+        title: "Suspect different underlying model weights",
+        desc: "Compare core 3D color distributions across both endpoints.",
+      },
+      silent_drift: {
+        title: "Suspect silent checkpoint drift or gateway shift",
+        desc: "Use bilingual 60-call sampling per side to catch moderate drift.",
+      },
+      stealth_evasion: {
+        title: "Suspect prepended prompts or anti-probe routing on one side",
+        desc: "Cross-check in implicit CSS/JSON Stealth contexts to strip system-prompt bias.",
+      },
+    },
+    step3Title: "Which models does it expose?",
+    step3Subtitle: "Enter Base URL + API Key to fetch /v1/models (or add manually), then select up to 6 models.",
+    step3CompareSubtitle: "Enter Endpoint A and Endpoint B credentials and models (with optional model list lookup).",
+    fetchModelsBtn: "Fetch Model List",
+    fetchingModels: "Fetching…",
+    fetchFailedTitle: "Could not fetch /v1/models automatically (endpoint disabled or auth error). Add model IDs manually or pick common models below:",
+    onlyLibraryToggle: "Library matches only",
+    pickTop3Btn: "Pick 3 flagship models",
+    searchModelsPlaceholder: "Filter model IDs (e.g. gpt-6.2, claude, deepseek)…",
+    manualAddLabel: "Add model ID(s) manually (comma or newline separated)",
+    manualAddPlaceholder: "e.g. gpt-6-luna, claude-opus-5.5, deepseek-v3.2",
+    manualAddBtn: "Add to Check Queue",
+    fallbackPillsLabel: "Quick add common models:",
+    selectedModelsCount: (count, max) => `Selected ${count} / ${max} models`,
+    maxModelsWarning: (max) => `Batch limit is ${max} models per run to protect against gateway rate limits.`,
+    upgradeDeepToggle: "Upgrade to Deep 4-language check (120 calls)",
+    upgradeDeepHint: "Available when probing a single model for subtle cross-lingual shifts.",
+    tierLibraryStealth: "In Library / Stealth Ready",
+    tierLibraryStandard: "In Library / Standard Only",
+    tierBlind: "Unlisted / Blind Check",
+    stealthSkippedBadge: "No Stealth baseline for this model; using Standard + injection telemetry",
+    budgetSummary: (models, calls) => `Selected ${models} model(s), ~${calls} total calls planned`,
+    budgetSelectPrompt: "Select or add at least 1 model from the list first.",
+    startCheckBtn: "Start Check",
+    compareSideATitle: "Endpoint A (Reference)",
+    compareSideBTitle: "Endpoint B (Candidate)",
+    compareFetchDropdown: "Pick from fetched list",
+    compareSameModelHint: "If Endpoint B model is left empty, it mirrors Endpoint A's model ID.",
+    step4Title: "Site Sweep & Health Report",
+    runningQueueProgress: (current, total, modelId, roundLabel) =>
+      `Probing model ${current} / ${total}: ${modelId} (${roundLabel})`,
+    runningCompareProgress: (roundLabel) => `Comparing Endpoint A & B (${roundLabel})`,
+    roundStandardLabel: "Standard Sweep",
+    roundStealthLabel: "Stealth Sweep",
+    abortBtn: "Stop Remaining Checks",
+    abortedNotice: "Remaining queue stopped by user. Completed model results are preserved below.",
+    reportTitle: "Site Health Summary",
+    checklistTitle: "Your Suspicion Checklist",
+    accessNotesTitle: "Observed Access Characteristics",
+    modelsSectionTitle: "Per-Model Findings",
+    expandEvidenceBtn: "Show TOP-5",
+    collapseEvidenceBtn: "Hide TOP-5",
+    openInExpertBtn: "Inspect in Darkroom",
+    openStandardInExpertBtn: "Open Standard in Darkroom",
+    openStealthInExpertBtn: "Open Stealth in Darkroom",
+    retryModelBtn: "Retry Model",
+    exportSiteJsonBtn: "Export Full Report JSON",
+    restartBtn: "New Check",
+    scoreStandardLabel: "Standard",
+    scoreStealthLabel: "Stealth",
+    statusLabels: {
+      verified_match: "Verified Match",
+      base_match_with_prompt_offset: "Base Match (System Prompt Offset)",
+      suspected_anti_probe: "Suspected Anti-Probe Routing",
+      mismatch_confirmed: "Mismatch Detected",
+      mismatch_unattributed: "Abnormal / Unattributed",
+      blind_completed: "Blind Screen Done",
+      failed: "Check Failed",
+    },
+    checkingClearLabel: "Checking: No anomaly so far",
+    checkStatusLabels: {
+      clear: "No Anomaly",
+      signal: "Signal Noted",
+      confirmed: "Confirmed",
+      note: "Scope Note",
+    },
   },
   common: {
     close: "Close",

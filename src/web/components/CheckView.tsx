@@ -23,6 +23,7 @@ import {
   saveBaseline,
 } from "../api.js";
 import type { WebStrings } from "../i18n/webI18n.js";
+import type { EasyInjectedAudit } from "../easy/types.js";
 import type {
   AuditResultPayload,
   DemoScenarioSummary,
@@ -54,6 +55,7 @@ interface CheckViewProps {
   strings: WebStrings;
   onAnnounce: (msg: string) => void;
   onBaselineSaved: (model: ReferenceModel) => void;
+  injectedAudit?: EasyInjectedAudit | null;
 }
 
 type ProviderKey = "openai" | "anthropic" | "openrouter" | "deepseek" | "custom";
@@ -168,6 +170,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
   strings,
   onAnnounce,
   onBaselineSaved,
+  injectedAudit,
 }) => {
   const [provider, setProvider] = useState<ProviderKey>("openrouter");
   const [baseUrl, setBaseUrl] = useState("https://openrouter.ai/api/v1");
@@ -204,12 +207,44 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const deepSecRef = useRef<HTMLElement | null>(null);
   const refDetailCache = useRef<Map<string, ReferenceModel>>(new Map());
+  const lastInjectedTokenRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!injectedAudit || lastInjectedTokenRef.current === injectedAudit.token) return;
+    lastInjectedTokenRef.current = injectedAudit.token;
+    abortRef.current?.abort();
+    const ctx = injectedAudit.endpointContext;
+    setRunning(false);
+    setActiveDemoId(null);
+    setProvider("custom");
+    if (ctx.baseUrl) setBaseUrl(ctx.baseUrl);
+    setApiKey(ctx.apiKey);
+    setModel(ctx.requestModelId);
+    setModelUserEdited(true);
+    setClaimedId(ctx.claimedModelId);
+    setClaimedManual(!ctx.claimedModelId);
+    setProtocol(ctx.protocol);
+    setPreset(ctx.preset);
+    onTransportChange(ctx.transport);
+    setUrlInvalid(false);
+    setUrlError(null);
+    setModelInvalid(false);
+    setModelError(null);
+    setErrorMsg(null);
+    setSelectedCell(null);
+    setBaselineSaved(false);
+    setSamples(injectedAudit.payload.samples);
+    setTotalCalls(injectedAudit.payload.samples.length);
+    setResult(injectedAudit.payload);
+    setElapsedMs(0);
+    setEstTokens(0);
+  }, [injectedAudit, onTransportChange]);
 
   useEffect(() => {
     if (!prefillModel) return;

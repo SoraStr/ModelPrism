@@ -1,12 +1,14 @@
 import React, { useMemo } from "react";
 import type { Locale } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
-import type { AppTab } from "../types.js";
+import type { AppTab, UiMode } from "../types.js";
 import { hexHue, safeCssHex } from "../utils/color.js";
 
 const BAR_CELLS = 16;
 
 interface HeaderProps {
+  uiMode: UiMode;
+  onUiModeChange: (next: UiMode) => void;
   activeTab: AppTab;
   onTabChange: (tab: AppTab) => void;
   locale: Locale;
@@ -18,6 +20,8 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  uiMode,
+  onUiModeChange,
   activeTab,
   onTabChange,
   locale,
@@ -60,7 +64,7 @@ export const Header: React.FC<HeaderProps> = ({
         ))}
       </div>
 
-      <header className="top">
+      <header className={uiMode === "easy" ? "top is-easy" : "top"}>
         <div className="brand" title={strings.brandSubtitle}>
           <svg viewBox="0 0 20 20" aria-hidden="true">
             <circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
@@ -80,25 +84,44 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        <nav className="nav" aria-label={locale === "zh-CN" ? "主导航" : "Primary navigation"}>
-          {tabs.map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                aria-current={active ? "page" : undefined}
-                onClick={() => onTabChange(t.id)}
-              >
-                <small>{t.index}</small>
-                {t.label}
-              </button>
-            );
-          })}
-        </nav>
+        {uiMode === "expert" && (
+          <nav className="nav" aria-label={locale === "zh-CN" ? "主导航" : "Primary navigation"}>
+            {tabs.map((t) => {
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onTabChange(t.id)}
+                >
+                  <small>{t.index}</small>
+                  {t.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         <div className="top-r">
-          <span className="proto">PROTOCOL rgb100_v1</span>
+          <div className="mode-switch" role="group" aria-label={strings.uiMode.switcherLabel}>
+            <button
+              type="button"
+              aria-pressed={uiMode === "easy"}
+              onClick={() => onUiModeChange("easy")}
+            >
+              {strings.uiMode.easy}
+            </button>
+            <button
+              type="button"
+              aria-pressed={uiMode === "expert"}
+              onClick={() => onUiModeChange("expert")}
+            >
+              {strings.uiMode.expert}
+            </button>
+          </div>
+
+          {uiMode === "expert" && <span className="proto">PROTOCOL rgb100_v1</span>}
 
           <button
             type="button"
