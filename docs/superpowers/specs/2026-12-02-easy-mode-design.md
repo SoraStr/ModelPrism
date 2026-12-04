@@ -263,7 +263,7 @@
 - **核心文案微调（消除 `U+00B7` 中圆点）**：
   - `src/core/i18n.ts`：清理 `ZH_CN.verdictHeadlines` 中 3 处 `U+00B7`。
   - `src/core/modelBinding.ts`：清理 `formatBindingLabel` 中 `U+00B7`。
-  - *同步备忘*：实现验收后需将这两处改动同步回主仓 `/Users/hexiguan/Gemini/HuePrint` 保持 `core` 一致。
+  - *同步备忘*：实现验收后需将这两处改动同步回主仓 `HuePrint` 保持 `core` 一致。
 - **简易模式纯逻辑层**：
   - `src/web/easy/types.ts`（新）
   - `src/web/easy/planBuilder.ts`（新）

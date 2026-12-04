@@ -112,8 +112,6 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {uiMode === "expert" && <span className="proto">rgb100_v1</span>}
-
           <button
             type="button"
             className="ibtn is-desk"

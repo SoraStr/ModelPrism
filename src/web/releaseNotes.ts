@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.2.1";
+export const APP_VERSION = "1.3.0";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,81 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "1.3.0",
+    date: "2026-12-05",
+    headline: {
+      "zh-CN": "界面层级全面升级、文案更易懂，优化检测动线与展示细节",
+      "en-US": "Clearer copy, unified 4-level visual hierarchy, and cleaner workflows",
+    },
+    items: [
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "全站文案精简与术语统一",
+          "en-US": "Clearer copy and unified terminology",
+        },
+        detail: {
+          "zh-CN":
+            "精简说明文字并统一常用词表，去掉多余数字与重复提示；保留专业模式下的完整技术指标，让新手和进阶用户都能快速读懂结果。",
+          "en-US":
+            "Streamlined copy and unified terminology across all modes while keeping full technical metrics in Expert Mode.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "四级视觉层级与统一交互语言",
+          "en-US": "4-level visual hierarchy and unified UI language",
+        },
+        detail: {
+          "zh-CN":
+            "重构画布、侧栏、内容卡片与结论卡的视觉层级，统一折射蓝选中态、按钮高度与只读徽章样式；统一检测页与对比页左侧栏宽度，未开始检测前隐藏空白逐题颜色对照，所有色块承载面保持零色偏并通过无障碍对比度校验。",
+          "en-US":
+            "Introduced a 4-level surface hierarchy, unified interactive accent and control sizing, matched Check and Compare sidebar widths, and hid empty probe strips before a run starts.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "操作动线与页面布局归位",
+          "en-US": "Streamlined layout and cleaner controls",
+        },
+        detail: {
+          "zh-CN":
+            "将连接方式与接口协议收纳进高级选项，Claude 官方签名验证与交叉验签收进结论卡操作区；简易模式新增接口协议折叠项，检测中仅展示实时进度；模型库整合顶部工具栏，以清晰微标签替代生僻符号。",
+          "en-US":
+            "Moved transport and protocol settings into Advanced options, integrated Claude signature checks into the verdict card, added protocol selection in Easy Mode, and unified the Model Library toolbar with readable tags.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "DeepSeek V4.1 Flash 版本提醒与关于页完善",
+          "en-US": "DeepSeek V4.1 Flash version notice and updated About dialog",
+        },
+        detail: {
+          "zh-CN":
+            "绑定 DeepSeek V4.1 Flash 或其 1017 版本时提示两个后训练版本指纹不同；设置中的关于页新增项目仓库与论文 DOI 直达链接，以及可展开的赞赏码入口。",
+          "en-US":
+            "Added a version-check reminder when binding DeepSeek V4.1 Flash variants, plus direct repository and paper DOI links and a collapsible sponsor QR card in Settings.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "修复 Top-5 列表换行溢出与盲测重复提示",
+          "en-US": "Fixed Top-5 ranking overflow and duplicate blind-test hints",
+        },
+        detail: {
+          "zh-CN":
+            "修复最接近模型 Top-5 在窄宽度下标签换行溢出覆盖下一行的问题，并去除与下方厂商重复的斜杠前缀；选择全库盲测时自动隐藏下方重复的未收录提示行。",
+          "en-US":
+            "Fixed badge wrap overflow in the Top-5 ranking list, removed redundant vendor prefixes above vendor labels, and hid duplicate unlisted hints during blind tests.",
+        },
+      },
+    ],
+  },
   {
     version: "1.2.1",
     date: "2026-12-05",

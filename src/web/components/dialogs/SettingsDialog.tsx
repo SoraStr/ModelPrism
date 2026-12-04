@@ -33,6 +33,27 @@ export interface SettingsDialogProps {
   strings: WebStrings;
 }
 
+const MODELPRISM_REPO_TEXT = "SoraStr/ModelPrism";
+const MODELPRISM_REPO_URL = "https://github.com/SoraStr/ModelPrism";
+const HUEPRINT_DOI_TEXT = "10.5281/zenodo.24340930";
+const HUEPRINT_DOI_URL = "https://doi.org/10.5281/zenodo.24340930";
+
+function renderWithExternalLink(text: string, target: string, href: string): React.ReactNode {
+  const idx = text.indexOf(target);
+  if (idx < 0) return text;
+  const before = text.slice(0, idx);
+  const after = text.slice(idx + target.length);
+  return (
+    <>
+      {before}
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {target}
+      </a>
+      {after}
+    </>
+  );
+}
+
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
   onClose,
@@ -56,6 +77,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   strings,
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
+  const [showCoffeeQr, setShowCoffeeQr] = useState(false);
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== "undefined" && window.matchMedia
       ? window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -63,7 +85,10 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   );
 
   useEffect(() => {
-    if (!open) setConfirmClear(false);
+    if (!open) {
+      setConfirmClear(false);
+      setShowCoffeeQr(false);
+    }
   }, [open]);
 
   useEffect(() => {
@@ -298,13 +323,46 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               <b>{strings.settings.aboutProductName}</b>
             </div>
             <span>{strings.brandSubtitle}</span>
-            <span>{strings.settings.aboutOriginRepo}</span>
-            <span>{strings.settings.aboutCredit}</span>
+            <span>
+              {renderWithExternalLink(
+                strings.settings.aboutOriginRepo,
+                MODELPRISM_REPO_TEXT,
+                MODELPRISM_REPO_URL
+              )}
+            </span>
+            <div className="dlg-about-coffee">
+              <button
+                type="button"
+                className="dlg-coffee-btn"
+                aria-expanded={showCoffeeQr}
+                onClick={() => setShowCoffeeQr((v) => !v)}
+              >
+                {strings.settings.aboutCoffeeLabel}
+              </button>
+              {showCoffeeQr && (
+                <div className="dlg-coffee-qr">
+                  <img
+                    src="/sponsor-qr.jpg"
+                    alt={strings.settings.aboutCoffeeAlt}
+                    width={240}
+                    height={240}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </div>
+              )}
+            </div>
           </div>
           <div className="dlg-about-hp">
             <div className="dlg-h">{strings.settings.aboutTitle}</div>
             <div>{strings.settings.aboutAuthor}</div>
-            <div>{strings.settings.aboutDoi}</div>
+            <div>
+              {renderWithExternalLink(
+                strings.settings.aboutDoi,
+                HUEPRINT_DOI_TEXT,
+                HUEPRINT_DOI_URL
+              )}
+            </div>
             <div>{strings.settings.aboutLicense}</div>
             <div className="dlg-about-ver-row">
               <span className="mono">{strings.settings.aboutVersion}</span>
@@ -319,11 +377,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               )}
             </div>
           </div>
-        </div>
-        <div className="dlg-actions">
-          <button type="button" className="btn primary" onClick={onClose}>
-            {strings.settings.closeBtn}
-          </button>
         </div>
       </div>
     </NativeModal>

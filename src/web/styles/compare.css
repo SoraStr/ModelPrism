@@ -1,9 +1,7 @@
 /* ModelPrism 棱镜 — Expert Compare (对比) stylesheet.
    Extends check.css + primitives.css; re-declares nothing.
+   Uses the same .shell left-rail width (var(--rail)) as Check so switching tabs never shifts.
    A/B identity is a letter in a bordered chip — never a hue. */
-
-/* two endpoint forms need a wider rail than Check */
-.shell.is-compare { grid-template-columns: minmax(360px, 420px) minmax(0, 1fr); }
 
 /* A / B identity: a letter in a bordered chip */
 .side-badge {
@@ -53,10 +51,6 @@
 
 /* deep-inspection heading */
 .shell.is-compare .sec-sub { margin: 4px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-2); max-width: 62ch; }
-
-@media (max-width: 1080px) {
-  .shell.is-compare { grid-template-columns: minmax(0, 1fr); }
-}
 
 @media (max-width: 720px) {
   .acq-row { grid-template-columns: auto minmax(0, 1fr) auto; }

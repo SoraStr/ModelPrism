@@ -852,25 +852,27 @@ export const CompareView: React.FC<CompareViewProps> = ({
           }
         />
 
-        <ColorDnaStrip
-          variant="compare"
-          phase={dnaPhase}
-          title={strings.compare.dnaTitle}
-          subtitle={strings.compare.dnaSubtitle}
-          refLabel={displayLabelA}
-          queryLabel={displayLabelB}
-          referencePointsByCell={result?.pointsAByCell ?? {}}
-          queryPointsByCell={result?.pointsBByCell ?? {}}
-          liveSamples={phase === "running" ? samplesA : result?.samplesA ?? samplesA}
-          liveSamplesB={phase === "running" ? samplesB : result?.samplesB ?? samplesB}
-          expectedSlotsPerCell={expectedSlotsPerCell}
-          cellDistancesByCell={result?.cellDistancesByCell}
-          selectedCell={selectedCell}
-          onSelectCell={handleSelectDnaCell}
-          prompts={prompts}
-          locale={locale}
-          strings={strings}
-        />
+        {dnaPhase !== "idle" && (
+          <ColorDnaStrip
+            variant="compare"
+            phase={dnaPhase}
+            title={strings.compare.dnaTitle}
+            subtitle={strings.compare.dnaSubtitle}
+            refLabel={displayLabelA}
+            queryLabel={displayLabelB}
+            referencePointsByCell={result?.pointsAByCell ?? {}}
+            queryPointsByCell={result?.pointsBByCell ?? {}}
+            liveSamples={phase === "running" ? samplesA : result?.samplesA ?? samplesA}
+            liveSamplesB={phase === "running" ? samplesB : result?.samplesB ?? samplesB}
+            expectedSlotsPerCell={expectedSlotsPerCell}
+            cellDistancesByCell={result?.cellDistancesByCell}
+            selectedCell={selectedCell}
+            onSelectCell={handleSelectDnaCell}
+            prompts={prompts}
+            locale={locale}
+            strings={strings}
+          />
+        )}
 
         {result && !running && (
           <div className="reveal">

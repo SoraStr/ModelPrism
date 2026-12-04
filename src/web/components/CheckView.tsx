@@ -1477,29 +1477,29 @@ export const CheckView: React.FC<CheckViewProps> = ({
           </div>
         )}
 
-        <ColorDnaStrip
-          variant="verify"
-          phase={dnaPhase}
-          collapsible={phase === "idle"}
-          defaultOpen={phase !== "idle"}
-          title={strings.results.dnaTitle}
-          subtitle={strings.results.dnaSubtitle}
-          refLabel={dnaRefLabel}
-          candidateLabel={topCandidateId || "—"}
-          isCandidateSameAsClaimed={isCandSameAsClaimed}
-          referencePointsByCell={dnaRefPoints}
-          queryPointsByCell={result?.queryPointsByCell}
-          candidatePointsByCell={result?.topCandidatePointsByCell}
-          liveSamples={phase === "running" ? samples : result?.samples ?? samples}
-          expectedSlotsPerCell={expectedSlotsPerCell}
-          cellDistancesByCell={result?.cellDistancesByCell}
-          candidateDistancesByCell={result?.topCandidateCellDistancesByCell}
-          selectedCell={selectedCell}
-          onSelectCell={handleSelectDnaCell}
-          prompts={prompts}
-          locale={locale}
-          strings={strings}
-        />
+        {dnaPhase !== "idle" && (
+          <ColorDnaStrip
+            variant="verify"
+            phase={dnaPhase}
+            title={strings.results.dnaTitle}
+            subtitle={strings.results.dnaSubtitle}
+            refLabel={dnaRefLabel}
+            candidateLabel={topCandidateId || "—"}
+            isCandidateSameAsClaimed={isCandSameAsClaimed}
+            referencePointsByCell={dnaRefPoints}
+            queryPointsByCell={result?.queryPointsByCell}
+            candidatePointsByCell={result?.topCandidatePointsByCell}
+            liveSamples={phase === "running" ? samples : result?.samples ?? samples}
+            expectedSlotsPerCell={expectedSlotsPerCell}
+            cellDistancesByCell={result?.cellDistancesByCell}
+            candidateDistancesByCell={result?.topCandidateCellDistancesByCell}
+            selectedCell={selectedCell}
+            onSelectCell={handleSelectDnaCell}
+            prompts={prompts}
+            locale={locale}
+            strings={strings}
+          />
+        )}
 
         {result && !running && (
           <div className="reveal">

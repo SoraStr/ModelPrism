@@ -264,6 +264,8 @@ export interface WebStrings {
     aboutVersion: string;
     aboutOriginRepo: string;
     aboutCredit: string;
+    aboutCoffeeLabel: string;
+    aboutCoffeeAlt: string;
     closeBtn: string;
     aboutProductName: string;
     labelsLabel: string;
@@ -451,8 +453,8 @@ const ZH_CN: WebStrings = {
     demosTitle: "体验演示",
     callsUnit: "题",
     idleHeadline: "填写接口信息开始检测，或先点左侧体验演示",
-    idleSummary: (countLabel) =>
-      `棱镜会向接口发送 30–60 道轻量色彩测试题，并与模型库${countLabel ? ` ${countLabel} 个` : ""}参考样本比对，快速判断是否为真实模型。`,
+    idleSummary: () =>
+      "棱镜会向接口发送轻量色彩测试题，并与模型库参考样本比对，快速判断是否为真实模型。",
     demoLabel: "演示",
     demoPills: {
       match: "一致 GPT-4o",
@@ -689,12 +691,14 @@ const ZH_CN: WebStrings = {
     clearBaselinesConfirm: "确认清空本浏览器保存的全部样本？",
     cliHint: "如需在命令行离线运行：",
     aboutTitle: "关于影色舞 HuePrint",
-    aboutAuthor: "工具及论文作者: Kirarin (kirarin@kirarin.dev)",
+    aboutAuthor: "工具及论文作者: 琦拉铃 (kirarin@kirarin.dev)",
     aboutDoi: "影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930",
     aboutLicense: "本工具采用 MIT 协议。",
     aboutVersion: `当前版本: v${APP_VERSION}`,
     aboutOriginRepo: "项目仓库：SoraStr/ModelPrism",
     aboutCredit: "ModelTrace 制作组在此感谢该方法原作者 Kirarin。",
+    aboutCoffeeLabel: "如果觉得好用，给作者买杯咖啡？",
+    aboutCoffeeAlt: "琦拉铃的赞赏码",
     closeBtn: "完成",
     aboutProductName: "棱镜 ModelPrism",
     labelsLabel: "色值文字",
@@ -931,8 +935,8 @@ const EN_US: WebStrings = {
     demosTitle: "Try Demo",
     callsUnit: "calls",
     idleHeadline: "Enter your API details to check, or try an offline demo",
-    idleSummary: (countLabel) =>
-      `ModelPrism sends 30–60 compact color prompts and compares the replies against ${countLabel ? `${countLabel} ` : ""}built-in references.`,
+    idleSummary: () =>
+      "ModelPrism sends compact color prompts and compares the replies against built-in references.",
     demoLabel: "Demo",
     demoPills: {
       match: "Match GPT-4o",
@@ -1175,6 +1179,8 @@ const EN_US: WebStrings = {
     aboutVersion: `Version: v${APP_VERSION}`,
     aboutOriginRepo: "Repository: SoraStr/ModelPrism",
     aboutCredit: "The ModelTrace team thanks Kirarin, the original author of this method.",
+    aboutCoffeeLabel: "Find this useful? Buy the author a coffee?",
+    aboutCoffeeAlt: "Kirarin's sponsor QR code",
     closeBtn: "Done",
     aboutProductName: "ModelPrism",
     labelsLabel: "Color Codes",

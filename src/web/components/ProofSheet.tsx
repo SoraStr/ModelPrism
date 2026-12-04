@@ -266,22 +266,12 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
       : [];
 
   const facts: readonly FactEntry[] = useMemo(() => {
-    if (phase === "idle") {
-      return locale === "zh-CN"
-        ? [
-            { label: "状态", value: "等待开始", plain: true },
-            { label: "模型库", value: countLabel ? `${countLabel} 个模型` : "内置模型库", plain: true },
-          ]
-        : [
-            { label: "Status", value: "Ready", plain: true },
-            { label: "Library", value: countLabel ? `${countLabel} models` : "Built-in", plain: true },
-          ];
-    }
+    if (phase === "idle") return [];
     if (phase === "running") {
       return runningFacts ?? [];
     }
     return doneFacts ?? [];
-  }, [phase, locale, countLabel, runningFacts, doneFacts]);
+  }, [phase, runningFacts, doneFacts]);
 
   const slotCount = Math.max(12, Math.min(120, totalExpected || 30));
 

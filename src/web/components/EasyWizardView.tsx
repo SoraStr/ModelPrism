@@ -105,8 +105,7 @@ function splitMarks(text: string): [string, string, string] {
 const EasyHero: React.FC<{
   strings: WebStrings;
   locale: Locale;
-  libraryCount: number;
-}> = ({ strings, locale, libraryCount }) => {
+}> = ({ strings, locale }) => {
   const hero = strings.easy.hero;
   const [markOpen, markWord, markClose] = splitMarks(hero.title[1]);
   return (
@@ -126,11 +125,6 @@ const EasyHero: React.FC<{
           {hero.title[2]}
         </h1>
         <p className="easy-hero-sub">{hero.sub}</p>
-        <ul className="easy-hero-facts">
-          <li>{hero.factKey}</li>
-          <li>{hero.factLocal}</li>
-          <li>{hero.factLibrary(String(libraryCount))}</li>
-        </ul>
       </div>
 
       <div className="easy-hero-art" aria-hidden="true">
@@ -1085,11 +1079,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   return (
     <div className="easy-wrap">
       {step === 1 && (
-        <EasyHero
-          strings={strings}
-          locale={locale}
-          libraryCount={libraryModels.length}
-        />
+        <EasyHero strings={strings} locale={locale} />
       )}
 
       <nav className="easy-stepper" aria-label={strings.uiMode.easy}>

@@ -344,6 +344,54 @@ dialog::backdrop {
   color: var(--ink-2);
 }
 
+.dlg-about-coffee {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.dlg-coffee-btn {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 4px 10px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+  transition: color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease),
+    text-decoration-color var(--dur-1) var(--ease);
+}
+
+.dlg-coffee-btn:hover {
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  text-decoration-color: currentColor;
+}
+
+.dlg-coffee-qr {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: #ffffff;
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-1);
+}
+
+.dlg-coffee-qr img {
+  display: block;
+  width: 240px;
+  max-width: 100%;
+  height: auto;
+}
+
 .dlg-about-hp {
   display: grid;
   gap: 3px;
@@ -364,6 +412,19 @@ dialog::backdrop {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.dlg-about a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in oklab, currentColor 42%, transparent);
+  transition: color var(--dur-1) var(--ease), text-decoration-color var(--dur-1) var(--ease);
+}
+
+.dlg-about a:hover {
+  color: var(--accent-hover);
+  text-decoration-color: currentColor;
 }
 
 /* ==========================================================================
