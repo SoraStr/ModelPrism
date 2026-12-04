@@ -24,6 +24,7 @@ import {
 import { EasyWizardView } from "./components/EasyWizardView.js";
 import { Header } from "./components/Header.js";
 import { LibraryView } from "./components/LibraryView.js";
+import { CloseIcon } from "./components/shared/FormControls.js";
 import type { EasyInjectedAudit, EasyInjectedCompare } from "./easy/types.js";
 import { getWebStrings } from "./i18n/webI18n.js";
 import {
@@ -438,7 +439,7 @@ export const App: React.FC = () => {
                 onClick={() => setLoadError(null)}
                 aria-label={strings.common.close}
               >
-                ×
+                <CloseIcon />
               </button>
             </div>
           </div>

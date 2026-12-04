@@ -3,6 +3,7 @@ import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
 import {
   autoBindClaimedModel,
   formatBindingLabel,
+  isDeepSeekV41FlashVariant,
   resolveModelBinding,
   type ModelBinding,
 } from "../../core/modelBinding.js";
@@ -35,12 +36,25 @@ import type {
   ThemePreference,
 } from "../types.js";
 import { rgb255ToHex, safeCssHex } from "../utils/color.js";
+import { downloadJson } from "../utils/download.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
 import { MatchRanking } from "./MatchRanking.js";
 import { ProofSheet, type FactEntry } from "./ProofSheet.js";
-import { RgbCubeCanvas } from "./RgbCubeCanvas.js";
-import { DistanceReadoutTable, SwatchBook } from "./SwatchBook.js";
-import { TechnicalDrawer } from "./TechnicalDrawer.js";
+import { DistanceReadoutTable } from "./SwatchBook.js";
+import {
+  DeepInspectionPanel,
+  type DeepInspectionTab,
+} from "./shared/DeepInspectionPanel.js";
+import {
+  ApiKeyInput,
+  CloseIcon,
+  PROVIDER_PRESETS,
+  PresetModeGrid,
+  ProviderPresetChips,
+  RunActionButton,
+  TransportSwitch,
+  type ProviderKey,
+} from "./shared/FormControls.js";
 
 interface CheckViewProps {
   libraryModels: readonly LibraryModelSummary[];
@@ -61,45 +75,6 @@ interface CheckViewProps {
   injectedAudit?: EasyInjectedAudit | null;
 }
 
-type ProviderKey = "openai" | "anthropic" | "openrouter" | "deepseek" | "custom";
-type DeepTab = "space" | "book" | "log";
-
-const PROVIDER_PRESETS: Record<
-  ProviderKey,
-  { baseUrl: string; protocol: ApiProtocol; defaultModel: string; defaultRef: string }
-> = {
-  openai: {
-    baseUrl: "https://api.openai.com/v1",
-    protocol: "openai-chat",
-    defaultModel: "gpt-4o",
-    defaultRef: "",
-  },
-  anthropic: {
-    baseUrl: "https://api.anthropic.com",
-    protocol: "anthropic-messages",
-    defaultModel: "claude-sonnet-5",
-    defaultRef: "",
-  },
-  openrouter: {
-    baseUrl: "https://openrouter.ai/api/v1",
-    protocol: "openai-chat",
-    defaultModel: "claude-sonnet-5",
-    defaultRef: "",
-  },
-  deepseek: {
-    baseUrl: "https://api.deepseek.com/v1",
-    protocol: "openai-chat",
-    defaultModel: "deepseek-chat",
-    defaultRef: "",
-  },
-  custom: {
-    baseUrl: "",
-    protocol: "auto",
-    defaultModel: "",
-    defaultRef: "",
-  },
-};
-
 const DEMO_SHORT_ZH: Record<string, string> = {
   match: "真实模型验证",
   swap: "跨厂商偷换",
@@ -113,17 +88,6 @@ const DEMO_SHORT_EN: Record<string, string> = {
   downgrade: "Same-Family Downgrade",
   drift: "Cross-Gateway Drift",
 };
-
-function downloadJson(filename: string, data: unknown) {
-  const safeName = filename.replace(/[^A-Za-z0-9._-]+/g, "-");
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = safeName;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 function estimateStage2Calls(samples: readonly ProbeSample[]): number {
   if (samples.length === 0) return 30;
@@ -202,7 +166,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [result, setResult] = useState<AuditResultPayload | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
-  const [deepTab, setDeepTab] = useState<DeepTab>("space");
+  const [deepTab, setDeepTab] = useState<DeepInspectionTab>("space");
   const [baselineSaved, setBaselineSaved] = useState(false);
   const [previewRefModel, setPreviewRefModel] = useState<ReferenceModel | null>(null);
   const [aborted, setAborted] = useState(false);
@@ -393,12 +357,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setProtocol(p.protocol);
     if (!modelUserEdited || !model.trim()) {
       if (p.defaultModel) setModel(p.defaultModel);
-      if (p.defaultRef) {
-        setClaimedId(p.defaultRef);
-        setClaimedManual(true);
-      } else {
-        setClaimedManual(false);
-      }
+      setClaimedManual(false);
       setModelUserEdited(false);
     }
     setUrlInvalid(false);
@@ -783,37 +742,33 @@ export const CheckView: React.FC<CheckViewProps> = ({
               ? "深度 120"
               : "Deep 120"
             : locale === "zh-CN"
-              ? "隐蔽 32"
+              ? "伪装 32"
               : "Stealth 32";
     const list: FactEntry[] = [
-      { label: locale === "zh-CN" ? "端点" : "Endpoint", value: epText },
+      { label: locale === "zh-CN" ? "接口" : "Endpoint", value: epText },
       {
-        label: locale === "zh-CN" ? "通道" : "Transport",
+        label: locale === "zh-CN" ? "线路" : "Route",
         plain: true,
         value: activeDemoId
           ? locale === "zh-CN"
-            ? "本地回放"
-            : "Local Replay"
+            ? "本地演示"
+            : "Local Demo"
           : transport === "relay"
-            ? locale === "zh-CN"
-              ? "边缘中转"
-              : "Edge Relay"
-            : locale === "zh-CN"
-              ? "浏览器直连"
-              : "Direct",
+            ? strings.check.transportRelay
+            : strings.check.transportDirect,
       },
-      { label: locale === "zh-CN" ? "模式" : "Mode", value: modeWord, plain: true },
+      { label: locale === "zh-CN" ? "强度" : "Depth", value: modeWord, plain: true },
       { label: locale === "zh-CN" ? "并发" : "Concurrency", value: String(concurrency) },
       {
-        label: "Stage-2",
+        label: locale === "zh-CN" ? "自动加测" : "Re-check",
         plain: true,
         value: autoStage2
           ? locale === "zh-CN"
-            ? "临界时自动"
+            ? "开启"
             : "Auto"
           : locale === "zh-CN"
-            ? "手动"
-            : "Manual",
+            ? "关闭"
+            : "Off",
       },
     ];
     if (samples.length > 0) {
@@ -887,7 +842,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
       : rep.claimedModelResolved?.modelId ?? rep.claimedModelInput;
     const items: FactEntry[] = [
       {
-        label: locale === "zh-CN" ? "模型 ID → 声称" : "Model ID → Claimed",
+        label: locale === "zh-CN" ? "模型 → 对照" : "Model → Ref",
         value: `${reqModelText} → ${claimedTargetText}`,
       },
       { label: locale === "zh-CN" ? "统计量" : "Statistic", value: metric },
@@ -911,11 +866,16 @@ export const CheckView: React.FC<CheckViewProps> = ({
       const cotPct =
         rep.observedCotRate != null ? ` (${Math.round(rep.observedCotRate * 100)}%)` : "";
       items.push({
-        label: locale === "zh-CN" ? "匹配基线" : "Baseline",
+        label: locale === "zh-CN" ? "比对模式" : "Ref Mode",
+        plain: true,
         value:
           rep.reasoningProfileUsed === "cot_low"
-            ? `CoT${cotPct}`
-            : `Standard${rep.observedCotRate ? cotPct : ""}`,
+            ? locale === "zh-CN"
+              ? `思考模式${cotPct}`
+              : `Thinking${cotPct}`
+            : locale === "zh-CN"
+              ? `普通模式${rep.observedCotRate ? cotPct : ""}`
+              : `Standard${rep.observedCotRate ? cotPct : ""}`,
       });
     }
     if (rep.queryStats.medianLatencyMs != null) {
@@ -937,19 +897,19 @@ export const CheckView: React.FC<CheckViewProps> = ({
 
   const runningHeadline = activeDemoMeta
     ? locale === "zh-CN"
-      ? `正在向 ${activeDemoMeta.claimedModel} 发送 ${totalCalls} 次色彩探针`
-      : `Sending ${totalCalls} color probes to ${activeDemoMeta.claimedModel}`
+      ? `正在演示：${activeDemoMeta.claimedModel}（${totalCalls} 题）`
+      : `Replaying demo: ${activeDemoMeta.claimedModel} (${totalCalls} calls)`
     : locale === "zh-CN"
-      ? `正在向 ${model.trim()} 发送 ${totalCalls} 次色彩探针`
-      : `Sending ${totalCalls} color probes to ${model.trim()}`;
+      ? `正在检测 ${model.trim()}（共 ${totalCalls} 题）`
+      : `Checking ${model.trim()} (${totalCalls} calls)`;
 
   const runningSummary = activeDemoMeta
     ? locale === "zh-CN"
-      ? `回放留出集：${activeDemoMeta.title["zh-CN"]}。参考分布已从指纹库载入，实测颜色到达后逐格落版。`
-      : `Replaying held-out cohort: ${activeDemoMeta.title["en-US"]}. Live swatches populate slots on arrival.`
+      ? `正在回放示例：${activeDemoMeta.title["zh-CN"]}。`
+      : `Replaying example: ${activeDemoMeta.title["en-US"]}.`
     : locale === "zh-CN"
-      ? "声称参考分布已载入，实测颜色返回后将实时落入对应探针槽位。"
-      : "Reference bands loaded; incoming endpoint responses drop into probe slots in real time.";
+      ? "正在接收回答并实时比对颜色分布。"
+      : "Receiving replies and comparing color distributions in real time.";
 
   const canStage2 = Boolean(
     result &&
@@ -967,94 +927,88 @@ export const CheckView: React.FC<CheckViewProps> = ({
     result && !running && !result.report.recommendStage2 && validRatio < 0.8
   );
 
-  const deepTabs: { id: DeepTab; label: string }[] = [
-    { id: "space", label: locale === "zh-CN" ? "3D RGB100 空间" : "3D RGB100 Space" },
-    { id: "book", label: locale === "zh-CN" ? "原始采样  色卡" : "Swatch Book" },
-    { id: "log", label: locale === "zh-CN" ? "探针明细表" : "Probe Log" },
-  ];
-
-  const handleDeepTabKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const order = deepTabs.map((t) => t.id);
-    const i = order.indexOf(deepTab);
-    let next = -1;
-    if (e.key === "ArrowRight") next = (i + 1) % order.length;
-    else if (e.key === "ArrowLeft") next = (i - 1 + order.length) % order.length;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = order.length - 1;
-    if (next < 0) return;
-    e.preventDefault();
-    const id = order[next];
-    setDeepTab(id);
-    e.currentTarget.querySelector<HTMLButtonElement>(`#chk-tab-${id}`)?.focus();
-  };
-
   const stealthMissing =
     preset === "stealth" &&
     matchedLibraryModel != null &&
     !matchedLibraryModel.hasImplicitCanary;
 
+  const showDeepSeekV41FlashWarn =
+    isDeepSeekV41FlashVariant(currentBinding.claimedModelId) ||
+    (!claimedManual && !currentBinding.claimedModelId && isDeepSeekV41FlashVariant(model));
+
+  const canRunSigCheck = Boolean(
+    result &&
+      !running &&
+      !activeDemoId &&
+      baseUrl.trim() !== "" &&
+      (protocol === "anthropic-messages" || model.toLowerCase().includes("claude"))
+  );
+
+  const handleRunSigCheck = async () => {
+    setSigCheckRunning(true);
+    try {
+      const r = await runThinkingSignatureCheck({
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim() || undefined,
+        model: model.trim(),
+        protocol: "anthropic-messages",
+        accountId: accountId.trim() || undefined,
+        transport,
+      });
+      setSigCheckResult(r);
+    } finally {
+      setSigCheckRunning(false);
+    }
+  };
+
+  const sigCheckNotice =
+    canRunSigCheck && sigCheckResult ? (
+      <div
+        className={`notice-bar ${
+          sigCheckResult.status === "forged_uuid_signature"
+            ? "is-error"
+            : sigCheckResult.status === "ignored_by_proxy"
+              ? "is-warn"
+              : "is-info"
+        }`}
+        role="status"
+      >
+        <span>
+          {sigCheckResult.status === "verified_strict"
+            ? strings.check.sigPassed
+            : sigCheckResult.status === "forged_uuid_signature"
+              ? strings.check.sigForged
+              : sigCheckResult.status === "ignored_by_proxy"
+                ? strings.check.sigIgnored
+                : sigCheckResult.status === "no_thinking_block"
+                  ? strings.check.sigNoBlock
+                  : `${strings.check.sigError}${sigCheckResult.tamperDetail ?? ""}`}
+        </span>
+      </div>
+    ) : null;
+
   return (
     <div className="shell">
       {/* ================= Left Specimen Rail ================= */}
-      <aside className="rail" aria-label={locale === "zh-CN" ? "验真参数" : "Verification Specimen"}>
+      <aside className="rail" aria-label={locale === "zh-CN" ? "检测参数" : "Check Settings"}>
         <div className="rail-scroll">
         <form id="check-run-form" ref={railFormRef} onSubmit={handleAuditSubmit} noValidate>
           {/* 01 Endpoint */}
           <section className="rs">
             <h3 className="rs-h">
               <span className="idx">01</span>
-              {locale === "zh-CN" ? "端点" : "Endpoint"}
-              <em>ENDPOINT</em>
+              {strings.check.sectionEndpoint}
             </h3>
 
             <div className="fl">
-              <span>{strings.check.transportLabel}</span>
+              <span>{strings.check.quickPreset}</span>
             </div>
-            <div className="seg" role="group" aria-label={strings.check.transportLabel}>
-              <button
-                type="button"
-                aria-pressed={transport === "relay"}
-                onClick={() => onTransportChange("relay")}
-              >
-                {strings.check.transportRelay}
-              </button>
-              <button
-                type="button"
-                aria-pressed={transport === "direct"}
-                onClick={() => onTransportChange("direct")}
-              >
-                {strings.check.transportDirect}
-              </button>
-            </div>
-            <p className="fl" style={{ marginTop: "6px", marginBottom: "2px" }}>
-              <span className="hint">
-                {transport === "relay"
-                  ? strings.check.transportRelayHint
-                  : strings.check.transportDirectHint}
-              </span>
-            </p>
-
-            <div className="fl">
-              <span>{locale === "zh-CN" ? "快速填充" : "Quick Preset"}</span>
-            </div>
-            <div
-              className="chips"
-              role="group"
-              aria-label={locale === "zh-CN" ? "服务商快速填充" : "Provider presets"}
-            >
-              {(["openai", "anthropic", "openrouter", "deepseek", "custom"] as ProviderKey[]).map(
-                (k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    aria-pressed={provider === k}
-                    onClick={() => handleSelectProvider(k)}
-                  >
-                    {strings.check.providers[k]}
-                  </button>
-                )
-              )}
-            </div>
+            <ProviderPresetChips
+              selected={provider}
+              ariaLabel={strings.check.quickPreset}
+              onSelect={handleSelectProvider}
+              strings={strings}
+            />
 
             <label className="fl" htmlFor="check-url">
               <span>{strings.check.baseUrlLabel}</span>
@@ -1089,39 +1043,22 @@ export const CheckView: React.FC<CheckViewProps> = ({
 
             <label className="fl" htmlFor="check-key">
               <span>{strings.check.apiKeyLabel}</span>
-              <span className="hint">{strings.check.apiKeyHint}</span>
             </label>
-            <div className="in-wrap">
-              <input
-                id="check-key"
-                type={showKey ? "text" : "password"}
-                className="in mono"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={strings.check.apiKeyPlaceholder}
-                autoComplete="off"
-              />
-              <button
-                type="button"
-                className="ibtn"
-                aria-label={showKey ? strings.check.hideKey : strings.check.showKey}
-                aria-pressed={showKey}
-                onClick={() => setShowKey((v) => !v)}
-              >
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-                  <path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z" />
-                  <circle cx="8" cy="8" r="2" />
-                </svg>
-              </button>
-            </div>
+            <ApiKeyInput
+              id="check-key"
+              value={apiKey}
+              onChange={setApiKey}
+              showKey={showKey}
+              onToggleShowKey={() => setShowKey((v) => !v)}
+              strings={strings}
+            />
           </section>
 
           {/* 02 Model ID & Claimed Baseline */}
           <section className="rs">
             <h3 className="rs-h">
               <span className="idx">02</span>
-              {locale === "zh-CN" ? "模型与基线" : "Model & Baseline"}
-              <em>CLAIMED</em>
+              {strings.check.sectionModel}
             </h3>
 
             <label className="fl" htmlFor="check-model">
@@ -1180,22 +1117,30 @@ export const CheckView: React.FC<CheckViewProps> = ({
               emptyLabel={strings.common.selectNoMatch}
             />
 
-            <div className="fl" style={{ marginTop: "6px", marginBottom: 0 }}>
-              <span className="hint">{formatBindingLabel(currentBinding, locale)}</span>
-              {claimedManual && (
-                <button
-                  type="button"
-                  className="fl-link"
-                  onClick={() => {
-                    setClaimedManual(false);
-                  }}
-                >
-                  {strings.check.rebindAuto}
-                </button>
-              )}
-            </div>
+            {effectiveClaimedId && (
+              <div className="fl" style={{ marginTop: "6px", marginBottom: 0 }}>
+                <span className="hint">{formatBindingLabel(currentBinding, locale)}</span>
+                {claimedManual && (
+                  <button
+                    type="button"
+                    className="fl-link"
+                    onClick={() => {
+                      setClaimedManual(false);
+                    }}
+                  >
+                    {strings.check.rebindAuto}
+                  </button>
+                )}
+              </div>
+            )}
 
-            {matchedLibraryModel ? (
+            {showDeepSeekV41FlashWarn && (
+              <p className="field-warn" role="note">
+                {strings.check.deepseekV41FlashVersionWarn}
+              </p>
+            )}
+
+            {effectiveClaimedId && matchedLibraryModel && (
               <button
                 type="button"
                 className="libhit-btn"
@@ -1220,15 +1165,10 @@ export const CheckView: React.FC<CheckViewProps> = ({
                   ))}
                 </span>
               </button>
-            ) : (
-              <p className="libhit miss">
-                <span className="vdot" />
-                <span>{strings.check.blindTestBadge}</span>
-              </p>
             )}
 
             {stealthMissing && matchedLibraryModel && (
-              <p className="field-err" style={{ color: "var(--warn)", marginTop: "8px" }}>
+              <p className="field-warn" style={{ marginTop: "8px" }}>
                 {strings.check.stealthMissingWarn(matchedLibraryModel.id)}
               </p>
             )}
@@ -1238,57 +1178,20 @@ export const CheckView: React.FC<CheckViewProps> = ({
           <section className="rs">
             <h3 className="rs-h">
               <span className="idx">03</span>
-              {locale === "zh-CN" ? "采样" : "Sampling"}
-              <em>SAMPLING</em>
+              {strings.check.sectionSampling}
             </h3>
 
-            <div className="modes" role="radiogroup" aria-label={strings.check.modeLabel}>
-              {(
-                [
-                  {
-                    key: "quick" as const,
-                    title: locale === "zh-CN" ? "快速" : "Quick",
-                    n: 30,
-                    sub: locale === "zh-CN" ? "英文核心" : "EN core",
-                  },
-                  {
-                    key: "standard" as const,
-                    title: locale === "zh-CN" ? "标准" : "Standard",
-                    n: 60,
-                    sub: locale === "zh-CN" ? "中英双语" : "EN + ZH",
-                  },
-                  {
-                    key: "deep" as const,
-                    title: locale === "zh-CN" ? "深度" : "Deep",
-                    n: 120,
-                    sub: locale === "zh-CN" ? "四语全量" : "4 languages",
-                  },
-                  {
-                    key: "stealth" as const,
-                    title: locale === "zh-CN" ? "隐蔽" : "Stealth",
-                    n: 32,
-                    sub: "CSS / JSON",
-                  },
-                ] as const
-              ).map((m) => (
-                <label key={m.key} className="mode">
-                  <input
-                    type="radio"
-                    name="preset"
-                    value={m.key}
-                    checked={preset === m.key}
-                    onChange={() => setPreset(m.key)}
-                  />
-                  <b>{m.title}</b>
-                  <span className="n">{m.n}</span>
-                  <small>{m.sub}</small>
-                </label>
-              ))}
-            </div>
+            <PresetModeGrid
+              name="preset"
+              value={preset}
+              onChange={setPreset}
+              locale={locale}
+              strings={strings}
+            />
 
             <div className="switch-row">
               <label htmlFor="check-auto-s2">
-                {locale === "zh-CN" ? "临界时自动 Stage-2 复核" : "Auto Stage-2 on borderline"}
+                {strings.check.autoRecheckLabel}
               </label>
               <input
                 id="check-auto-s2"
@@ -1301,6 +1204,15 @@ export const CheckView: React.FC<CheckViewProps> = ({
 
             <details className="adv">
               <summary>{strings.check.moreOptions}</summary>
+
+              <div className="fl">
+                <span>{strings.check.transportLabel}</span>
+              </div>
+              <TransportSwitch
+                value={transport}
+                onChange={onTransportChange}
+                strings={strings}
+              />
 
               <label className="fl" htmlFor="check-proto">
                 <span>{strings.check.protocolLabel}</span>
@@ -1337,9 +1249,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
 
               <div className="switch-row" style={{ marginTop: "10px" }}>
                 <label htmlFor="check-fold-system">
-                  {locale === "zh-CN"
-                    ? "将 system 合并进 user（防 pong 拦截）"
-                    : "Fold system into user (bypass pong stubs)"}
+                  {strings.check.foldSystemLabel}
                 </label>
                 <input
                   id="check-fold-system"
@@ -1371,13 +1281,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
         <div className="rail-foot">
           {demos.length > 0 && (
             <div>
-              <p className="rail-foot-h">
-                {locale === "zh-CN" ? "离线示例（无需 Key）" : "Offline demos (no key needed)"}
-              </p>
+              <p className="rail-foot-h">{strings.check.demosTitle}</p>
               <div
                 className="demos"
                 role="group"
-                aria-label={locale === "zh-CN" ? "离线示例" : "Offline demos"}
+                aria-label={strings.check.demosTitle}
               >
                 {demos.map((d) => {
                   const vCls =
@@ -1410,46 +1318,20 @@ export const CheckView: React.FC<CheckViewProps> = ({
             </div>
           )}
 
-          {/* Distinct keys on purpose: without them React reuses one DOM node and
-              patches its type from "button" to "submit" the moment the run ends, so the
-              click that stopped the run still submits the form and starts a new one. */}
-          {running ? (
-            <button
-              key="stop"
-              type="button"
-              className="btn-run is-stop"
-              onClick={() => abortRef.current?.abort()}
-            >
-              <span>{strings.check.stopBtn}</span>
-              <span>ESC</span>
-            </button>
-          ) : (
-            <button
-              key="run"
-              type="submit"
-              form="check-run-form"
-              className="btn-run"
-              disabled={!baseUrl.trim() || !model.trim()}
-            >
-              <span>
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M10 3.2 17 16H3z" />
-                </svg>
-                {strings.check.startBtn}
-              </span>
-              <span>
+          <RunActionButton
+            running={running}
+            disabled={!baseUrl.trim() || !model.trim()}
+            formId="check-run-form"
+            startLabel={strings.check.startBtn}
+            stopLabel={strings.check.stopBtn}
+            badgeContent={
+              <>
                 <span className="mono">{presetCallCount}</span>{" "}
-                {locale === "zh-CN" ? "次调用" : "calls"}
-              </span>
-            </button>
-          )}
+                {strings.check.callsUnit}
+              </>
+            }
+            onStop={() => abortRef.current?.abort()}
+          />
         </div>
       </aside>
 
@@ -1470,7 +1352,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
               onClick={() => setErrorMsg(null)}
               aria-label={strings.common.close}
             >
-              ×
+              <CloseIcon />
             </button>
           </div>
         )}
@@ -1491,11 +1373,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           !activeDemoId &&
           result.report.anomalies.some((a) => a.code === "probe_interception_pong") && (
             <div className="notice-bar is-warn" role="status">
-              <span>
-                {locale === "zh-CN"
-                  ? "检测到网关拦截返回 msg_ping / pong 假桩，可尝试切隐蔽模式或开启“合并 system 进 user”重测。"
-                  : "Gateway returned synthetic msg_ping / pong interception stubs. Try switching to Stealth mode or folding the system prompt into the user message."}
-              </span>
+              <span>{strings.check.pongBanner}</span>
               <button
                 type="button"
                 className="btn sm"
@@ -1504,7 +1382,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
                   setTimeout(() => railFormRef.current?.requestSubmit(), 0);
                 }}
               >
-                {locale === "zh-CN" ? "切隐蔽重测" : "Retry Stealth"}
+                {strings.check.pongRetryStealth}
               </button>
               {!foldSystemIntoUser && (
                 <button
@@ -1515,79 +1393,9 @@ export const CheckView: React.FC<CheckViewProps> = ({
                     setTimeout(() => railFormRef.current?.requestSubmit(), 0);
                   }}
                 >
-                  {locale === "zh-CN" ? "合并 system 重测" : "Fold System & Retry"}
+                  {strings.check.pongRetryFold}
                 </button>
               )}
-            </div>
-          )}
-
-        {result &&
-          !running &&
-          !activeDemoId &&
-          baseUrl.trim() !== "" &&
-          (protocol === "anthropic-messages" || model.toLowerCase().includes("claude")) && (
-            <div
-              className={`notice-bar ${
-                sigCheckResult?.status === "forged_uuid_signature"
-                  ? "is-error"
-                  : sigCheckResult?.status === "ignored_by_proxy"
-                    ? "is-warn"
-                    : "is-info"
-              }`}
-              role="status"
-            >
-              <span>
-                {sigCheckResult
-                  ? sigCheckResult.status === "verified_strict"
-                    ? locale === "zh-CN"
-                      ? `1-bit 思考签名校验通过：签名体 ${sigCheckResult.signatureLen} 字符（${sigCheckResult.signatureKind}），篡改 1 bit 后被端点严格拒绝（HTTP ${sigCheckResult.tamperHttpStatus}）。`
-                      : `1-bit signature check PASSED: ${sigCheckResult.signatureLen}-char ${sigCheckResult.signatureKind} signature strictly rejected 1-bit tamper (HTTP ${sigCheckResult.tamperHttpStatus}).`
-                    : sigCheckResult.status === "forged_uuid_signature"
-                      ? locale === "zh-CN"
-                        ? `检测到伪造 UUID 思考签名（${sigCheckResult.signatureLen} 字符，非 Anthropic protobuf 信封）。`
-                        : `Forged UUID thinking signature detected (${sigCheckResult.signatureLen} chars, not Anthropic protobuf).`
-                      : sigCheckResult.status === "ignored_by_proxy"
-                        ? locale === "zh-CN"
-                          ? `中转层忽略历史 thinking 签名：篡改 1 bit 后端点仍返回 HTTP ${sigCheckResult.tamperHttpStatus}（未执行官方密码学校验）。`
-                          : `Proxy ignored tampered thinking signature (HTTP ${sigCheckResult.tamperHttpStatus} on 1-bit flip).`
-                        : sigCheckResult.status === "no_thinking_block"
-                          ? locale === "zh-CN"
-                            ? "本次 1-bit 探测未触发 thinking 签名块。"
-                            : "Endpoint did not emit a thinking signature block."
-                          : `${locale === "zh-CN" ? "签名核验异常：" : "Signature check error: "}${sigCheckResult.tamperDetail ?? ""}`
-                  : locale === "zh-CN"
-                    ? "可选：对当前 Claude 端点执行 1-bit thinking 签名完整性校验（仅额外消耗 2 次调用）。"
-                    : "Optional: Run a 2-call 1-bit thinking signature integrity probe on this Claude endpoint."}
-              </span>
-              <button
-                type="button"
-                className="btn sm"
-                disabled={sigCheckRunning}
-                onClick={async () => {
-                  setSigCheckRunning(true);
-                  try {
-                    const r = await runThinkingSignatureCheck({
-                      baseUrl: baseUrl.trim(),
-                      apiKey: apiKey.trim() || undefined,
-                      model: model.trim(),
-                      protocol: "anthropic-messages",
-                      accountId: accountId.trim() || undefined,
-                      transport,
-                    });
-                    setSigCheckResult(r);
-                  } finally {
-                    setSigCheckRunning(false);
-                  }
-                }}
-              >
-                {sigCheckRunning
-                  ? locale === "zh-CN"
-                    ? "校验中…"
-                    : "Checking…"
-                  : locale === "zh-CN"
-                    ? "1-bit 签名验真"
-                    : "1-bit Sig Check"}
-              </button>
             </div>
           )}
 
@@ -1621,6 +1429,20 @@ export const CheckView: React.FC<CheckViewProps> = ({
           canSaveBaseline={Boolean(result && !activeDemoId)}
           baselineSaved={baselineSaved}
           onSaveBaseline={() => void handleSaveAsBaseline()}
+          extraNotice={sigCheckNotice}
+          extraActions={
+            canRunSigCheck ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={sigCheckRunning}
+                title={strings.check.sigPrompt}
+                onClick={() => void handleRunSigCheck()}
+              >
+                {sigCheckRunning ? strings.check.sigChecking : strings.check.sigBtn}
+              </button>
+            ) : undefined
+          }
         />
 
         {result && !running && (
@@ -1652,121 +1474,14 @@ export const CheckView: React.FC<CheckViewProps> = ({
                 strings={strings}
               />
             </div>
-
-            <section className="sec" ref={deepSecRef}>
-              <div className="sec-h">
-                <div
-                  className="tabs"
-                  role="tablist"
-                  aria-label={locale === "zh-CN" ? "深度检视" : "Deep inspection"}
-                  onKeyDown={handleDeepTabKey}
-                >
-                  {deepTabs.map((t) => (
-                    <button
-                      key={t.id}
-                      id={`chk-tab-${t.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={deepTab === t.id}
-                      aria-controls={`chk-panel-${t.id}`}
-                      tabIndex={deepTab === t.id ? 0 : -1}
-                      onClick={() => setDeepTab(t.id)}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-
-                <span className="cube-hint">
-                  {deepTab === "space"
-                    ? strings.results.cubeDragHint
-                    : deepTab === "book"
-                      ? locale === "zh-CN"
-                        ? "按回收顺序排列  悬停读值"
-                        : "Ordered by arrival  Hover to inspect"
-                      : locale === "zh-CN"
-                        ? "原始响应文本与解析耗时明细"
-                        : "Raw visible responses and per-call latency"}
-                </span>
-              </div>
-
-              <div
-                id="chk-panel-space"
-                role="tabpanel"
-                aria-labelledby="chk-tab-space"
-                tabIndex={0}
-                hidden={deepTab !== "space"}
-              >
-                <RgbCubeCanvas
-                  referencePointsByCell={result.referencePointsByCell}
-                  queryPointsByCell={result.queryPointsByCell}
-                  candidatePointsByCell={
-                    isCandSameAsClaimed ? undefined : result.topCandidatePointsByCell
-                  }
-                  refLabel={
-                    locale === "zh-CN"
-                      ? `声称 ${shortModelId(dnaRefLabel)}`
-                      : `Claimed ${shortModelId(dnaRefLabel)}`
-                  }
-                  queryLabel={locale === "zh-CN" ? "实测接口" : "Measured"}
-                  candidateLabel={
-                    !isCandSameAsClaimed && topCandidateId
-                      ? locale === "zh-CN"
-                        ? `候选 ${shortModelId(topCandidateId)}`
-                        : `Top-1 ${shortModelId(topCandidateId)}`
-                      : undefined
-                  }
-                  selectedCell={selectedCell}
-                  onSelectCell={setSelectedCell}
-                  prompts={prompts}
-                  locale={locale}
-                  theme={theme}
-                  strings={strings}
-                />
-              </div>
-
-              <div
-                id="chk-panel-book"
-                role="tabpanel"
-                aria-labelledby="chk-tab-book"
-                tabIndex={0}
-                hidden={deepTab !== "book"}
-              >
-                <SwatchBook
-                  samples={result.samples}
-                  prompts={prompts}
-                  locale={locale}
-                />
-              </div>
-
-              <div
-                id="chk-panel-log"
-                role="tabpanel"
-                aria-labelledby="chk-tab-log"
-                tabIndex={0}
-                hidden={deepTab !== "log"}
-              >
-                <TechnicalDrawer
-                  samples={result.samples}
-                  prompts={prompts}
-                  locale={locale}
-                  strings={strings}
-                  onExportJson={() =>
-                    downloadJson(
-                      `hueprint-report-${shortModelId(result.report.claimedModelInput)}.json`,
-                      result
-                    )
-                  }
-                />
-              </div>
-            </section>
           </div>
         )}
 
         <ColorDnaStrip
           variant="verify"
           phase={dnaPhase}
-          collapsible
+          collapsible={phase === "idle"}
+          defaultOpen={phase !== "idle"}
           title={strings.results.dnaTitle}
           subtitle={strings.results.dnaSubtitle}
           refLabel={dnaRefLabel}
@@ -1785,6 +1500,48 @@ export const CheckView: React.FC<CheckViewProps> = ({
           locale={locale}
           strings={strings}
         />
+
+        {result && !running && (
+          <div className="reveal">
+            <DeepInspectionPanel
+              sectionRef={deepSecRef}
+              idPrefix="chk"
+              activeTab={deepTab}
+              onTabChange={setDeepTab}
+              referencePointsByCell={result.referencePointsByCell}
+              queryPointsByCell={result.queryPointsByCell}
+              candidatePointsByCell={
+                isCandSameAsClaimed ? undefined : result.topCandidatePointsByCell
+              }
+              refLabel={
+                locale === "zh-CN"
+                  ? `对照 ${shortModelId(dnaRefLabel)}`
+                  : `Ref ${shortModelId(dnaRefLabel)}`
+              }
+              queryLabel={strings.results.dnaQueryCol}
+              candidateLabel={
+                !isCandSameAsClaimed && topCandidateId
+                  ? locale === "zh-CN"
+                    ? `最接近 ${shortModelId(topCandidateId)}`
+                    : `Closest ${shortModelId(topCandidateId)}`
+                  : undefined
+              }
+              selectedCell={selectedCell}
+              onSelectCell={setSelectedCell}
+              samples={result.samples}
+              prompts={prompts}
+              locale={locale}
+              theme={theme}
+              strings={strings}
+              onExportJson={() =>
+                downloadJson(
+                  `hueprint-report-${shortModelId(result.report.claimedModelInput)}.json`,
+                  result
+                )
+              }
+            />
+          </div>
+        )}
       </div>
     </div>
   );

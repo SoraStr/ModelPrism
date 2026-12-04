@@ -162,13 +162,13 @@ function formatAbgRejectionReason(report: VerificationReport, locale: Locale): s
   const zh = locale === "zh-CN";
   if (gate && gate.reason === "excess_dispersion" && gate.excessDispersion !== null) {
     return zh
-      ? `样本内分布分散度偏高（Δ=${gate.excessDispersion.toFixed(3)} > 0.080），高度疑似多号池混流或随机切换上游。`
-      : `Elevated within-cell dispersion (Δ=${gate.excessDispersion.toFixed(3)} > 0.080), strongly suggesting mixed upstream pool routing.`;
+      ? `回答分散度偏高（Δ=${gate.excessDispersion.toFixed(3)} > 0.080），疑似混用多个渠道。`
+      : `Reply dispersion is elevated (Δ=${gate.excessDispersion.toFixed(3)} > 0.080), suggesting mixed upstream channels.`;
   }
   const cutoff = gate?.modeCutoff ?? 74;
   return zh
-    ? `与指纹库 Top-10 模型得分均低于 ${cutoff} 分，可能是混流路由、强提示词改写或未收录模型。`
-    : `All Top-10 library neighbors scored below ${cutoff}, consistent with mixed routing, strong prompt distortion, or an unlisted model.`;
+    ? `与模型库前 10 名匹配度均低于 ${cutoff} 分，可能是混用渠道、系统提示词干扰或未收录模型。`
+    : `All Top-10 library matches scored below ${cutoff}, pointing to mixed channels, system-prompt interference, or an unlisted model.`;
 }
 
 function collectRoundAnomalies(outcome: Pick<EasyModelOutcome, "standardResult" | "stealthResult">): AnomalyItem[] {
@@ -197,8 +197,8 @@ export function synthesizeModelOutcome(params: {
       requestModelId: plan.requestModelId,
       plan,
       status: "failed",
-      headline: zh ? "探测失败" : "Check Failed",
-      explanation: error || (zh ? "请求过程中出现网络或鉴权错误。" : "Request failed due to network or auth error."),
+      headline: zh ? "检测失败" : "Check Failed",
+      explanation: error || (zh ? "请求失败，请检查接口地址与 API Key。" : "Request failed due to a network or auth error."),
       error,
     };
   }
@@ -218,14 +218,14 @@ export function synthesizeModelOutcome(params: {
     const passed = !activeRep.attributionGate || activeRep.attributionGate.passed;
     const explanation = top && passed
       ? zh
-        ? `盲测完成，最接近已知基线 ${top.modelId}（匹配度 ${top.matchScore}/100）。`
-        : `Blind screen complete. Closest library baseline is ${top.modelId} (${top.matchScore}/100).`
+        ? `盲测完成，最接近参考样本 ${top.modelId}（匹配度 ${top.matchScore}/100）。`
+        : `Blind check complete. Closest reference is ${top.modelId} (${top.matchScore}/100).`
       : formatAbgRejectionReason(activeRep, locale);
     return {
       requestModelId: plan.requestModelId,
       plan,
       status: "blind_completed",
-      headline: zh ? "盲测完成" : "Blind Screen Done",
+      headline: zh ? "盲测完成" : "Blind Check Done",
       explanation,
       standardResult,
       stealthResult,
@@ -240,11 +240,11 @@ export function synthesizeModelOutcome(params: {
         plan,
         status: "verified_match",
         headline: zh
-          ? `验证一致（常规 ${stdRep.matchScore} 分，隐蔽 ${stlRep.matchScore} 分）`
+          ? `验证一致（常规 ${stdRep.matchScore} 分，伪装 ${stlRep.matchScore} 分）`
           : `Verified Match (Standard ${stdRep.matchScore}, Stealth ${stlRep.matchScore})`,
         explanation: zh
-          ? "常规色板与隐蔽语境均与官方/标准基线吻合，未见模型替换或反侦察切换。"
-          : "Both standard probes and implicit Stealth probes align with the baseline.",
+          ? "常规测试与伪装测试均与参考样本一致，未发现替换。"
+          : "Both Standard and Stealth tests align with the reference.",
         standardResult,
         stealthResult,
         ...(jointResult ? { jointResult } : {}),
@@ -257,15 +257,15 @@ export function synthesizeModelOutcome(params: {
         plan,
         status: "base_match_with_prompt_offset",
         headline: zh
-          ? `底座一致（隐蔽 ${stlRep.matchScore} 分）`
+          ? `底座一致（伪装 ${stlRep.matchScore} 分）`
           : `Base Model Verified via Stealth (${stlRep.matchScore}/100)`,
         explanation: hasInjection
           ? zh
-            ? `隐蔽探针确认底层模型与 ${stlRep.claimedModelResolved?.modelId ?? plan.requestModelId} 一致；常规轮次偏移（${stdRep.matchScore} 分）主要源自网关前置注入的固定系统提示词（属于订阅/逆向池常见接入特征）。`
-            : `Stealth probes match ${stlRep.claimedModelResolved?.modelId ?? plan.requestModelId}. Standard probe shift (${stdRep.matchScore}/100) reflects a prepended gateway system prompt.`
+            ? `伪装测试确认底层模型与 ${stlRep.claimedModelResolved?.modelId ?? plan.requestModelId} 一致；常规测试偏移（${stdRep.matchScore} 分）主要源自接口悄悄加了系统提示词。`
+            : `Stealth tests match ${stlRep.claimedModelResolved?.modelId ?? plan.requestModelId}. The Standard shift (${stdRep.matchScore}/100) reflects a hidden system prompt added by the relay.`
           : zh
-            ? `隐蔽 CSS/JSON 探针与基线一致，但显式测试轮出现偏移（${stdRep.matchScore} 分），更可能是前置系统指令或采样差异所致。`
-            : `Stealth probes match the claimed baseline while standard probes shifted (${stdRep.matchScore}/100), pointing to system-prompt prefix interference.`,
+            ? `伪装测试与参考样本一致，但常规测试有偏移（${stdRep.matchScore} 分），可能是额外系统提示词或参数差异所致。`
+            : `Stealth tests match the reference while Standard shifted (${stdRep.matchScore}/100), likely due to a hidden system prompt.`,
         standardResult,
         stealthResult,
         ...(jointResult ? { jointResult } : {}),
@@ -277,10 +277,10 @@ export function synthesizeModelOutcome(params: {
         requestModelId: plan.requestModelId,
         plan,
         status: "suspected_anti_probe",
-        headline: zh ? "疑似针对显式测试做了特殊路由" : "Suspected Anti-Probe Routing",
+        headline: zh ? "疑似针对常规测试做了特殊路由" : "Suspected Anti-Probe Routing",
         explanation: zh
-          ? `显式常规轮表现为一致（${stdRep.matchScore} 分），但切换为隐蔽真实业务语境后偏离基线（${stlRep.matchScore} 分）。`
-          : `Explicit probes matched (${stdRep.matchScore}/100) while implicit coding Stealth probes diverged (${stlRep.matchScore}/100).`,
+          ? `常规测试表现一致（${stdRep.matchScore} 分），换用伪装测试后明显偏离（${stlRep.matchScore} 分）。`
+          : `Standard tests matched (${stdRep.matchScore}/100) while Stealth tests diverged (${stlRep.matchScore}/100).`,
         standardResult,
         stealthResult,
         ...(jointResult ? { jointResult } : {}),
@@ -404,7 +404,7 @@ export function evaluateSuspicionChecklist(params: {
               : "clear";
         checklist.push({
           id,
-          title: zh ? "底层模型权重一致性" : "Underlying Weight Match",
+          title: zh ? "底层模型一致性" : "Underlying Model Match",
           status,
           summary: active
             ? active.summary
@@ -414,8 +414,8 @@ export function evaluateSuspicionChecklist(params: {
           note:
             status === "clear"
               ? zh
-                ? "注：v1.2.1 已区分 CoT 开启/关闭双基线，但无法精确区分同权重下 medium/high 等细粒度思考档位差异。"
-                : "Note: v1.2.1 distinguishes CoT-ON vs CoT-OFF baselines, but cannot precisely separate fine-grained reasoning_effort tiers on identical weights."
+                ? "注：已自动区分思考与普通模式，但无法精确分辨同一模型调低思考预算档位的差异。"
+                : "Note: Automatically distinguishes thinking vs. standard mode, but not fine-grained reasoning_effort tiers on the same model."
               : undefined,
           affectedModels: [],
         });
@@ -426,7 +426,7 @@ export function evaluateSuspicionChecklist(params: {
         const status: SuspicionCheckStatus = diff ? "confirmed" : drifted ? "signal" : "clear";
         checklist.push({
           id,
-          title: zh ? "悄悄更新 / 跨网关漂移" : "Silent Drift / Gateway Shift",
+          title: zh ? "版本变化或线路偏差" : "Version or Route Shift",
           status,
           summary: active
             ? active.summary
@@ -446,23 +446,23 @@ export function evaluateSuspicionChecklist(params: {
             : "clear";
         checklist.push({
           id,
-          title: zh ? "前置提示词与隐蔽交叉核验" : "Prompt Prefix & Stealth Check",
+          title: zh ? "系统提示词与伪装交叉核对" : "System Prompt & Stealth Check",
           status,
           summary: divergent
             ? zh
-              ? `常规对比判定为「${cmpStd.headline}」，隐蔽对比判定为「${cmpStl.headline}」，存在明显语境差异。`
-              : `Standard compare concluded "${cmpStd.headline}" while Stealth concluded "${cmpStl.headline}".`
+              ? `常规对比为「${cmpStd.headline}」，伪装对比为「${cmpStl.headline}」，两侧结果不一致。`
+              : `Standard compare found "${cmpStd.headline}" while Stealth found "${cmpStl.headline}".`
             : hasInj
               ? zh
-                ? "一侧接口检测到前置注入的系统指令，隐蔽对比已尽量剥离该先验干扰。"
-                : "Prepended system prompt telemetry detected; Stealth comparison stripped prompt prefix bias."
+                ? "检测到一侧悄悄加了系统提示词，伪装对比已尽量排除其干扰。"
+                : "Hidden system prompt detected on one side; Stealth comparison minimized its effect."
               : hasTokenMutation
                 ? zh
-                  ? "检测到相同探针的 input_tokens 上下波动，存在动态改写系统提示词或请求体迹象。"
-                  : "Fluctuating input_tokens observed on identical prompts, indicating dynamic system-prompt mutation."
+                  ? "检测到相同题目的输入 Token 波动，一侧接口每次加的系统提示词不一致。"
+                  : "Input tokens varied across identical prompts, indicating changing system prompts."
                 : zh
-                  ? "未发现明显的显式/隐蔽双语境分裂迹象。"
-                  : "No divergence observed between explicit and implicit probes.",
+                  ? "常规与伪装对比结果一致，未见明显系统提示词干扰。"
+                  : "No divergence between Standard and Stealth tests.",
           affectedModels: [],
         });
       }
@@ -490,8 +490,8 @@ export function evaluateSuspicionChecklist(params: {
               ...item,
               status: "inconclusive" as const,
               summary: zh
-                ? "第二轮对比未取得结果，无法判断显式与隐蔽语境是否分裂。"
-                : "The follow-up round produced no result, so explicit vs. Stealth divergence cannot be judged.",
+                ? "第二轮对比未完成，无法判断常规与伪装结果是否一致。"
+                : "The follow-up round did not finish, so Standard vs. Stealth divergence cannot be judged.",
               note: undefined,
             };
           }
@@ -521,8 +521,8 @@ export function evaluateSuspicionChecklist(params: {
   );
 
   const thinkingNote = zh
-    ? "注：v1.2.1 已自动匹配 CoT 开启/关闭双基线，但无法精确检测同一权重下调低 medium/high 等细粒度思考预算。"
-    : "Note: v1.2.1 automatically routes between CoT-ON and CoT-OFF baselines, though it cannot precisely distinguish fine-grained reasoning_effort tiers on the same weights.";
+    ? "注：已自动区分思考与普通模式，但无法精确测出同一模型被调低思考预算档位。"
+    : "Note: Automatically distinguishes thinking vs. standard mode, though not lower reasoning_effort tiers on the same model.";
 
   for (const rawId of suspicions) {
     const id = rawId as EasySingleSuspicion;
@@ -550,23 +550,23 @@ export function evaluateSuspicionChecklist(params: {
                 );
                 if (hasClue) {
                   return zh
-                    ? `未达硬归因门槛，但存在明显不符与线索：${unattributed.map((m) => `${m.requestModelId}（${m.headline}）`).join("、")}。`
-                    : `Diverged below hard attribution gate with strong clues: ${unattributed.map((m) => `${m.requestModelId} (${m.headline})`).join(", ")}.`;
+                    ? `存在明显不符与线索：${unattributed.map((m) => `${m.requestModelId}（${m.headline}）`).join("、")}。`
+                    : `Diverged with clues: ${unattributed.map((m) => `${m.requestModelId} (${m.headline})`).join(", ")}.`;
                 }
                 return zh
-                  ? `${unattributed.map((m) => m.requestModelId).join("、")} 偏离声称基线但无法归因至单一已知模型（疑似混流或未收录）。`
+                  ? `${unattributed.map((m) => m.requestModelId).join("、")} 与参考样本不符，但未能锁定单一模型（可能混用渠道或未收录）。`
                   : `${unattributed.map((m) => m.requestModelId).join(", ")} diverged without matching a single library model.`;
               })()
             : promptOffset.length > 0
               ? zh
-                ? `未发现底层模型替换；${promptOffset.map((m) => m.requestModelId).join("、")} 经隐蔽探针证实底座一致。`
-                : `No underlying weight swap found; Stealth probes verified base alignment on ${promptOffset.map((m) => m.requestModelId).join(", ")}.`
+                ? `未发现底层模型替换；${promptOffset.map((m) => m.requestModelId).join("、")} 经伪装测试确认底座一致。`
+                : `No underlying swap found; Stealth tests confirmed base alignment on ${promptOffset.map((m) => m.requestModelId).join(", ")}.`
               : zh
-                ? "已检模型底层色彩分布与各自声称基线一致，未发现权重级偷换。"
-                : "Checked models align with their claimed weight baselines.";
+                ? "已检模型与各自参考样本一致，未发现模型替换。"
+                : "Checked models align with their reference models.";
       checklist.push({
         id,
-        title: zh ? "模型偷换 / 权重降级核验" : "Weight Swap / Downgrade Check",
+        title: zh ? "模型替换 / 降级" : "Model Swap / Downgrade",
         status,
         summary,
         note: status !== "confirmed" ? thinkingNote : undefined,
@@ -604,22 +604,22 @@ export function evaluateSuspicionChecklist(params: {
       const summary =
         mixedTele.length > 0 || dispRejected.length > 0
           ? zh
-            ? `在 ${affected.join("、")} 中捕捉到多渠道遥测分裂或样本内超散度过高（Δ > 0.080），高度支持存在多号池混流或切池。`
-            : `Detected multi-channel telemetry splits or elevated within-cell dispersion (Δ > 0.080) on ${affected.join(", ")}.`
+            ? `在 ${affected.join("、")} 中发现多渠道响应特征或回答分散度过高，高度疑似混用多个渠道。`
+            : `Detected mixed upstream traits or high reply dispersion on ${affected.join(", ")}.`
           : tokenVar.length > 0
             ? zh
-              ? `在 ${tokenVarModels.join("、")} 中检测到相同探针请求的 input_tokens 上下跳变，提示存在多套壳渠道混接或动态请求改写。`
-              : `Detected fluctuating input_tokens across identical-prompt calls on ${tokenVarModels.join(", ")}, pointing to multi-wrapper routing or dynamic payload mutation.`
+              ? `在 ${tokenVarModels.join("、")} 中发现相同题目的输入 Token 波动，可能混接了多个渠道或每次加的系统提示词不一致。`
+              : `Fluctuating input tokens on identical prompts for ${tokenVarModels.join(", ")}, suggesting mixed channels or changing system prompts.`
             : lowCutoffMismatches.length > 0
               ? zh
-                ? `${affected.join("、")} 行为异常且未能归因至库内任意单一模型，不能排除混流或非标准网关路由。`
-                : `${affected.join(", ")} diverged without attributing to any single baseline.`
+                ? `${affected.join("、")} 偏离参考样本且无法锁定单一模型，不排除混用渠道。`
+                : `${affected.join(", ")} diverged without matching any single model.`
               : zh
-                ? "响应遥测特征与样本内散度均保持平稳，未发现多渠道混流迹象。"
-                : "Telemetry channels and within-cell dispersion stayed consistent across calls.";
+                ? "响应特征与回答稳定性正常，未发现混用渠道迹象。"
+                : "Response traits and consistency look normal; no mixed channels detected.";
       checklist.push({
         id,
-        title: zh ? "多号池混流 / 路由分裂核验" : "Mixed-Pool Routing Check",
+        title: zh ? "疑似混用多个渠道" : "Mixed Channels",
         status,
         summary,
         affectedModels: affected,
@@ -646,22 +646,22 @@ export function evaluateSuspicionChecklist(params: {
       const summary =
         antiProbe.length > 0
           ? zh
-            ? `${antiProbe.map((m) => m.requestModelId).join("、")} 出现「显式测试一致、隐蔽语境偏离」，怀疑存在针对显式探针的特殊路由。`
-            : `Anti-probe discrepancy found on ${antiProbe.map((m) => m.requestModelId).join(", ")}: explicit probes matched while Stealth diverged.`
+            ? `${antiProbe.map((m) => m.requestModelId).join("、")} 常规测试一致但伪装测试偏离，疑似专门应付测试题。`
+            : `Standard matched while Stealth diverged on ${antiProbe.map((m) => m.requestModelId).join(", ")}.`
           : inj.length > 0
             ? zh
-              ? `在 ${affected.join("、")} 检测到前置注入固定系统提示词（input_tokens 显著高于原始探针）；${baseMatched.length > 0 ? "隐蔽探针已验证底座一致。" : "建议结合隐蔽模式确认底层权重。"}`
-              : `Prepended system prompts detected on ${affected.join(", ")} via billed input tokens.`
+              ? `在 ${affected.join("、")} 检测到接口悄悄加了系统提示词；${baseMatched.length > 0 ? "伪装测试已确认底层模型一致。" : "建议用伪装测试确认底层模型。"}`
+              : `Hidden system prompt detected on ${affected.join(", ")}.`
             : tokenVar.length > 0
               ? zh
-                ? `在 ${affected.join("、")} 检测到同一探针的 input_tokens 出现上下波动（含轻微加词或精简改写），表明网关在请求路径中动态改写了 system 或提示词内容。`
-                : `Fluctuating input_tokens observed on identical prompts for ${affected.join(", ")}, indicating dynamic system-prompt or payload rewriting across calls.`
+                ? `在 ${affected.join("、")} 发现相同题目的输入 Token 上下波动，接口每次加的系统提示词不一致。`
+                : `Input tokens varied across identical prompts on ${affected.join(", ")}, showing inconsistent system prompts.`
               : zh
-                ? "输入 Token 账单未见大规模隐藏提示词前缀，常规与隐蔽语境未见反侦察分裂。"
-                : "No prepended prompt inflation or anti-probe routing divergence detected.";
+                ? "未发现额外系统提示词，常规与伪装测试也无异常分裂。"
+                : "No hidden system prompt or anti-probe routing detected.";
       checklist.push({
         id,
-        title: zh ? "前置提示词注入与反侦察核验" : "Prompt Injection & Anti-Probe Check",
+        title: zh ? "系统提示词与反侦察" : "System Prompt & Anti-Probe",
         status,
         summary,
         affectedModels: affected,
@@ -676,37 +676,38 @@ export function evaluateSuspicionChecklist(params: {
       const affected = Array.from(new Set(cacheHits.map((x) => x.modelId)));
       checklist.push({
         id,
-        title: zh ? "响应缓存 / 低熵重放核验" : "Cache / Low-Entropy Replay Check",
+        title: zh ? "固定缓存与重复回答" : "Cached / Repetitive Replies",
         status: cacheHits.length > 0 ? "confirmed" : "clear",
         summary:
           cacheHits.length > 0
             ? zh
-              ? `在 ${affected.join("、")} 发现疑似响应缓存或熵值塌缩信号：${cacheHits[0].anomaly.detail}`
-              : `Cache or low-entropy collapse detected on ${affected.join(", ")}: ${cacheHits[0].anomaly.detail}`
+              ? `在 ${affected.join("、")} 发现疑似缓存或重复回答：${cacheHits[0].anomaly.detail}`
+              : `Suspected caching or repetitive replies on ${affected.join(", ")}: ${cacheHits[0].anomaly.detail}`
             : zh
-              ? "各温度档色彩分布熵值与响应耗时正常，未检测到固定缓存重放。"
-              : "Response entropy and latencies appear healthy with no replay collapse.",
+              ? "回答多样性与响应速度正常，未发现固定缓存。"
+              : "Reply variety and speed look normal; no caching detected.",
         affectedModels: affected,
       });
     } else if (id === "billing_overhead") {
       const overheadHits = allModelAnomalies.filter(
         (x) =>
           x.anomaly.code === "hidden_token_overhead" ||
-          x.anomaly.code === "unrequested_reasoning_traces"
+          x.anomaly.code === "unrequested_reasoning_traces" ||
+          x.anomaly.code === "thinking_signature_size_anomaly"
       );
       const affected = Array.from(new Set(overheadHits.map((x) => x.modelId)));
       checklist.push({
         id,
-        title: zh ? "隐藏思考链 / 输出计费开销核验" : "Hidden Token & Reasoning Overhead Check",
+        title: zh ? "隐藏思考与输出消耗" : "Hidden Thinking & Token Usage",
         status: overheadHits.length > 0 ? "signal" : "clear",
         summary:
           overheadHits.length > 0
             ? zh
-              ? `在 ${affected.join("、")} 发现异常输出开销：${overheadHits[0].anomaly.detail}`
-              : `Output token overhead flagged on ${affected.join(", ")}: ${overheadHits[0].anomaly.detail}`
+              ? `在 ${affected.join("、")} 发现额外消耗：${overheadHits[0].anomaly.detail}`
+              : `Extra usage flagged on ${affected.join(", ")}: ${overheadHits[0].anomaly.detail}`
             : zh
-              ? "输出长度与隐式思考链开销均处于正常色板探针范围内。"
-              : "Output token counts and reasoning traces stayed within expected bounds.",
+              ? "输出 Token 与思考消耗均在正常范围内。"
+              : "Output token and thinking usage stayed within normal range.",
         affectedModels: affected,
       });
     } else if (id === "unsure") {
@@ -721,18 +722,18 @@ export function evaluateSuspicionChecklist(params: {
       const summary =
         swapped.length > 0
           ? zh
-            ? `全面摸底发现 ${swapped.length} 个模型存在权重级替换（${swapped.map((m) => m.requestModelId).join("、")}）。`
-            : `General screen detected confirmed swaps on ${swapped.map((m) => m.requestModelId).join(", ")}.`
+            ? `发现 ${swapped.length} 个模型存在替换（${swapped.map((m) => m.requestModelId).join("、")}）。`
+            : `Detected model swaps on ${swapped.map((m) => m.requestModelId).join(", ")}.`
           : unattr.length > 0
             ? zh
-              ? `发现 ${unattr.length} 个模型行为异常且未归因至单一基线，建议重点关注下方混流与接入特征详情。`
-              : `Detected ${unattr.length} unattributed divergence(s); check per-model cards below.`
+              ? `发现 ${unattr.length} 个模型异常且未归因，请查看下方详情。`
+              : `Detected ${unattr.length} unattributed anomaly; see per-model cards below.`
             : zh
-              ? "全面体检未发现明显模型替换或异常混流。"
-              : "General screen found no model substitution or routing anomalies.";
+              ? "未发现明显的模型替换或混用渠道。"
+              : "No model swap or mixed channels detected.";
       checklist.push({
         id,
-        title: zh ? "综合健康摸底结论" : "Overall Screening Summary",
+        title: zh ? "综合检测结论" : "Overall Summary",
         status,
         summary,
         note: status === "clear" ? thinkingNote : undefined,
@@ -747,14 +748,14 @@ export function evaluateSuspicionChecklist(params: {
   const failedCount = modelOutcomes.length - finished.length;
   const noSampleSummary = zh
     ? failedCount > 0
-      ? `本次 ${failedCount} 个模型的探测全部失败，没有可判定的样本，无法判断该项。`
-      : "本次没有取得任何模型结果，无法判断该项。"
+      ? `本次 ${failedCount} 个模型全部检测失败，无法判断该项。`
+      : "本次没有取得检测结果，无法判断该项。"
     : failedCount > 0
-      ? `All ${failedCount} model probe(s) failed, so this item cannot be judged.`
+      ? `All ${failedCount} model check(s) failed, so this item cannot be judged.`
       : "No model results were collected, so this item cannot be judged.";
   const blindOnlySummary = zh
-    ? "已检模型均未收录于参考指纹库，无法比对底层权重；本次只能给出接入特征与混流类信号。"
-    : "None of the checked models is in the reference library, so weights cannot be compared; only access and routing signals are available.";
+    ? "所选模型均未收录于模型库，无法比对底层模型，仅可查看接口附加现象。"
+    : "None of the checked models is in the library, so only endpoint signals are available.";
 
   const gatedChecklist = running
     ? checklist
@@ -810,65 +811,53 @@ function buildNeutralAccessNotes(
     if (code === "injected_system_prompt") {
       notes.push({
         code,
-        title: zh
-          ? "检测到前置固定系统提示词（逆向 / 订阅号池常见接入特征）"
-          : "Prepended Fixed System Prompt Observed (Common Relay Pool Trait)",
+        title: zh ? "接口悄悄加了系统提示词" : "Hidden System Prompt Added",
         detail: `${first.detail}${
           zh
-            ? " 这类注入属于逆向/订阅号池的常见上游接入方式，本身不直接证明假模型，但会抬升常规探针偏移。"
-            : " This is a normal trait of IDE/Codex OAuth pools; it does not prove a fake model on its own, though it biases standard color probes."
+            ? " 这本身不代表一定是假模型，但会干扰常规测试结果。"
+            : " This does not prove a fake model on its own, though it can skew Standard results."
         }`,
         affectedModels,
       });
     } else if (code === "input_token_variance") {
       notes.push({
         code,
-        title: zh
-          ? "检测到同探针输入 Token 账单波动（疑似动态改写 system 或多套壳混接）"
-          : "Fluctuating Input Tokens on Identical Prompts (Suspected Wrapper Mutation)",
+        title: zh ? "每次加的系统提示词不一致" : "System Prompt Varies Across Calls",
         detail: first.detail,
         affectedModels,
       });
     } else if (code === "forged_thinking_signature") {
       notes.push({
         code,
-        title: zh
-          ? "检测到伪造 thinking 签名（UUID 假签名）"
-          : "Forged Thinking Signature Detected (UUID)",
+        title: zh ? "疑似伪造 Claude 思考签名" : "Suspected Forged Claude Thinking Signature",
         detail: first.detail,
         affectedModels,
       });
     } else if (code === "probe_interception_pong") {
       notes.push({
         code,
-        title: zh
-          ? "检测到网关 msg_ping / pong 探针拦截桩"
-          : "Gateway msg_ping / pong Interception Stubs Detected",
+        title: zh ? "接口拦截了测试" : "Probes Intercepted by Endpoint",
         detail: first.detail,
         affectedModels,
       });
     } else if (code === "non_canonical_anthropic_id") {
       notes.push({
         code,
-        title: zh
-          ? "Anthropic msg_01 响应 ID 违背官方 Base58 规范"
-          : "Non-Canonical Anthropic msg_01 Response IDs",
+        title: zh ? "Claude 响应编号异常" : "Abnormal Claude Response IDs",
         detail: first.detail,
         affectedModels,
       });
     } else if (code === "thinking_signature_size_anomaly") {
       notes.push({
         code,
-        title: zh
-          ? "零思考账单却伴随超大加密 thinking 签名"
-          : "Oversized Thinking Signature with 0 Billed Thinking Tokens",
+        title: zh ? "存在未显示的思考消耗" : "Hidden Thinking Usage Suspected",
         detail: first.detail,
         affectedModels,
       });
     } else if (code === "reported_model_mismatch") {
       notes.push({
         code,
-        title: zh ? "接口返回模型名字段与请求名不同" : "API Response Model Name Differs",
+        title: zh ? "接口返回的模型名不一致" : "Returned Model Name Differs",
         detail: first.detail,
         affectedModels,
       });
@@ -878,11 +867,11 @@ function buildNeutralAccessNotes(
         // The verdict can be "verified match" while this note is shown, so the title
         // has to say what the drift does *not* mean.
         title: zh
-          ? "输出格式与基线略有差异（不影响模型身份结论）"
-          : "Output Formatting Differs Slightly (Model Identity Unaffected)",
+          ? "输出格式略有差异（不影响模型结论）"
+          : "Slight Formatting Difference (Identity Unaffected)",
         detail: zh
-          ? "接口在回答的书写格式上（如是否带 #、大小写）与基线不完全一致，但颜色分布本身仍然吻合。这通常是经由不同网关或中转路由造成的，不代表模型被替换或降级。"
-          : "The endpoint's answer formatting (hash prefix, letter case) differs a little from the baseline, while the color distribution itself still matches. This is typical of a different gateway or relay route and does not indicate a model swap or downgrade.",
+          ? "回答的书写格式（如大小写或是否带 #）略有不同，但核心颜色一致，通常只是中转线路差异，不代表替换或降级。"
+          : "Formatting (hash prefix or letter case) differed slightly while the colors still matched. This is normal across relays and does not indicate a swap.",
         affectedModels,
       });
     }

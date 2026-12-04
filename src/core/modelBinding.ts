@@ -159,24 +159,38 @@ export function resolveModelBinding(options: {
   return autoBindClaimedModel(options.models, requestModelId);
 }
 
-/** Short bilingual label for the binding state, e.g. `自动绑定（别名 gw-gpt-6-astra）`. */
+const DEEPSEEK_V41_FLASH_SLUGS = new Set([
+  "deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1017",
+]);
+
+/** True when the bound model is one of the two DeepSeek V4.1 Flash post-training variants. */
+export function isDeepSeekV41FlashVariant(modelId: string | null | undefined): boolean {
+  if (!modelId) return false;
+  const trimmed = modelId.trim().toLowerCase();
+  if (!trimmed) return false;
+  const short = normalizeModelToken(trimmed.includes("/") ? trimmed.split("/").pop()! : trimmed);
+  return DEEPSEEK_V41_FLASH_SLUGS.has(short);
+}
+
+/** Short bilingual label for the binding state, e.g. `自动匹配（别名 gw-gpt-6-astra）`. */
 export function formatBindingLabel(binding: ModelBinding, locale: "zh-CN" | "en-US"): string {
   const zh = locale === "zh-CN";
   switch (binding.source) {
     case "exact":
-      return zh ? "自动绑定（ID 一致）" : "Auto-bound (exact ID)";
+      return zh ? "已自动匹配参考样本" : "Auto-matched reference";
     case "alias":
     case "normalized":
       return binding.matchedAlias
         ? zh
-          ? `自动绑定（别名 ${binding.matchedAlias}）`
-          : `Auto-bound (alias ${binding.matchedAlias})`
+          ? `已自动匹配（别名 ${binding.matchedAlias}）`
+          : `Auto-matched (alias ${binding.matchedAlias})`
         : zh
-          ? "自动绑定（名称匹配）"
-          : "Auto-bound (name match)";
+          ? "已自动匹配参考样本"
+          : "Auto-matched reference";
     case "manual":
-      return zh ? "手动指定" : "Manual";
+      return zh ? "已手动指定对照模型" : "Manually selected";
     default:
-      return zh ? "未匹配基线（盲测归因）" : "No baseline (blind attribution)";
+      return zh ? "未收录（将全库盲测）" : "Unlisted (full-library match)";
   }
 }

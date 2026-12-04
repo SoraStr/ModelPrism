@@ -1,7 +1,15 @@
 import React, { useMemo, useRef, useState } from "react";
+import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
 import type { ApiProtocol, Locale, TransportMode } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import { Select } from "./Select.js";
+import {
+  ApiKeyInput,
+  OFFICIAL_PROVIDER_KEYS,
+  PROVIDER_PRESETS,
+  ProviderPresetChips,
+  TransportSwitch,
+} from "./shared/FormControls.js";
 import type { DemoScenarioSummary } from "../types.js";
 import { COMMON_FALLBACK_MODELS, MAX_EASY_BATCH_MODELS } from "../easy/planBuilder.js";
 import type {
@@ -13,13 +21,6 @@ import type {
   EasyScenario,
   EasySingleSuspicion,
 } from "../easy/types.js";
-
-const OFFICIAL_PRESETS: readonly { id: string; label: string; baseUrl: string; protocol: ApiProtocol }[] = [
-  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", protocol: "openai-chat" },
-  { id: "anthropic", label: "Anthropic", baseUrl: "https://api.anthropic.com", protocol: "anthropic-messages" },
-  { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", protocol: "openai-chat" },
-  { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", protocol: "openai-chat" },
-];
 
 const SINGLE_SUSPICION_ORDER: readonly EasySingleSuspicion[] = [
   "cheap_swap",
@@ -110,7 +111,9 @@ export const EasyStep1Card: React.FC<Step1Props> = ({
           )}
           {showDemos && (
             <div className="easy-demo-tray">
-              <p className="easy-hint">{strings.easy.demoEntryHint}</p>
+              {strings.easy.demoEntryHint && (
+                <p className="easy-hint">{strings.easy.demoEntryHint}</p>
+              )}
               <div className="easy-pill-row">
                 {demos.map((d) => {
                   const label =
@@ -343,44 +346,28 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
       <div className="easy-form-row">
         <div>
           <span className="easy-label">{strings.check.transportLabel}</span>
-          <div className="seg" role="group" aria-label={strings.check.transportLabel}>
-            <button
-              type="button"
-              aria-pressed={transport === "relay"}
-              onClick={() => onTransportChange("relay")}
-            >
-              {strings.check.transportRelay}
-            </button>
-            <button
-              type="button"
-              aria-pressed={transport === "direct"}
-              onClick={() => onTransportChange("direct")}
-            >
-              {strings.check.transportDirect}
-            </button>
-          </div>
+          <TransportSwitch
+            value={transport}
+            onChange={onTransportChange}
+            strings={strings}
+          />
         </div>
 
         {scenario === "official_cloud" && (
           <div>
             <span className="easy-label">
-              {locale === "zh-CN" ? "官方端点快填" : "Provider Presets"}
+              {strings.check.quickPreset}
             </span>
-            <div className="easy-pill-row">
-              {OFFICIAL_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="btn sm chip-btn"
-                  onClick={() => {
-                    onBaseUrlChange(p.baseUrl);
-                    onProtocolChange(p.protocol);
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
+            <ProviderPresetChips
+              keys={OFFICIAL_PROVIDER_KEYS}
+              ariaLabel={strings.check.quickPreset}
+              onSelect={(k) => {
+                const p = PROVIDER_PRESETS[k];
+                onBaseUrlChange(p.baseUrl);
+                onProtocolChange(p.protocol);
+              }}
+              strings={strings}
+            />
           </div>
         )}
       </div>
@@ -403,31 +390,18 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
         <div>
           <label className="easy-label" htmlFor="easy-api-key">
             {strings.check.apiKeyLabel}
-            <span className="easy-inline-hint">{strings.check.apiKeyHint}</span>
+            {strings.check.apiKeyHint && (
+              <span className="easy-inline-hint">{strings.check.apiKeyHint}</span>
+            )}
           </label>
-          <div className="in-wrap">
-            <input
-              id="easy-api-key"
-              type={showKey ? "text" : "password"}
-              className="in mono"
-              value={apiKey}
-              onChange={(e) => onApiKeyChange(e.target.value)}
-              placeholder={strings.check.apiKeyPlaceholder}
-              autoComplete="off"
-            />
-            <button
-              type="button"
-              className="ibtn"
-              aria-label={showKey ? strings.check.hideKey : strings.check.showKey}
-              aria-pressed={showKey}
-              onClick={() => setShowKey((v) => !v)}
-            >
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-                <path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z" />
-                <circle cx="8" cy="8" r="2" />
-              </svg>
-            </button>
-          </div>
+          <ApiKeyInput
+            id="easy-api-key"
+            value={apiKey}
+            onChange={onApiKeyChange}
+            showKey={showKey}
+            onToggleShowKey={() => setShowKey((v) => !v)}
+            strings={strings}
+          />
         </div>
 
         <div className="easy-fetch-col">
@@ -635,7 +609,28 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
         )}
       </div>
 
-      <input type="hidden" value={protocol} readOnly />
+      <details className="adv easy-adv">
+        <summary>{strings.check.moreOptions}</summary>
+        <div className="easy-adv-grid">
+          <div>
+            <label className="easy-label" htmlFor="easy-proto">
+              {strings.check.protocolLabel}
+            </label>
+            <Select
+              id="easy-proto"
+              value={protocol}
+              ariaLabel={strings.check.protocolLabel}
+              onChange={(v) => onProtocolChange(v as ApiProtocol)}
+              options={SELECTABLE_PROTOCOLS.map((p) => ({
+                value: p,
+                label: formatProtocolLabel(p, locale),
+              }))}
+              searchLabel={strings.common.selectSearchPlaceholder}
+              emptyLabel={strings.common.selectNoMatch}
+            />
+          </div>
+        </div>
+      </details>
 
       <div className="easy-actions">
         <button type="button" className="btn" onClick={onBack}>
@@ -754,29 +749,14 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
       <label className="easy-label" htmlFor={`easy-cmp-key-${params.idPrefix}`}>
         {strings.check.apiKeyLabel}
       </label>
-      <div className="in-wrap">
-        <input
-          id={`easy-cmp-key-${params.idPrefix}`}
-          type={params.showKey ? "text" : "password"}
-          className="in mono"
-          value={params.ep.apiKey}
-          onChange={(e) => params.onChange({ ...params.ep, apiKey: e.target.value })}
-          placeholder={strings.check.apiKeyPlaceholder}
-          autoComplete="off"
-        />
-        <button
-          type="button"
-          className="ibtn"
-          aria-label={params.showKey ? strings.check.hideKey : strings.check.showKey}
-          aria-pressed={params.showKey}
-          onClick={params.onToggleShowKey}
-        >
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-            <path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z" />
-            <circle cx="8" cy="8" r="2" />
-          </svg>
-        </button>
-      </div>
+      <ApiKeyInput
+        id={`easy-cmp-key-${params.idPrefix}`}
+        value={params.ep.apiKey}
+        onChange={(v) => params.onChange({ ...params.ep, apiKey: v })}
+        showKey={params.showKey}
+        onToggleShowKey={params.onToggleShowKey}
+        strings={strings}
+      />
 
       <div className="easy-cmp-model-row">
         <div>
@@ -839,22 +819,11 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
       <div className="easy-form-row">
         <div>
           <span className="easy-label">{strings.check.transportLabel}</span>
-          <div className="seg" role="group" aria-label={strings.check.transportLabel}>
-            <button
-              type="button"
-              aria-pressed={transport === "relay"}
-              onClick={() => onTransportChange("relay")}
-            >
-              {strings.check.transportRelay}
-            </button>
-            <button
-              type="button"
-              aria-pressed={transport === "direct"}
-              onClick={() => onTransportChange("direct")}
-            >
-              {strings.check.transportDirect}
-            </button>
-          </div>
+          <TransportSwitch
+            value={transport}
+            onChange={onTransportChange}
+            strings={strings}
+          />
         </div>
       </div>
 

@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import type { Locale, ProbeSample, PromptsBatteryData } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { PointCloudMap } from "../types.js";
@@ -220,6 +220,11 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
   const liveByCellB = useMemo(() => groupLiveSamplesByCell(liveSamplesB), [liveSamplesB]);
   const panelId = useId();
   const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => {
+    if (collapsible && phase === "running") {
+      setOpen(true);
+    }
+  }, [collapsible, phase]);
   const isOpen = !collapsible || open;
 
   const cellKeys = useMemo(() => {
@@ -316,33 +321,33 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
         <div className="dna-row head" aria-hidden="true" hidden={!isOpen}>
           <div className="probe">{strings.results.dnaProbeCol}</div>
           <div>
-            {locale === "zh-CN" ? "声称参考" : "Claimed Ref"}
+            {strings.results.dnaRefCol}
             <code>{refLabel || "—"}</code>
           </div>
           <div>
-            {locale === "zh-CN" ? "实测接口" : "Measured"}
+            {strings.results.dnaQueryCol}
             <code className="plain">
               {isIdle
                 ? "—"
                 : locale === "zh-CN"
-                  ? `${expectedSlotsPerCell} × 每探针`
-                  : `${expectedSlotsPerCell} × / probe`}
+                  ? `每题 ${expectedSlotsPerCell} 次`
+                  : `${expectedSlotsPerCell} × / prompt`}
             </code>
           </div>
           <div>
-            {locale === "zh-CN" ? "最近候选" : "Closest Candidate"}
+            {strings.easy.sigClosest}
             <code>
               {isDone ? candidateLabel : "—"}
               {isDone && isCandidateSameAsClaimed && (
                 <span className="plain">
-                  {locale === "zh-CN" ? "（= 声称）" : " (= claimed)"}
+                  {locale === "zh-CN" ? "（= 对照）" : " (= ref)"}
                 </span>
               )}
             </code>
           </div>
           <div className="dcol">
-            {locale === "zh-CN" ? "能量距离" : "Energy Distance"}
-            <code className="plain">{locale === "zh-CN" ? "vs 声称 / vs 候选" : "vs Claimed / vs Top-1"}</code>
+            {strings.results.dnaClosenessCol}
+            <code className="plain">{locale === "zh-CN" ? "对照 / 最接近" : "vs Ref / vs Top-1"}</code>
           </div>
         </div>
       ) : variant === "compare" ? (

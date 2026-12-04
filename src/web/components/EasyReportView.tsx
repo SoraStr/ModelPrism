@@ -210,11 +210,11 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                 <span className="badge info">
                   {payload.report.reasoningProfileUsed === "cot_low"
                     ? locale === "zh-CN"
-                      ? `CoT 基线${payload.report.observedCotRate != null ? ` · 思考 ${Math.round(payload.report.observedCotRate * 100)}%` : ""}`
-                      : `CoT Baseline${payload.report.observedCotRate != null ? ` · ${Math.round(payload.report.observedCotRate * 100)}% CoT` : ""}`
+                      ? `思考模式样本${payload.report.observedCotRate != null ? `（思考 ${Math.round(payload.report.observedCotRate * 100)}%）` : ""}`
+                      : `Thinking Ref${payload.report.observedCotRate != null ? ` (${Math.round(payload.report.observedCotRate * 100)}%)` : ""}`
                     : locale === "zh-CN"
-                      ? `Standard 基线${payload.report.observedCotRate ? ` · 思考 ${Math.round(payload.report.observedCotRate * 100)}%` : ""}`
-                      : `Standard Baseline${payload.report.observedCotRate ? ` · ${Math.round(payload.report.observedCotRate * 100)}% CoT` : ""}`}
+                      ? `普通模式样本${payload.report.observedCotRate ? `（思考 ${Math.round(payload.report.observedCotRate * 100)}%）` : ""}`
+                      : `Standard Ref${payload.report.observedCotRate ? ` (${Math.round(payload.report.observedCotRate * 100)}%)` : ""}`}
                 </span>
               )}
               {payload.report.headline}
@@ -361,37 +361,37 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
         badge: locale === "zh-CN" ? "发现不符或异常" : "Mismatch or anomaly found",
         lede:
           locale === "zh-CN"
-            ? `共检测 ${n} 个模型，其中 ${bad} 个与声称不符、存在异常或探测失败。`
-            : `${bad} of ${n} checked model(s) mismatched their claim, showed anomalies or failed to probe.`,
+            ? `共检测 ${n} 个模型，其中 ${bad} 个与对照不符或检测失败。`
+            : `${bad} of ${n} checked model(s) mismatched or failed.`,
         note:
           locale === "zh-CN"
-            ? "建议先停用异常模型，并保留导出的体检记录与服务商沟通。"
-            : "Consider pausing the affected model(s) and keeping the exported report for your provider.",
+            ? "建议停用异常模型，并导出报告留作凭证。"
+            : "Consider pausing affected models and saving the exported report.",
       };
     }
     if (siteTone === "warn") {
       return {
-        badge: locale === "zh-CN" ? "存在迹象或盲测" : "Signals or blind screens",
+        badge: locale === "zh-CN" ? "存在迹象或盲测" : "Signals or blind check",
         lede:
           locale === "zh-CN"
             ? `共检测 ${n} 个模型，其中 ${warn} 个存在迹象或仅完成盲测。`
-            : `${warn} of ${n} checked model(s) showed signals or completed a blind screen only.`,
+            : `${warn} of ${n} checked model(s) showed signals or ran blind.`,
         note:
           locale === "zh-CN"
-            ? "建议加大采样或改用专业模式复核后再下结论。"
-            : "Re-check with deeper sampling or in Expert Mode before drawing conclusions.",
+            ? "可在专业模式中加测复核。"
+            : "You can run a deeper check in Expert Mode.",
       };
     }
     return {
       badge: locale === "zh-CN" ? "全部验证一致" : "All models verified",
       lede:
         locale === "zh-CN"
-          ? `全部 ${n} 个模型的色彩指纹均与声称一致。`
-          : `Every model checked (${n}) matched its claimed color fingerprint.`,
+          ? `全部 ${n} 个模型均与参考样本一致。`
+          : `All ${n} model(s) matched their references.`,
       note:
         locale === "zh-CN"
-          ? "未发现替换迹象，可继续按当前配置使用。"
-          : "No substitution detected; the current configuration looks consistent.",
+          ? "未发现模型替换。"
+          : "No model substitution detected.",
     };
   }, [modelOutcomes, siteTone, locale]);
 
@@ -495,6 +495,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   };
 
   const isEmpty = !running && modelOutcomes.length === 0 && !compareOutcome;
+  const hasAnyResults = modelOutcomes.length > 0 || Boolean(compareOutcome);
 
   return (
     <div className="easy-report">
@@ -502,7 +503,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
         <section className="easy-progress-card" role="status" aria-live="polite">
           <div className="easy-progress-head">
             <b>{progressText || strings.probing.running}</b>
-            <button type="button" className="btn sm" onClick={onAbort}>
+            <button type="button" className="btn sm danger" onClick={onAbort}>
               {strings.easy.abortBtn}
             </button>
           </div>
@@ -563,8 +564,8 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
             )}
           </div>
         </section>
-      ) : (
-        <section className="easy-panel">
+      ) : hasAnyResults ? (
+        <div className="easy-report-body">
           <div className="easy-report-header">
             <div>
               <h2>{strings.easy.reportTitle}</h2>
@@ -576,9 +577,11 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                   {strings.easy.exportSiteJsonBtn}
                 </button>
               )}
-              <button type="button" className="btn primary" disabled={running} onClick={onRestart}>
-                {strings.easy.restartBtn}
-              </button>
+              {!running && (
+                <button type="button" className="btn primary" onClick={onRestart}>
+                  {strings.easy.restartBtn}
+                </button>
+              )}
             </div>
           </div>
 
@@ -806,8 +809,8 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
               </div>
             </div>
           )}
-        </section>
-      )}
+        </div>
+      ) : null}
     </div>
   );
 };

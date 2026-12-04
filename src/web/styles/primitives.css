@@ -8,25 +8,29 @@
    ========================================================================== */
 .btn {
   appearance: none; display: inline-flex; align-items: center; justify-content: center;
-  gap: 8px; height: 40px; padding: 0 18px;
+  gap: 8px; height: var(--ctl-h); padding: 0 18px;
   border: 1px solid transparent; border-radius: var(--r-pill);
   background: var(--panel); color: var(--ink);
   font-size: 14px; font-weight: 500; white-space: nowrap;
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line-soft), 0 1px 2px rgb(20 20 30 / 0.04);
   transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
     transform var(--dur-1) var(--ease);
 }
-.btn:hover:not([disabled]) { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.btn:hover:not([disabled]) { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
 .btn:active:not([disabled]) { transform: scale(0.98); }
 .btn svg { width: 17px; height: 17px; margin-left: -2px; color: var(--ink-2); }
-.btn.sm { height: var(--ctl-h-sm); padding: 0 14px; font-size: 13px; }
-.btn.lg { height: 48px; padding: 0 26px; font-size: 15.5px; }
+.btn.sm { height: var(--ctl-h-sm); padding: 0 13px; font-size: 13px; }
+.btn.lg { height: var(--ctl-h-lg); padding: 0 24px; font-size: 15px; }
 .btn.primary {
   background: var(--accent); color: var(--accent-ink);
   box-shadow: var(--shadow-accent), inset 0 1px 0 rgb(255 255 255 / 0.16);
 }
 .btn.primary svg { color: currentColor; margin: 0 -4px 0 0; }
-.btn.primary:hover:not([disabled]) { background: var(--accent-hover); }
+.btn.primary:hover:not([disabled]) { background: var(--accent-hover); box-shadow: var(--shadow-accent); }
+.btn[aria-pressed="true"]:not(.primary) {
+  background: var(--accent-soft); color: var(--accent-text); font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px var(--accent-line);
+}
 .btn.ghost { background: none; box-shadow: none; color: var(--ink-2); }
 .btn.ghost:hover:not([disabled]) { background: var(--sunken); color: var(--ink); box-shadow: none; }
 .btn.danger { color: var(--bad-text); }
@@ -40,23 +44,23 @@
 
 /* Full-width run / stop action (rail submit, enroll dialog) */
 .btn-run {
-  appearance: none; border: 0; width: 100%; height: 54px; margin-top: 18px;
+  appearance: none; border: 0; width: 100%; height: 48px; margin-top: 16px;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 0 8px 0 22px; border-radius: var(--r-pill);
+  padding: 0 7px 0 20px; border-radius: var(--r-pill);
   background: var(--accent); color: var(--accent-ink);
-  font-size: 16px; font-weight: 650;
+  font-size: 15px; font-weight: 600;
   box-shadow: var(--shadow-accent), inset 0 1px 0 rgb(255 255 255 / 0.16);
   transition: background-color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
 }
 .btn-run:hover { background: var(--accent-hover); }
 .btn-run:active { transform: scale(0.985); }
-.btn-run span:first-child { display: inline-flex; align-items: center; gap: 10px; }
-.btn-run span:first-child svg { width: 20px; height: 20px; }
+.btn-run span:first-child { display: inline-flex; align-items: center; gap: 9px; }
+.btn-run span:first-child svg { width: 18px; height: 18px; }
 .btn-run span:last-child {
-  height: 38px; display: inline-flex; align-items: center; gap: 6px;
-  padding: 0 14px; border-radius: var(--r-pill);
+  height: 34px; display: inline-flex; align-items: center; gap: 5px;
+  padding: 0 13px; border-radius: var(--r-pill);
   background: rgb(255 255 255 / 0.16);
-  font-size: 13px; font-weight: 500;
+  font-size: 12.5px; font-weight: 500;
 }
 .btn-run span:last-child .mono { font-size: 13px; font-weight: 600; }
 .btn-run.is-stop { background: var(--panel); color: var(--bad-text); box-shadow: inset 0 0 0 1.5px var(--bad-line); }
@@ -202,6 +206,14 @@ select.in:not(.select-wrap *) {
   content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
   -webkit-mask: var(--ico-bad) center / contain no-repeat; mask: var(--ico-bad) center / contain no-repeat;
 }
+.field-warn {
+  display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0;
+  font-size: 12px; line-height: 1.5; color: var(--warn-text);
+}
+.field-warn::before {
+  content: ""; width: 14px; height: 14px; flex: none; margin-top: 2px; background: var(--warn);
+  -webkit-mask: var(--ico-warn) center / contain no-repeat; mask: var(--ico-warn) center / contain no-repeat;
+}
 
 /* ==========================================================================
    Segmented controls — one implementation for .nav, .mode-switch and .seg
@@ -209,7 +221,7 @@ select.in:not(.select-wrap *) {
 .nav, .mode-switch, .seg {
   display: inline-flex; align-items: center; gap: 2px; padding: 3px;
   background: var(--sunken); border-radius: var(--r-pill);
-  border: 1px solid transparent; box-shadow: inset 0 0 0 1px var(--line);
+  border: 1px solid transparent; box-shadow: inset 0 0 0 1px var(--line-soft);
 }
 .nav button, .mode-switch button, .seg button {
   appearance: none; border: 0; background: none;
@@ -237,11 +249,11 @@ select.in:not(.select-wrap *) {
 .chips button, .chip-btn {
   appearance: none; border: 1px solid transparent; height: 32px; padding: 0 13px;
   border-radius: var(--r-pill); background: var(--panel); color: var(--ink-2);
-  font-size: 13px; font-weight: 500; box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 13px; font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-soft);
   transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
 }
-.chips button:hover, .chip-btn:hover { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.chips button:hover, .chip-btn:hover { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
 .chips button[aria-pressed="true"], .chip-btn[aria-pressed="true"] {
   background: var(--accent-soft); color: var(--accent-text); font-weight: 600;
   box-shadow: inset 0 0 0 1.5px var(--accent-line);
@@ -288,9 +300,9 @@ select.in:not(.select-wrap *) {
 }
 
 /* ==========================================================================
-   Disclosure
+   Disclosure — solid hairline divider (unified with all section rules)
    ========================================================================== */
-details.adv { margin-top: 14px; border-top: 1px dashed var(--line-2); }
+details.adv { margin-top: 14px; border-top: 1px solid var(--line-2); }
 details.adv summary {
   list-style: none; display: flex; align-items: center; justify-content: space-between;
   gap: 12px; padding: 10px 2px; font-size: 13px; color: var(--ink-2); cursor: pointer;
@@ -304,18 +316,22 @@ details.adv summary::after {
 details.adv[open] summary::after { transform: rotate(180deg); }
 
 /* ==========================================================================
-   Badges, pills, status tags and the verdict stamp — icon + label, never
-   colour alone
+   Read-only badges & tags (small radius --r-xs, visually distinct from
+   clickable pill buttons) + verdict stamp (icon + label, never colour alone)
    ========================================================================== */
 .easy-pill, .badge, .tag {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 26px; padding: 0 11px 0 9px;
-  border-radius: var(--r-pill);
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 9px;
+  border-radius: var(--r-xs);
   background: var(--info-soft); color: var(--info-text);
-  font-size: 12.5px; font-weight: 600; white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  font-size: 12px; font-weight: 600; white-space: nowrap;
 }
-.easy-pill::before, .badge::before, .stamp::before, .tag::before {
-  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+.easy-pill.is-ok::before, .badge.ok::before, .tag.ok::before,
+.easy-pill.is-warn::before, .badge.warn::before, .tag.warn::before,
+.easy-pill.is-bad::before, .badge.bad::before, .tag.bad::before,
+.stamp::before {
+  content: ""; width: 13px; height: 13px; flex: none; background: currentColor;
   -webkit-mask: var(--ico-info) center / contain no-repeat; mask: var(--ico-info) center / contain no-repeat;
 }
 .easy-pill.is-ok, .badge.ok, .tag.ok {
@@ -335,6 +351,20 @@ details.adv[open] summary::after { transform: rotate(180deg); }
 }
 .easy-pill.is-bad::before, .badge.bad::before, .stamp.bad::before, .tag.bad::before {
   mask-image: var(--ico-bad); -webkit-mask-image: var(--ico-bad);
+}
+
+/* Read-only model-capability micro-tags (Library + Inspector) */
+.lm-tag {
+  display: inline-flex; align-items: center;
+  height: 20px; padding: 0 7px;
+  border-radius: var(--r-xs);
+  background: var(--info-soft); color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap;
+}
+.lm-tag.is-accent {
+  background: var(--accent-soft); color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 .easy-pill .n, .badge .n {
   font: 650 12px/1 var(--f-sans); font-variant-numeric: tabular-nums;
@@ -372,11 +402,12 @@ details.adv[open] summary::after { transform: rotate(180deg); }
 }
 
 /* ==========================================================================
-   Swatch chip (swatch book, report cover)
+   Swatch chip (swatch book, report cover) — single canonical definition
    ========================================================================== */
 .chip {
-  margin: 0; background: var(--panel);
-  border: 1px solid var(--line-2); border-radius: var(--r);
+  margin: 0; background: var(--panel); overflow: hidden;
+  border: 1px solid transparent; border-radius: var(--r);
+  box-shadow: inset 0 0 0 1px var(--line-2);
 }
 .chip .c {
   aspect-ratio: 1 / 0.78;
@@ -475,4 +506,16 @@ details.adv[open] summary::after { transform: rotate(180deg); }
    ========================================================================== */
 @media (pointer: coarse) {
   .seg button, .in-wrap .ibtn { min-height: 44px; }
+}
+
+@media (forced-colors: active) {
+  .lm-tag {
+    border-color: CanvasText;
+  }
+  .btn[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
 }

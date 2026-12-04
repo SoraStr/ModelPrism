@@ -42,6 +42,8 @@ interface ProofSheetProps {
   canSaveBaseline?: boolean;
   baselineSaved?: boolean;
   onSaveBaseline?: () => void;
+  extraActions?: React.ReactNode;
+  extraNotice?: React.ReactNode;
 }
 
 function niceStep(maxVal: number): number {
@@ -100,6 +102,8 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
   canSaveBaseline = false,
   baselineSaved = false,
   onSaveBaseline,
+  extraActions,
+  extraNotice,
 }) => {
   const [animatedScore, setAnimatedScore] = useState<number>(0);
   const [pinReady, setPinReady] = useState(false);
@@ -235,9 +239,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
   const headlineText =
     phase === "idle"
       ? mode === "verify"
-        ? locale === "zh-CN"
-          ? "填写端点信息后开始验真；没有 Key？可先回放离线示例"
-          : "Fill in the endpoint details to verify, or replay an offline example without a key"
+        ? strings.check.idleHeadline
         : strings.compare.heroTitle
       : phase === "running"
         ? runningHeadline ?? strings.probing.running
@@ -248,9 +250,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
   const summaryText =
     phase === "idle"
       ? mode === "verify"
-        ? locale === "zh-CN"
-          ? `棱镜向目标接口发送 30–60 次轻量色彩探针，将回答投影至 RGB100 空间，并与内置${countLabel ? ` ${countLabel} 个` : ""}参考模型的色彩分布比对能量距离。`
-          : `ModelPrism sends 30–60 compact color probes, projects responses into RGB100 space, and measures energy distance against the built-in ${countLabel ? `${countLabel} ` : ""}reference models.`
+        ? strings.check.idleSummary(countLabel)
         : strings.compare.heroDesc
       : phase === "running"
         ? runningSummary ?? ""
@@ -269,13 +269,11 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     if (phase === "idle") {
       return locale === "zh-CN"
         ? [
-            { label: "状态", value: "等待输入", plain: true },
-            { label: "协议", value: "rgb100_v1" },
-            { label: "参考库", value: countLabel ? `${countLabel} 模型` : "内置指纹库", plain: true },
+            { label: "状态", value: "等待开始", plain: true },
+            { label: "模型库", value: countLabel ? `${countLabel} 个模型` : "内置模型库", plain: true },
           ]
         : [
-            { label: "Status", value: "Awaiting input", plain: true },
-            { label: "Protocol", value: "rgb100_v1" },
+            { label: "Status", value: "Ready", plain: true },
             { label: "Library", value: countLabel ? `${countLabel} models` : "Built-in", plain: true },
           ];
     }
@@ -444,11 +442,22 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
         : 0
       : animatedScore;
 
+  const proofToneClass =
+    phase === "done"
+      ? stampMeta.cls.includes("ok")
+        ? " is-ok"
+        : stampMeta.cls.includes("warn")
+          ? " is-warn"
+          : stampMeta.cls.includes("bad")
+            ? " is-bad"
+            : ""
+      : "";
+
   return (
     <section
       className={`proof${phase === "idle" ? " is-idle" : ""}${
         phase === "running" ? " is-running" : ""
-      }`.trim()}
+      }${proofToneClass}`.trim()}
       aria-live="polite"
     >
       <div>
@@ -532,6 +541,8 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
         </dl>
       )}
 
+      {extraNotice && <div className="proof-extra-notice">{extraNotice}</div>}
+
       <div className="actions">
         {phase === "running" && onAbort && (
           <button type="button" className="btn danger" onClick={onAbort}>
@@ -559,8 +570,8 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
             title={
               !canSaveBaseline
                 ? locale === "zh-CN"
-                  ? "回放示例不可存为自定义基线"
-                  : "Held-out demo replays cannot be saved as baselines"
+                  ? "演示数据不可存为我的样本"
+                  : "Demo replays cannot be saved as references"
                 : undefined
             }
             onClick={onSaveBaseline}
@@ -568,6 +579,8 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
             {baselineSaved ? strings.results.savedBaselineDone : strings.results.saveBaselineBtn}
           </button>
         )}
+
+        {phase === "done" && extraActions}
       </div>
     </section>
   );

@@ -43,8 +43,8 @@ export const TechnicalDrawer: React.FC<TechnicalDrawerProps> = ({
       <div className="drawer-head">
         <span className="cube-hint">
           {locale === "zh-CN"
-            ? `共 ${rows.length} 条探针记录`
-            : `${rows.length} probe records`}
+            ? `共 ${rows.length} 条记录`
+            : `${rows.length} records`}
         </span>
         <button type="button" className="btn sm" onClick={onExportJson}>
           {strings.results.exportBtn}

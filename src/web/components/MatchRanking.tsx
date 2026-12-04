@@ -44,7 +44,6 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
   }, [candidates]);
 
   if (candidates.length === 0) return null;
-  const countLabel = libraryCount && libraryCount > 0 ? String(libraryCount) : "200";
   const lowNeighborNotice = getLowNeighborNotice(candidates, locale, {
     verdict,
     topN: 10,
@@ -58,7 +57,6 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
       <div className="sec-h">
         <div>
           <h2>{strings.results.rankingTitle}</h2>
-          <p>{strings.results.rankingSubtitle(countLabel)}</p>
         </div>
       </div>
 
@@ -66,9 +64,10 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
         {candidates.slice(0, 5).map((c, idx) => {
           const isClaimed = claimedModelId ? c.modelId === claimedModelId : false;
           const isTop1 = idx === 0;
-          const [vendorPart, ...rest] = c.modelId.split("/");
-          const shortPart = rest.length > 0 ? rest.join("/") : vendorPart;
-          const hasPrefix = rest.length > 0;
+          const hasVendorBelow = Boolean(c.vendor && c.vendor.trim());
+          const idParts = c.modelId.split("/").filter(Boolean);
+          const displayModelName =
+            hasVendorBelow && idParts.length > 0 ? idParts[idParts.length - 1] : c.modelId;
 
           const tags: Array<{ text: string; cls: string }> = [];
           if (isClaimed) {
@@ -86,16 +85,15 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
           const isQuantTwin = Boolean(quantTwinNotice) && isQuantTwinModel(c.modelId);
 
           const content = (
-            <>
+            <span className="rk-inner">
               <span className="no">{String(idx + 1).padStart(2, "0")}</span>
 
-              <div className="rk-main">
-                <div className="id">
-                  {hasPrefix && <span>{vendorPart}/</span>}
-                  {shortPart}
-                </div>
-                <div className="meta">
-                  <span>{c.vendor}</span>
+              <span className="rk-main">
+                <span className="id" title={c.modelId}>
+                  {displayModelName}
+                </span>
+                <span className="meta">
+                  {hasVendorBelow && <span>{c.vendor}</span>}
                   {tags.map((t) => (
                     <span key={t.text} className={`tag ${t.cls}`.trim()}>
                       {t.text}
@@ -104,8 +102,8 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
                   {isQuantTwin && (
                     <span className="tag twin">{strings.results.tagQuantTwin}</span>
                   )}
-                </div>
-              </div>
+                </span>
+              </span>
 
               <span className="sig" aria-hidden="true">
                 {c.signatureSwatches.slice(0, 6).map((hx, si) => {
@@ -125,7 +123,7 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
                 {c.matchScore}
                 <small>/100</small>
               </span>
-            </>
+            </span>
           );
 
           const barStyle = {

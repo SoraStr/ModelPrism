@@ -24,6 +24,8 @@ import type {
   LibraryModelSummary,
 } from "../types.js";
 import { rgb255ToHex } from "../utils/color.js";
+import { downloadJson } from "../utils/download.js";
+import { ColophonFooter } from "./shared/FormControls.js";
 import {
   classifyDiscoveredModels,
   discoverEndpointModels,
@@ -71,17 +73,6 @@ interface EasyWizardViewProps {
   onInspectModel: (id: string) => void;
   onOpenAuditInExpert: (req: Omit<EasyInjectedAudit, "token">) => void;
   onOpenCompareInExpert: (req: Omit<EasyInjectedCompare, "token">) => void;
-}
-
-function downloadSanitizedReport(filename: string, data: unknown) {
-  const safeName = filename.replace(/[^A-Za-z0-9._-]+/g, "-");
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = safeName;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 function extractSwatchesFromSamples(samples: readonly ProbeSample[]): string[] {
@@ -257,20 +248,6 @@ const EasyHero: React.FC<{
     </section>
   );
 };
-
-const EasyColophon: React.FC<{ strings: WebStrings }> = ({ strings }) => (
-  <footer className="colophon">
-    <span className="colophon-brand">
-      <span className="mp-logo" aria-hidden="true">
-        <svg viewBox="0 0 32 32">
-          <use href="#mp-mark" />
-        </svg>
-      </span>
-    </span>
-    <span>{strings.common.colophon}</span>
-    <span className="mono">rgb100_v1</span>
-  </footer>
-);
 
 export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   libraryModels,
@@ -1086,7 +1063,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   };
 
   const handleExportSiteJson = () => {
-    downloadSanitizedReport(
+    downloadJson(
       `hueprint-site-audit-${Date.now()}.json`,
       buildEasySiteExportPayload({
         scenario: isDemoReplay ? "demo_replay" : scenario,
@@ -1284,7 +1261,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         />
       )}
 
-      <EasyColophon strings={strings} />
+      <ColophonFooter strings={strings} />
     </div>
   );
 };

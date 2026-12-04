@@ -24,14 +24,6 @@
 /* mode tiles: 2 × 2 in the rail */
 .shell.is-compare .modes { grid-template-columns: 1fr 1fr; }
 
-/* swap control — a text link, so it needs 4.5:1 text, not a border */
-.shell.is-compare .fl-link {
-  color: var(--ink-2);
-  text-decoration-color: var(--line);
-}
-.shell.is-compare .fl-link:hover { color: var(--ink); text-decoration-color: currentColor; }
-.shell.is-compare .fl-link[disabled] { color: var(--ink-4); text-decoration: none; cursor: default; }
-
 /* per-side acquisition rows (running / partial / aborted) */
 .acq-pair { display: grid; gap: 10px; margin: 0; }
 .acq-row {

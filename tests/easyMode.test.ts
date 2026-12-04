@@ -21,6 +21,7 @@ import {
 } from "../src/web/easy/planBuilder.js";
 import type { EasyModelOutcome, EasyModelPlan } from "../src/web/easy/types.js";
 import { getWebStrings } from "../src/web/i18n/webI18n.js";
+import { RELEASE_NOTES } from "../src/web/releaseNotes.js";
 import type { AuditResultPayload, CompareResultPayload, LibraryModelSummary } from "../src/web/types.js";
 import {
   handleWorkerApiRequest,
@@ -120,6 +121,11 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       expect(s).not.toContain("·");
     }
 
+    for (const s of collectAllStrings(RELEASE_NOTES)) {
+      expect(s).not.toContain("·");
+      expect(s).not.toContain("`");
+    }
+
     const coreZh = getDictionary("zh-CN");
     for (const s of collectAllStrings(coreZh)) {
       expect(s).not.toContain("·");
@@ -154,7 +160,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(enStrings.settings.aboutVersion).toBe("Version: v1.2.1");
 
     // Required Easy Mode user promises
-    expect(zhStrings.easy.demoEntryLabel).toContain("看个乐呵");
+    expect(zhStrings.easy.demoEntryLabel).toContain("演示");
     expect(zhStrings.easy.checkingClearLabel).toBe("检测中：暂未发现异常");
     expect(enStrings.easy.checkingClearLabel).toBe("Checking: No anomaly so far");
     expect(zhStrings.easy.singleSuspicions.cheap_swap.note).toContain("思考预算");
@@ -292,7 +298,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       locale: "zh-CN",
     });
     expect(baseOffsetOutcome.status).toBe("base_match_with_prompt_offset");
-    expect(baseOffsetOutcome.explanation).toContain("前置注入");
+    expect(baseOffsetOutcome.explanation).toContain("系统提示词");
 
     // Case B: Suspected anti-probe (standard matches, stealth fails)
     const antiProbeOutcome = synthesizeModelOutcome({
@@ -452,11 +458,11 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     );
     expect(tokenVarEval.checklist.find((c) => c.id === "mixed_routing")?.status).toBe("signal");
     expect(tokenVarEval.checklist.find((c) => c.id === "mixed_routing")?.summary).toContain(
-      "input_tokens"
+      "输入 Token"
     );
     expect(tokenVarEval.checklist.find((c) => c.id === "prompt_injection")?.status).toBe("signal");
     expect(tokenVarEval.checklist.find((c) => c.id === "prompt_injection")?.summary).toContain(
-      "input_tokens"
+      "系统提示词"
     );
     expect(tokenVarEval.accessNotes.some((n) => n.code === "input_token_variance")).toBe(true);
   });

@@ -157,12 +157,12 @@ export const DistanceReadoutTable: React.FC<DistanceReadoutTableProps> = ({
       <div className="sec-h">
         <div>
           <h2>
-            {locale === "zh-CN" ? "距离读数" : "Distance Readout"} <small>READOUT</small>
+            {locale === "zh-CN" ? "距离读数" : "Distance Readout"}
           </h2>
           <p>
             {locale === "zh-CN"
-              ? "各项几何与分布距离读数（数值越小表示越接近）"
-              : "Geometric and distributional distance metrics (smaller means closer)"}
+              ? "各项距离指标（数值越小越接近）"
+              : "Distance metrics (smaller means closer)"}
           </p>
         </div>
       </div>

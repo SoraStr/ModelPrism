@@ -3,6 +3,7 @@ import type { Locale } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { LibraryModelSummary } from "../types.js";
 import { Select } from "./Select.js";
+import { ColophonFooter } from "./shared/FormControls.js";
 
 interface LibraryViewProps {
   models: readonly LibraryModelSummary[];
@@ -103,17 +104,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 }) => {
   const [search, setSearch] = useState("");
   const [vendor, setVendor] = useState<string>("all");
-  const [stealthOnly, setStealthOnly] = useState(false);
   const [sortBy, setSortBy] = useState<SortKey>("name");
 
-  const { vendorPills, prominentSet, stealthCount } = useMemo(() => {
+  const { vendorPills, prominentSet } = useMemo(() => {
     const counts = new Map<string, number>();
     let customCount = 0;
-    let canaryCount = 0;
 
     for (const m of models) {
       if (m.isCustom) customCount += 1;
-      if (m.hasImplicitCanary) canaryCount += 1;
       const vk = canonicalVendorKey(m);
       counts.set(vk, (counts.get(vk) ?? 0) + 1);
     }
@@ -166,13 +164,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           : strings.library.myBaselines,
     });
 
-    return { vendorPills: pills, prominentSet: seen, stealthCount: canaryCount };
+    return { vendorPills: pills, prominentSet: seen };
   }, [models, locale, strings.library]);
 
   const groupedVendors = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = models.filter((m) => {
-      if (stealthOnly && !m.hasImplicitCanary) return false;
       if (vendor === "custom") {
         if (!m.isCustom) return false;
       } else if (vendor === "other") {
@@ -225,58 +222,66 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         vendorTitle: vendorDisplayLabel(vk, locale),
         items: sortList(list),
       }));
-  }, [models, search, vendor, stealthOnly, sortBy, prominentSet, locale]);
-
-  const countLabel = models.length > 0 ? String(models.length) : "200";
+  }, [models, search, vendor, sortBy, prominentSet, locale]);
 
   return (
     <div className="canvas-wide">
-      <div className="lib-top">
-        <div>
-          <h1>{strings.library.heroTitle(countLabel)}</h1>
-          <p>{strings.library.heroDesc}</p>
+      <div className="lib-toolbar">
+        <div className="lib-top">
+          <div>
+            <h1>{strings.library.heroTitle}</h1>
+            <p>{strings.library.heroDesc}</p>
+          </div>
+
+          <div className="lib-controls">
+            <input
+              type="search"
+              className="in"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={strings.library.searchPlaceholder}
+              aria-label={strings.library.searchPlaceholder}
+            />
+
+            <Select
+              value={sortBy}
+              ariaLabel={strings.library.sortLabel}
+              onChange={(v) => setSortBy(v as SortKey)}
+              options={[
+                { value: "name", label: strings.library.sortLabel + ": " + strings.library.sortName },
+                { value: "cells", label: strings.library.sortLabel + ": " + strings.library.sortCells },
+                { value: "points", label: strings.library.sortLabel + ": " + strings.library.sortPoints },
+              ]}
+              searchLabel={strings.common.selectSearchPlaceholder}
+              emptyLabel={strings.common.selectNoMatch}
+            />
+
+            <button
+              type="button"
+              className="btn primary"
+              onClick={onOpenEnroll}
+            >
+              {strings.library.enrollBtn}
+            </button>
+          </div>
         </div>
 
-        <div className="lib-controls">
-          <input
-            type="search"
-            className="in"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={strings.library.searchPlaceholder}
-            aria-label={strings.library.searchPlaceholder}
-          />
-
-          <button
-            type="button"
-            className="btn"
-            aria-pressed={stealthOnly}
-            onClick={() => setStealthOnly((v) => !v)}
-          >
-            <span>◇ {strings.library.stealthOnly}</span>
-            <small>{stealthCount}</small>
-          </button>
-
-          <Select
-            value={sortBy}
-            ariaLabel={strings.library.sortLabel}
-            onChange={(v) => setSortBy(v as SortKey)}
-            options={[
-              { value: "name", label: strings.library.sortLabel + ": " + strings.library.sortName },
-              { value: "cells", label: strings.library.sortLabel + ": " + strings.library.sortCells },
-              { value: "points", label: strings.library.sortLabel + ": " + strings.library.sortPoints },
-            ]}
-            searchLabel={strings.common.selectSearchPlaceholder}
-            emptyLabel={strings.common.selectNoMatch}
-          />
-
-          <button
-            type="button"
-            className="btn primary"
-            onClick={onOpenEnroll}
-          >
-            {strings.library.enrollBtn}
-          </button>
+        <div
+          className="lib-pills"
+          role="group"
+          aria-label={locale === "zh-CN" ? "厂商筛选" : "Vendor filter"}
+        >
+          {vendorPills.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className="pill-filter"
+              aria-pressed={vendor === p.id}
+              onClick={() => setVendor(p.id)}
+            >
+              {p.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -293,55 +298,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <span className="n">12c  480p</span>
           {strings.library.legendCounts}
         </li>
-        <li>
-          <span className="imp" aria-hidden="true">
-            ◇
-          </span>
-          {strings.library.canaryBadge}
-        </li>
-        <li>
-          <span className="imp" aria-hidden="true">
-            ✦
-          </span>
-          {locale === "zh-CN" ? "双基线（Standard + CoT）" : "Dual baseline (Standard + CoT)"}
-        </li>
-        <li>
-          <span className="imp" aria-hidden="true">
-            ◆
-          </span>
-          {strings.library.customBadge}
-        </li>
       </ul>
-
-      <div
-        className="lib-pills"
-        role="group"
-        aria-label={locale === "zh-CN" ? "厂商筛选" : "Vendor filter"}
-      >
-        {vendorPills.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className="pill-filter"
-            aria-pressed={vendor === p.id}
-            onClick={() => setVendor(p.id)}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
 
       {groupedVendors.length === 0 ? (
         <div className="idle-note lib-empty">
           <p>{strings.library.emptyState}</p>
-          {(search.trim() !== "" || vendor !== "all" || stealthOnly) && (
+          {(search.trim() !== "" || vendor !== "all") && (
             <button
               type="button"
               className="btn"
               onClick={() => {
                 setSearch("");
                 setVendor("all");
-                setStealthOnly(false);
               }}
             >
               {strings.library.resetFilters}
@@ -389,35 +357,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {shortName}
                     </span>
 
-                    <span className="n">
-                      {m.cellCount}c
-                      {m.totalPoints ? `  ${m.totalPoints}p` : ""}
+                    <span className="lm-meta">
+                      <span className="n">
+                        {m.cellCount}c
+                        {m.totalPoints ? `  ${m.totalPoints}p` : ""}
+                      </span>
                       {m.hasImplicitCanary && (
-                        <span
-                          className="imp"
-                          title={strings.library.canaryBadge}
-                        >
-                          ◇
+                        <span className="lm-tag" title={strings.library.canaryBadge}>
+                          {locale === "zh-CN" ? "伪装" : "Stealth"}
                         </span>
                       )}
                       {m.hasCotProfile && (
-                        <span
-                          className="imp"
-                          title={
-                            locale === "zh-CN"
-                              ? "含 CoT 思考双基线"
-                              : "Includes CoT dual baseline"
-                          }
-                        >
-                          ✦
+                        <span className="lm-tag is-accent" title={strings.library.dualThinkingBadge}>
+                          {locale === "zh-CN" ? "思考" : "Think"}
                         </span>
                       )}
                       {m.isCustom && (
-                        <span
-                          className="imp"
-                          title={strings.library.customBadge}
-                        >
-                          ◆
+                        <span className="lm-tag" title={strings.library.customBadge}>
+                          {strings.library.customBadge}
                         </span>
                       )}
                     </span>
@@ -429,17 +386,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         ))
       )}
 
-      <footer className="colophon">
-        <span className="colophon-brand">
-          <span className="mp-logo" aria-hidden="true">
-            <svg viewBox="0 0 32 32">
-              <use href="#mp-mark" />
-            </svg>
-          </span>
-        </span>
-        <span>{strings.common.colophon}</span>
-        <span className="mono">rgb100_v1</span>
-      </footer>
+      <ColophonFooter strings={strings} />
     </div>
   );
 };

@@ -28,73 +28,60 @@ export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
     version: "1.2.1",
     date: "2026-12-05",
     headline: {
-      "zh-CN": "Anthropic 自适应思考全链路取证、1-bit 签名验真与多渠道矩阵 CLI",
-      "en-US": "Anthropic Adaptive Thinking Forensics, 1-Bit Signature Verification & Matrix CLI",
+      "zh-CN": "支持 Claude 思考模式检测、官方签名验证与防拦截重测",
+      "en-US": "Claude thinking-mode support, official signature checks, and interception bypass",
     },
     items: [
       {
         kind: "fix",
         title: {
-          "zh-CN": "Anthropic 自适应思考采集与参数修复",
-          "en-US": "Anthropic Adaptive Thinking Telemetry & Payload Fix",
+          "zh-CN": "修复新版 Claude 思考模式采集与截断问题",
+          "en-US": "Fixed Claude thinking-mode collection and truncation",
         },
         detail: {
           "zh-CN":
-            "补采 `/v1/messages` 的 `thinking_tokens` 与空文本 `thinking` 签名元数据；Claude 4.7+/5.x 自动改发 `adaptive + effort` 参数并在 64-token 截断时自动扩容重试。",
+            "自动识别新版 Claude 思考模式并记录隐藏思考消耗；遇到回答被截断时会自动放宽长度并重试，减少误判。",
           "en-US":
-            "Captures `output_tokens_details.thinking_tokens` and redacted `thinking` block metadata; Claude 4.7+/5.x now send `adaptive + effort` payloads and auto-expand on `max_tokens` truncation.",
+            "Automatically handles newer Claude thinking modes, records thinking token usage, and retries with a higher limit when a reply is cut short.",
         },
       },
       {
         kind: "new",
         title: {
-          "zh-CN": "1-bit `thinking` 签名完整性校验与跨端交叉验签",
-          "en-US": "1-Bit Thinking Signature Check & Cross-Endpoint Verification",
+          "zh-CN": "新增 Claude 官方签名验证与双端互验",
+          "en-US": "Claude official signature check and cross-endpoint verification",
         },
         detail: {
           "zh-CN":
-            "Check 模式支持对 Claude 端点做 2 次调用的 1-bit 签名篡改自检；Compare 模式新增 A⇄B 交叉验签，直接从密码学层面识别真官方验签、中转剥离与伪造 UUID 签名。",
+            "在专业模式的检测与对比页均可一键验证 Claude 官方思考签名，直观分辨官方验签、中转跳过验签与疑似伪造签名。",
           "en-US":
-            "Check mode adds an optional 2-call 1-bit signature tamper probe for Claude endpoints; Compare mode adds A⇄B cross-endpoint signature verification to distinguish genuine Anthropic signing from relays and forged UUIDs.",
+            "Verify Claude thinking signatures with one click in Check and Compare modes to tell official signing apart from relays and forged signatures.",
         },
       },
       {
         kind: "new",
         title: {
-          "zh-CN": "新增 4 类中转实战异常检测 + 反 `pong` 一键重测",
-          "en-US": "4 New Relay Forensic Detectors & One-Click Pong Fallback",
+          "zh-CN": "识别接口拦截并支持一键换方式重测",
+          "en-US": "Detect intercepted probes with one-click retry",
         },
         detail: {
           "zh-CN":
-            "新增网关 `msg_ping / pong` 拦截桩识别（支持一键切隐蔽或合并 `system` 进 `user` 重测）、`msg_01` 严格 Base58 校验、UUID 假签名告警与零思考超大签名检测，并将轻度系统提示词注入门槛校准至 240 token。",
+            "自动识破只返回固定敷衍内容的拦截接口，支持一键切换伪装模式或换种问法重测；同步新增响应编号异常、隐藏思考消耗与轻度系统提示词提示。",
           "en-US":
-            "Detects `msg_ping / pong` interception stubs (with one-click Stealth or folded-system retry), non-Base58 `msg_01` IDs, forged UUID thinking signatures, and oversized 0-token signatures; tuned mild prompt-injection detection to 240 tokens.",
+            "Detects endpoints that intercept probes with canned replies and lets you retry with Stealth mode or an alternate prompt format, alongside checks for abnormal response IDs and hidden system prompts.",
         },
       },
       {
         kind: "improve",
         title: {
-          "zh-CN": "薄基线防误杀保护 & UI 双基线徽章",
-          "en-US": "Thin-Baseline Protection & Dual-Profile UI Badges",
+          "zh-CN": "样本较少模型防误判与思考模式标识",
+          "en-US": "Fewer false alarms on sparse references & thinking badges",
         },
         detail: {
           "zh-CN":
-            "当声称模型稳居 Top-1 且离散色块高度吻合但参考基线较薄（n ≤ 3/cell）时柔和为临界提示；模型库新增 `✦` 双基线标识，报告页展示本次命中的 Standard / CoT 路由基线与思考率。",
+            "当模型稳居第一但参考样本偏少时改为温和提示而非直接判错；模型库新增含思考样本标识，报告页直接展示本次命中的比对模式。",
           "en-US":
-            "Softens borderline Top-1 claims backed by thin (`n ≤ 3/cell`) baselines from hard mismatch to suspicious; adds `✦` dual-profile badges in Library and displays the routed Standard / CoT baseline in reports.",
-        },
-      },
-      {
-        kind: "new",
-        title: {
-          "zh-CN": "多渠道矩阵审计 CLI（`npm run audit`）",
-          "en-US": "Multi-Channel Matrix Audit CLI (`npm run audit`)",
-        },
-        detail: {
-          "zh-CN":
-            "支持同一模型并发审计多个渠道 Key，自动输出两两 HuePrint 距离矩阵、连通聚类、1-bit 验签结果与脱敏 Markdown/JSON 报告。",
-          "en-US":
-            "Audits multiple channel keys against one model, computing pairwise HuePrint distance matrices, connected clusters, optional 1-bit signature checks, and redacted Markdown/JSON reports.",
+            "Softens borderline calls when the top match has a sparse reference, adds thinking-mode badges in the Model Library, and shows which reference mode matched in reports.",
         },
       },
     ],
@@ -103,34 +90,34 @@ export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
     version: "1.1.0",
     date: "2026-12-04",
     headline: {
-      "zh-CN": "203 模型双基线（Standard + CoT）自动路由与 Easy Mode 完整 JSON 导出",
-      "en-US": "203-Model Dual-Profile (Standard + CoT) Auto-Routing & Full Easy Mode JSON Export",
+      "zh-CN": "模型库扩充至 203 个模型，自动区分思考与普通模式",
+      "en-US": "203 models in the library with automatic thinking-mode matching",
     },
     items: [
       {
         kind: "new",
         title: {
-          "zh-CN": "123 模型 CoT 双基线 + 19 个自适应思考旗舰补采",
-          "en-US": "123 Dual-Profile CoT Baselines + 19 Adaptive Flagship Recollections",
+          "zh-CN": "支持 123 个模型的思考模式参考样本",
+          "en-US": "Thinking-mode references for 123 models",
         },
         detail: {
           "zh-CN":
-            "内置 203 个参考模型，其中 123 个含 CoT 思考基线（涵盖 `claude-fable-5.2`、`opus-5.5`、`gpt-6.2`、`gemini-4` 等高档位真实思考采样），引擎根据实测思考率自动切换参考基线。",
+            "内置 203 个参考模型，其中 123 个同时收录普通与思考两套参考样本，检测时会自动按实测情况切换匹配。",
           "en-US":
-            "Expanded library to 203 models with 123 CoT baselines (including true-thinking recollections across 19 adaptive flagships) and automatic CoT-rate profile routing.",
+            "Expanded the library to 203 models, with 123 supporting both standard and thinking-mode references that switch automatically during checks.",
         },
       },
       {
         kind: "improve",
         title: {
-          "zh-CN": "Easy Mode 导出完整取证 JSON",
-          "en-US": "Full Forensic JSON Export in Easy Mode",
+          "zh-CN": "导出更完整的检测记录",
+          "en-US": "Complete JSON exports in Easy Mode",
         },
         detail: {
           "zh-CN":
-            "导出的站点体检记录现已保留完整原始 `samples[]`、RGB100 点云与 `usageSummary`，可直接用于离线深度复核。",
+            "简易模式导出的检测报告现已保留全部原始样本与用量统计，方便留档与复核。",
           "en-US":
-            "Site audit JSON exports now include full raw `samples[]`, RGB100 point clouds, and `usageSummary` for offline forensic verification.",
+            "Easy Mode JSON exports now include all raw probe responses, color coordinates, and token usage for offline review.",
         },
       },
     ],
@@ -139,21 +126,21 @@ export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
     version: "1.0.0",
     date: "2026-12-03",
     headline: {
-      "zh-CN": "ModelPrism 棱镜公开版首发",
+      "zh-CN": "棱镜 ModelPrism 公开版上线",
       "en-US": "ModelPrism Initial Public Release",
     },
     items: [
       {
         kind: "new",
         title: {
-          "zh-CN": "无状态端到端色彩指纹验真工作台",
-          "en-US": "Stateless End-to-End Color-Fingerprint Verification Workbench",
+          "zh-CN": "开箱即用的模型检测工作台",
+          "en-US": "All-in-one model verification workbench",
         },
         detail: {
           "zh-CN":
-            "支持 Easy 极简向导、Expert 专业验真、A/B 双端对比、Stealth 隐蔽 CSS 探针、Edge Relay 与浏览器直连双通道及本地自定义基线录入。",
+            "提供简易向导、专业检测、双接口对比、伪装测试与本地自定义样本，所有比对计算均在浏览器本地完成。",
           "en-US":
-            "Ships Easy Wizard, Expert Check, A/B Compare, Stealth implicit CSS probes, dual Edge Relay / Browser Direct transports, and browser-local custom baseline enrollment.",
+            "Includes Easy Wizard, Expert Check, A/B Compare, Stealth tests, Relay and Direct modes, and local custom references.",
         },
       },
     ],

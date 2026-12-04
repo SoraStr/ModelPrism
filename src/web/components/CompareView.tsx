@@ -18,12 +18,26 @@ import type {
   ThemePreference,
 } from "../types.js";
 import { rgb255ToHex, safeCssHex } from "../utils/color.js";
+import { downloadJson } from "../utils/download.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
 import { AcqLegend, ProofSheet, type FactEntry } from "./ProofSheet.js";
-import { RgbCubeCanvas } from "./RgbCubeCanvas.js";
 import { Select } from "./Select.js";
-import { DistanceReadoutTable, SwatchBook } from "./SwatchBook.js";
-import { TechnicalDrawer, type TaggedSample } from "./TechnicalDrawer.js";
+import { DistanceReadoutTable } from "./SwatchBook.js";
+import type { TaggedSample } from "./TechnicalDrawer.js";
+import {
+  DeepInspectionPanel,
+  type DeepInspectionTab,
+} from "./shared/DeepInspectionPanel.js";
+import {
+  ApiKeyInput,
+  CloseIcon,
+  PROVIDER_PRESETS,
+  PresetModeGrid,
+  ProviderPresetChips,
+  RunActionButton,
+  TransportSwitch,
+  type ProviderKey,
+} from "./shared/FormControls.js";
 
 interface CompareViewProps {
   libraryModels: readonly LibraryModelSummary[];
@@ -39,40 +53,6 @@ interface CompareViewProps {
   injectedCompare?: EasyInjectedCompare | null;
 }
 
-type ProviderKey = "openai" | "anthropic" | "openrouter" | "deepseek" | "custom";
-type DeepTab = "space" | "book" | "log";
-
-const COMPARE_PROVIDERS: Record<
-  ProviderKey,
-  { baseUrl: string; protocol: ApiProtocol; defaultModel: string }
-> = {
-  openai: {
-    baseUrl: "https://api.openai.com/v1",
-    protocol: "openai-chat",
-    defaultModel: "gpt-4o",
-  },
-  anthropic: {
-    baseUrl: "https://api.anthropic.com",
-    protocol: "anthropic-messages",
-    defaultModel: "claude-sonnet-5",
-  },
-  openrouter: {
-    baseUrl: "https://openrouter.ai/api/v1",
-    protocol: "openai-chat",
-    defaultModel: "gpt-4o",
-  },
-  deepseek: {
-    baseUrl: "https://api.deepseek.com/v1",
-    protocol: "openai-chat",
-    defaultModel: "deepseek-chat",
-  },
-  custom: {
-    baseUrl: "",
-    protocol: "auto",
-    defaultModel: "",
-  },
-};
-
 interface EndpointFieldsState {
   provider: ProviderKey;
   baseUrl: string;
@@ -83,6 +63,25 @@ interface EndpointFieldsState {
   showKey: boolean;
   urlInvalid: boolean;
   modelInvalid: boolean;
+}
+
+function formatCrossSigStatus(
+  status: CrossSignatureCheckResult["status"],
+  locale: Locale
+): string {
+  const zh = locale === "zh-CN";
+  switch (status) {
+    case "cryptographically_verified":
+      return zh ? "官方验签通过" : "verified";
+    case "rejected_by_verifier":
+      return zh ? "对方拒签（非官方同源签名）" : "rejected";
+    case "verifier_not_strict":
+      return zh ? "对方跳过验签" : "validation skipped";
+    case "no_thinking_block":
+      return zh ? "未返回思考签名" : "no thinking signature";
+    default:
+      return zh ? "验证失败" : "error";
+  }
 }
 
 function shortModelId(id: string): string {
@@ -135,7 +134,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [result, setResult] = useState<CompareResultPayload | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
-  const [deepTab, setDeepTab] = useState<DeepTab>("space");
+  const [deepTab, setDeepTab] = useState<DeepInspectionTab>("space");
   const [aborted, setAborted] = useState(false);
   const [crossSigRunning, setCrossSigRunning] = useState(false);
   const [crossSigResult, setCrossSigResult] = useState<{
@@ -355,7 +354,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const renderSpecimenSection = (
     idx: string,
     title: string,
-    enTag: string,
     prefix: string,
     state: EndpointFieldsState,
     setState: React.Dispatch<React.SetStateAction<EndpointFieldsState>>,
@@ -366,37 +364,28 @@ export const CompareView: React.FC<CompareViewProps> = ({
         <h3 className="rs-h">
           <span className="side-badge">{idx}</span>
           {title}
-          <em>{enTag}</em>
         </h3>
 
         <div className="fl">
-          <span>{locale === "zh-CN" ? "快速填充" : "Quick Preset"}</span>
+          <span>{strings.check.quickPreset}</span>
           {extraHeaderAction}
         </div>
-        <div className="chips" role="group" aria-label={`${title} presets`}>
-          {(["openai", "anthropic", "openrouter", "deepseek", "custom"] as ProviderKey[]).map(
-            (key) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={state.provider === key}
-                onClick={() => {
-                  const p = COMPARE_PROVIDERS[key];
-                  setState((s) => ({
-                    ...s,
-                    provider: key,
-                    baseUrl: p.baseUrl || (key === "custom" ? "" : s.baseUrl),
-                    protocol: p.protocol,
-                    model: p.defaultModel || s.model,
-                    urlInvalid: false,
-                  }));
-                }}
-              >
-                {strings.check.providers[key]}
-              </button>
-            )
-          )}
-        </div>
+        <ProviderPresetChips
+          selected={state.provider}
+          ariaLabel={`${title} ${strings.check.quickPreset}`}
+          onSelect={(key) => {
+            const p = PROVIDER_PRESETS[key];
+            setState((s) => ({
+              ...s,
+              provider: key,
+              baseUrl: p.baseUrl || (key === "custom" ? "" : s.baseUrl),
+              protocol: p.protocol,
+              model: p.defaultModel || s.model,
+              urlInvalid: false,
+            }));
+          }}
+          strings={strings}
+        />
 
         <label className="fl" htmlFor={`${prefix}-url`}>
           <span>{strings.check.baseUrlLabel}</span>
@@ -426,31 +415,15 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
         <label className="fl" htmlFor={`${prefix}-key`}>
           <span>{strings.check.apiKeyLabel}</span>
-          <span className="hint">{strings.check.apiKeyHint}</span>
         </label>
-        <div className="in-wrap">
-          <input
-            id={`${prefix}-key`}
-            type={state.showKey ? "text" : "password"}
-            className="in mono"
-            value={state.apiKey}
-            onChange={(e) => setState((s) => ({ ...s, apiKey: e.target.value }))}
-            placeholder={strings.check.apiKeyPlaceholder}
-            autoComplete="off"
-          />
-          <button
-            type="button"
-            className="ibtn"
-            aria-label={state.showKey ? strings.check.hideKey : strings.check.showKey}
-            aria-pressed={state.showKey}
-            onClick={() => setState((s) => ({ ...s, showKey: !s.showKey }))}
-          >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-              <path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z" />
-              <circle cx="8" cy="8" r="2" />
-            </svg>
-          </button>
-        </div>
+        <ApiKeyInput
+          id={`${prefix}-key`}
+          value={state.apiKey}
+          onChange={(v) => setState((s) => ({ ...s, apiKey: v }))}
+          showKey={state.showKey}
+          onToggleShowKey={() => setState((s) => ({ ...s, showKey: !s.showKey }))}
+          strings={strings}
+        />
 
         <label className="fl" htmlFor={`${prefix}-model`}>
           <span>{strings.check.modelLabel}</span>
@@ -552,15 +525,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
       { label: "A", value: `${samplesA.length}/${totalPerSide}` },
       { label: "B", value: `${samplesB.length}/${totalPerSide}` },
       {
-        label: locale === "zh-CN" ? "通道" : "Transport",
+        label: locale === "zh-CN" ? "线路" : "Route",
         value:
           transport === "relay"
-            ? locale === "zh-CN"
-              ? "边缘中转"
-              : "Edge Relay"
-            : locale === "zh-CN"
-              ? "浏览器直连"
-              : "Direct",
+            ? strings.check.transportRelay
+            : strings.check.transportDirect,
       },
       { label: locale === "zh-CN" ? "并发" : "Concurrency", value: String(concurrency) },
     ],
@@ -592,18 +561,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const handleExportCompareJson = () => {
     if (!result) return;
-    const blob = new Blob([JSON.stringify(result, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `hueprint-compare-${shortModelId(displayLabelA)}-vs-${shortModelId(displayLabelB)}.json`.replace(
-      /[^A-Za-z0-9._-]+/g,
-      "-"
+    downloadJson(
+      `hueprint-compare-${shortModelId(displayLabelA)}-vs-${shortModelId(displayLabelB)}.json`,
+      result
     );
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const handleSelectDnaCell = (cellKey: string | null) => {
@@ -615,26 +576,61 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
   };
 
-  const deepTabs: { id: DeepTab; label: string }[] = [
-    { id: "space", label: locale === "zh-CN" ? "3D RGB100 空间" : "3D RGB100 Space" },
-    { id: "book", label: locale === "zh-CN" ? "原始采样  色卡" : "Swatch Book" },
-    { id: "log", label: locale === "zh-CN" ? "探针明细表" : "Probe Log" },
-  ];
+  const canCrossSig = Boolean(
+    result &&
+      !running &&
+      (sideA.protocol === "anthropic-messages" || sideA.model.toLowerCase().includes("claude")) &&
+      (sideB.protocol === "anthropic-messages" || sideB.model.toLowerCase().includes("claude"))
+  );
 
-  const handleDeepTabKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const order = deepTabs.map((t) => t.id);
-    const i = order.indexOf(deepTab);
-    let next = -1;
-    if (e.key === "ArrowRight") next = (i + 1) % order.length;
-    else if (e.key === "ArrowLeft") next = (i - 1 + order.length) % order.length;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = order.length - 1;
-    if (next < 0) return;
-    e.preventDefault();
-    const id = order[next];
-    setDeepTab(id);
-    e.currentTarget.querySelector<HTMLButtonElement>(`#cmp-tab-${id}`)?.focus();
+  const handleRunCrossSig = async () => {
+    setCrossSigRunning(true);
+    try {
+      const epA = {
+        baseUrl: sideA.baseUrl.trim(),
+        apiKey: sideA.apiKey.trim() || undefined,
+        model: sideA.model.trim(),
+        protocol: "anthropic-messages" as const,
+        accountId: sideA.accountId.trim() || undefined,
+      };
+      const epB = {
+        baseUrl: sideB.baseUrl.trim(),
+        apiKey: sideB.apiKey.trim() || undefined,
+        model: sideB.model.trim(),
+        protocol: "anthropic-messages" as const,
+        accountId: sideB.accountId.trim() || undefined,
+      };
+      const [aToB, bToA] = await Promise.all([
+        runCrossSignatureCheck({ source: epA, verifier: epB, transport }),
+        runCrossSignatureCheck({ source: epB, verifier: epA, transport }),
+      ]);
+      setCrossSigResult({ aToB, bToA });
+    } finally {
+      setCrossSigRunning(false);
+    }
   };
+
+  const crossSigNotice =
+    canCrossSig && crossSigResult ? (
+      <div
+        className={`notice-bar ${
+          crossSigResult.aToB.status === "rejected_by_verifier" ||
+          crossSigResult.bToA.status === "rejected_by_verifier"
+            ? "is-error"
+            : crossSigResult.aToB.status === "verifier_not_strict" &&
+                crossSigResult.bToA.status === "verifier_not_strict"
+              ? "is-warn"
+              : "is-info"
+        }`}
+        role="status"
+      >
+        <span>
+          {locale === "zh-CN"
+            ? `官方签名互验结果：A → B ${formatCrossSigStatus(crossSigResult.aToB.status, locale)}；B → A ${formatCrossSigStatus(crossSigResult.bToA.status, locale)}。`
+            : `Cross-signature result: A → B ${formatCrossSigStatus(crossSigResult.aToB.status, locale)}; B → A ${formatCrossSigStatus(crossSigResult.bToA.status, locale)}.`}
+        </span>
+      </div>
+    ) : null;
 
   const showAcqPair =
     running || (!result && samplesA.length + samplesB.length > 0);
@@ -648,7 +644,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
           {renderSpecimenSection(
             "A",
             strings.compare.sideALabel,
-            "SPECIMEN A",
             "cmp-a",
             sideA,
             setSideA
@@ -657,7 +652,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
           {renderSpecimenSection(
             "B",
             strings.compare.sideBLabel,
-            "SPECIMEN B",
             "cmp-b",
             sideB,
             setSideB,
@@ -675,80 +669,27 @@ export const CompareView: React.FC<CompareViewProps> = ({
             <h3 className="rs-h">
               <span className="idx">03</span>
               {strings.compare.samplingTitle}
-              <em>SAMPLING</em>
             </h3>
 
-            <div className="fl">
-              <span>{strings.check.transportLabel}</span>
-            </div>
-            <div className="seg" role="group" aria-label={strings.check.transportLabel}>
-              <button
-                type="button"
-                aria-pressed={transport === "relay"}
-                onClick={() => onTransportChange("relay")}
-              >
-                {strings.check.transportRelay}
-              </button>
-              <button
-                type="button"
-                aria-pressed={transport === "direct"}
-                onClick={() => onTransportChange("direct")}
-              >
-                {strings.check.transportDirect}
-              </button>
-            </div>
-            <p className="fl" style={{ marginTop: "6px", marginBottom: "10px" }}>
-              <span className="hint">
-                {transport === "relay"
-                  ? strings.check.transportRelayHint
-                  : strings.check.transportDirectHint}
-              </span>
-            </p>
+            <PresetModeGrid
+              name="cmp-preset"
+              value={preset}
+              onChange={setPreset}
+              locale={locale}
+              strings={strings}
+            />
 
-            <div className="modes" role="radiogroup" aria-label={strings.check.modeLabel}>
-              {(
-                [
-                  {
-                    key: "quick" as const,
-                    title: locale === "zh-CN" ? "快速" : "Quick",
-                    n: 30,
-                    sub: locale === "zh-CN" ? "英文核心" : "EN core",
-                  },
-                  {
-                    key: "standard" as const,
-                    title: locale === "zh-CN" ? "标准" : "Standard",
-                    n: 60,
-                    sub: locale === "zh-CN" ? "中英双语" : "EN + ZH",
-                  },
-                  {
-                    key: "deep" as const,
-                    title: locale === "zh-CN" ? "深度" : "Deep",
-                    n: 120,
-                    sub: locale === "zh-CN" ? "四语全量" : "4 languages",
-                  },
-                  {
-                    key: "stealth" as const,
-                    title: locale === "zh-CN" ? "隐蔽" : "Stealth",
-                    n: 32,
-                    sub: "CSS / JSON",
-                  },
-                ] as const
-              ).map((m) => (
-                <label key={m.key} className="mode">
-                  <input
-                    type="radio"
-                    name="cmp-preset"
-                    value={m.key}
-                    checked={preset === m.key}
-                    onChange={() => setPreset(m.key)}
-                  />
-                  <b>{m.title}</b>
-                  <span className="n">{m.n}</span>
-                  <small>{m.sub}</small>
-                </label>
-              ))}
-            </div>
-
+            <details className="adv">
+              <summary>{strings.check.moreOptions}</summary>
+              <div className="fl">
+                <span>{strings.check.transportLabel}</span>
+              </div>
+              <TransportSwitch
+                value={transport}
+                onChange={onTransportChange}
+                strings={strings}
+              />
+            </details>
           </section>
 
           {/* The visible submit button is the pinned footer button (form="cmp-run-form").
@@ -778,46 +719,20 @@ export const CompareView: React.FC<CompareViewProps> = ({
             <span className="mono">{sideB.model.trim() ? shortModelId(sideB.model.trim()) : "—"}</span>
           </p>
 
-          {/* Distinct keys on purpose: without them React reuses one DOM node and
-              patches its type from "button" to "submit" the moment the run ends, so the
-              click that stopped the run still submits the form and starts a new one. */}
-          {running ? (
-            <button
-              key="stop"
-              type="button"
-              className="btn-run is-stop"
-              onClick={() => abortRef.current?.abort()}
-            >
-              <span>{strings.compare.stopBtn}</span>
-              <span>ESC</span>
-            </button>
-          ) : (
-            <button
-              key="run"
-              type="submit"
-              form="cmp-run-form"
-              className="btn-run"
-              disabled={!sideA.baseUrl.trim() || !sideA.model.trim() || !sideB.baseUrl.trim() || !sideB.model.trim()}
-            >
-              <span>
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M10 3.2 17 16H3z" />
-                </svg>
-                {strings.compare.startBtn}
-              </span>
-              <span>
+          <RunActionButton
+            running={running}
+            disabled={!sideA.baseUrl.trim() || !sideA.model.trim() || !sideB.baseUrl.trim() || !sideB.model.trim()}
+            formId="cmp-run-form"
+            startLabel={strings.compare.startBtn}
+            stopLabel={strings.compare.stopBtn}
+            badgeContent={
+              <>
                 <span className="mono">{perSideCalls * 2}</span>{" "}
-                {locale === "zh-CN" ? "次调用" : "calls"}
-              </span>
-            </button>
-          )}
+                {strings.check.callsUnit}
+              </>
+            }
+            onStop={() => abortRef.current?.abort()}
+          />
         </div>
       </aside>
 
@@ -835,7 +750,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               onClick={() => setErrorMsg(null)}
               aria-label={strings.common.close}
             >
-              ×
+              <CloseIcon />
             </button>
           </div>
         )}
@@ -906,89 +821,36 @@ export const CompareView: React.FC<CompareViewProps> = ({
           totalExpected={totalPerSide * 2}
           runningHeadline={
             locale === "zh-CN"
-              ? `正在并发采样 ${displayLabelA} 与 ${displayLabelB}`
-              : `Concurrently sampling ${displayLabelA} and ${displayLabelB}`
+              ? `正在对比 ${displayLabelA} 与 ${displayLabelB}`
+              : `Comparing ${displayLabelA} and ${displayLabelB}`
           }
           runningSummary={
             locale === "zh-CN"
-              ? "双端回答实时落入下方探针对照槽位，完成后计算 RGB100 分布能量距离与置换检验 p 值。"
-              : "Responses from both endpoints populate probe slots in real time before computing RGB100 energy distance."
+              ? "正在接收两端回答，完成后计算能量距离与相似度。"
+              : "Receiving responses from both endpoints to compute similarity."
           }
           runningFacts={runningFacts}
           onAbort={() => abortRef.current?.abort()}
           compareReport={result?.report}
           doneFacts={doneFacts}
           onExportJson={result ? handleExportCompareJson : undefined}
-        />
-
-        {result &&
-          !running &&
-          (sideA.protocol === "anthropic-messages" || sideA.model.toLowerCase().includes("claude")) &&
-          (sideB.protocol === "anthropic-messages" || sideB.model.toLowerCase().includes("claude")) && (
-            <div
-              className={`notice-bar ${
-                crossSigResult &&
-                (crossSigResult.aToB.status === "rejected_by_verifier" ||
-                  crossSigResult.bToA.status === "rejected_by_verifier")
-                  ? "is-error"
-                  : crossSigResult &&
-                      crossSigResult.aToB.status === "verifier_not_strict" &&
-                      crossSigResult.bToA.status === "verifier_not_strict"
-                    ? "is-warn"
-                    : "is-info"
-              }`}
-              role="status"
-            >
-              <span>
-                {crossSigResult
-                  ? locale === "zh-CN"
-                    ? `交叉签名校验：A→B [${crossSigResult.aToB.status}，原=${crossSigResult.aToB.originalHttpStatus ?? "-"} / 1-bit=${crossSigResult.aToB.tamperedHttpStatus ?? "-"}]；B→A [${crossSigResult.bToA.status}，原=${crossSigResult.bToA.originalHttpStatus ?? "-"} / 1-bit=${crossSigResult.bToA.tamperedHttpStatus ?? "-"}]。`
-                    : `Cross-signature check: A→B [${crossSigResult.aToB.status}, orig=${crossSigResult.aToB.originalHttpStatus ?? "-"}/1-bit=${crossSigResult.aToB.tamperedHttpStatus ?? "-"}]; B→A [${crossSigResult.bToA.status}, orig=${crossSigResult.bToA.originalHttpStatus ?? "-"}/1-bit=${crossSigResult.bToA.tamperedHttpStatus ?? "-"}].`
-                  : locale === "zh-CN"
-                    ? "可选：对双端 Claude 渠道执行跨端点 1-bit thinking 签名交叉验真（判断两者是否共享 Anthropic 私钥体系）。"
-                    : "Optional: Run cross-endpoint 1-bit thinking signature verification between A and B."}
-              </span>
+          extraNotice={crossSigNotice}
+          extraActions={
+            canCrossSig ? (
               <button
                 type="button"
-                className="btn sm"
+                className="btn"
                 disabled={crossSigRunning}
-                onClick={async () => {
-                  setCrossSigRunning(true);
-                  try {
-                    const epA = {
-                      baseUrl: sideA.baseUrl.trim(),
-                      apiKey: sideA.apiKey.trim() || undefined,
-                      model: sideA.model.trim(),
-                      protocol: "anthropic-messages" as const,
-                      accountId: sideA.accountId.trim() || undefined,
-                    };
-                    const epB = {
-                      baseUrl: sideB.baseUrl.trim(),
-                      apiKey: sideB.apiKey.trim() || undefined,
-                      model: sideB.model.trim(),
-                      protocol: "anthropic-messages" as const,
-                      accountId: sideB.accountId.trim() || undefined,
-                    };
-                    const [aToB, bToA] = await Promise.all([
-                      runCrossSignatureCheck({ source: epA, verifier: epB, transport }),
-                      runCrossSignatureCheck({ source: epB, verifier: epA, transport }),
-                    ]);
-                    setCrossSigResult({ aToB, bToA });
-                  } finally {
-                    setCrossSigRunning(false);
-                  }
-                }}
+                title={strings.compare.crossSigPrompt}
+                onClick={() => void handleRunCrossSig()}
               >
                 {crossSigRunning
-                  ? locale === "zh-CN"
-                    ? "交叉验签中…"
-                    : "Verifying…"
-                  : locale === "zh-CN"
-                    ? "A⇄B 交叉签名验真"
-                    : "Cross-Verify Signatures"}
+                  ? strings.compare.crossSigChecking
+                  : strings.compare.crossSigBtn}
               </button>
-            </div>
-          )}
+            ) : undefined
+          }
+        />
 
         <ColorDnaStrip
           variant="compare"
@@ -1021,90 +883,26 @@ export const CompareView: React.FC<CompareViewProps> = ({
               strings={strings}
             />
 
-            <section className="sec" ref={deepSecRef}>
-              <div className="sec-h">
-                <div>
-                  <h2>{strings.compare.deepTitle}</h2>
-                  <p className="sec-sub">{strings.compare.cubeSubtitle}</p>
-                </div>
-
-                <div
-                  className="tabs"
-                  role="tablist"
-                  aria-label={strings.compare.deepTitle}
-                  onKeyDown={handleDeepTabKey}
-                >
-                  {deepTabs.map((t) => (
-                    <button
-                      key={t.id}
-                      id={`cmp-tab-${t.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={deepTab === t.id}
-                      aria-controls={`cmp-panel-${t.id}`}
-                      tabIndex={deepTab === t.id ? 0 : -1}
-                      onClick={() => setDeepTab(t.id)}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                id="cmp-panel-space"
-                role="tabpanel"
-                aria-labelledby="cmp-tab-space"
-                tabIndex={0}
-                hidden={deepTab !== "space"}
-              >
-                <p className="cube-hint">{strings.results.cubeDragHint}</p>
-                <RgbCubeCanvas
-                  referencePointsByCell={result.pointsAByCell}
-                  queryPointsByCell={result.pointsBByCell}
-                  refLabel={`A ${shortModelId(displayLabelA)}`}
-                  queryLabel={`B ${shortModelId(displayLabelB)}`}
-                  selectedCell={selectedCell}
-                  onSelectCell={setSelectedCell}
-                  prompts={prompts}
-                  locale={locale}
-                  theme={theme}
-                  strings={strings}
-                />
-              </div>
-
-              <div
-                id="cmp-panel-book"
-                role="tabpanel"
-                aria-labelledby="cmp-tab-book"
-                tabIndex={0}
-                hidden={deepTab !== "book"}
-              >
-                <SwatchBook
-                  samples={[]}
-                  taggedSamples={taggedCompareSamples}
-                  prompts={prompts}
-                  locale={locale}
-                />
-              </div>
-
-              <div
-                id="cmp-panel-log"
-                role="tabpanel"
-                aria-labelledby="cmp-tab-log"
-                tabIndex={0}
-                hidden={deepTab !== "log"}
-              >
-                <TechnicalDrawer
-                  samples={[]}
-                  taggedSamples={taggedCompareSamples}
-                  prompts={prompts}
-                  locale={locale}
-                  strings={strings}
-                  onExportJson={handleExportCompareJson}
-                />
-              </div>
-            </section>
+            <DeepInspectionPanel
+              sectionRef={deepSecRef}
+              idPrefix="cmp"
+              activeTab={deepTab}
+              onTabChange={setDeepTab}
+              title={strings.compare.deepTitle}
+              subtitle={strings.compare.cubeSubtitle}
+              referencePointsByCell={result.pointsAByCell}
+              queryPointsByCell={result.pointsBByCell}
+              refLabel={`A ${shortModelId(displayLabelA)}`}
+              queryLabel={`B ${shortModelId(displayLabelB)}`}
+              selectedCell={selectedCell}
+              onSelectCell={setSelectedCell}
+              taggedSamples={taggedCompareSamples}
+              prompts={prompts}
+              locale={locale}
+              theme={theme}
+              strings={strings}
+              onExportJson={handleExportCompareJson}
+            />
           </div>
         )}
       </div>

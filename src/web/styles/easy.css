@@ -69,30 +69,33 @@
 .art-cap.r { right: 0; text-align: right; align-items: flex-end; }
 
 /* ==========================================================================
-   C2 — Stepper
+   C2 — Stepper (unified recessed track with floating active pill)
    ========================================================================== */
 .easy-stepper {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 20px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+  padding: 4px; margin-bottom: 20px;
+  border-radius: var(--r-pill); background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
 }
 .easy-step-btn {
-  display: flex; align-items: center; gap: 10px; padding: 10px 14px; min-width: 0;
-  border: 1px solid transparent; border-radius: var(--r-pill); background: var(--panel);
+  display: flex; align-items: center; gap: 10px; padding: 9px 14px; min-width: 0;
+  border: 1px solid transparent; border-radius: var(--r-pill); background: transparent;
   color: var(--ink-3); font-size: 13.5px; text-align: left;
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
 }
 .easy-step-btn:disabled { cursor: default; }
-.easy-step-btn.is-done { color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
-.easy-step-btn.is-done:hover { background: var(--raised); color: var(--ink); }
+.easy-step-btn.is-done { color: var(--ink-2); cursor: pointer; }
+.easy-step-btn.is-done:hover { background: var(--panel); color: var(--ink); }
 .easy-step-btn.is-current {
-  background: var(--accent-soft); color: var(--accent-text); font-weight: 600;
-  box-shadow: inset 0 0 0 1.5px var(--accent-line);
+  background: var(--panel); color: var(--ink); font-weight: 600;
+  box-shadow: var(--shadow-1);
 }
 .easy-step-btn:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
 .easy-step-num {
   width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%;
   font: 600 11.5px/1 var(--f-sans); font-variant-numeric: tabular-nums; color: var(--ink-3);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
 }
 .easy-step-btn.is-current .easy-step-num {
   background: var(--accent); color: var(--accent-ink); box-shadow: none;
@@ -104,7 +107,7 @@
    C3 — Panel, scenario cards, demo entry, primary action
    ========================================================================== */
 .easy-panel {
-  background: var(--panel); border-radius: var(--r-xl); box-shadow: var(--shadow-1); padding: 28px;
+  background: var(--panel); border-radius: var(--r-xl); box-shadow: var(--shadow-2); padding: 28px;
 }
 .easy-head { margin-bottom: 22px; }
 .easy-head h2 {
@@ -119,12 +122,16 @@
 .easy-card {
   position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
   min-width: 0; padding: 18px; text-align: left;
-  border: 1px solid transparent; border-radius: var(--r-lg); background: var(--panel);
-  box-shadow: inset 0 0 0 1px var(--line);
-  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+  border: 1px solid transparent; border-radius: var(--r-lg); background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
+    transform var(--dur-1) var(--ease);
 }
-.easy-card:hover { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.easy-card.is-selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.easy-card:hover { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.easy-card.is-selected {
+  background: var(--panel);
+  box-shadow: inset 0 0 0 2px var(--accent), var(--shadow-1);
+}
 .easy-card:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
 .easy-card b { font-size: 15px; font-weight: 600; color: var(--ink); }
 .easy-card p { margin: 0; font-size: 13px; color: var(--ink-2); line-height: 1.55; }
@@ -197,11 +204,12 @@
 
 .easy-discovery-box {
   margin-top: 16px; border: 1px solid transparent; border-radius: var(--r-lg);
-  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden;
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-soft); overflow: hidden;
 }
 .easy-discovery-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
   padding: 10px 12px; border-bottom: 1px solid var(--line-2);
+  background: var(--surface-rail);
 }
 .easy-discovery-bar input[type="search"] { flex: 1; min-width: 180px; }
 .easy-check-inline {
@@ -209,8 +217,9 @@
   color: var(--ink-2); cursor: pointer;
 }
 .easy-count-pill {
-  font: 600 11.5px/1 var(--f-mono); color: var(--ink-2); padding: 5px 9px;
-  border-radius: var(--r-pill); box-shadow: inset 0 0 0 1px var(--line-2); white-space: nowrap;
+  font: 600 11.5px/1 var(--f-mono); color: var(--ink-2); padding: 5px 8px;
+  border-radius: var(--r-xs); background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line-soft); white-space: nowrap;
 }
 .easy-model-list { max-height: 320px; overflow-y: auto; scrollbar-width: thin; }
 .easy-model-row {
@@ -238,9 +247,9 @@
 .easy-model-bound { font-size: 11.5px; color: var(--ink-3); }
 .easy-tier-badge {
   margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex: none;
-  padding: 3px 8px 3px 6px; border-radius: var(--r-pill);
+  padding: 3px 8px 3px 6px; border-radius: var(--r-xs);
   font-size: 11.5px; font-weight: 500; white-space: nowrap; color: var(--ink-2);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
 }
 .easy-tier-badge i {
   width: 10px; height: 10px; flex: none; background: currentColor;
@@ -267,10 +276,12 @@
 .easy-budget b { font-weight: 600; }
 .easy-budget-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .easy-budget-tag {
-  display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: var(--r-pill);
-  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2);
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 9px; border-radius: var(--r-xs);
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-soft);
   font-size: 11.5px; color: var(--ink-2); overflow-wrap: anywhere;
 }
+.easy-adv { margin-top: 16px; }
+.easy-adv-grid { max-width: 300px; padding-top: 6px; }
 .easy-compare-box {
   padding: 16px; border-radius: var(--r-lg); background: var(--sunken);
   display: flex; flex-direction: column; gap: 10px; min-width: 0;
@@ -346,32 +357,39 @@
 }
 
 /* ==========================================================================
-   C7 — The report
+   C7 — The report (elevated L3 verdict card + L2 detail cards)
    ========================================================================== */
+.easy-report-body {
+  display: flex; flex-direction: column; gap: 20px;
+}
 .easy-report-header {
-  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
-  gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line-2);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 14px; padding: 0 4px;
 }
 .easy-report-header h2 {
-  margin: 0 0 10px; font-size: var(--fs-h2); line-height: var(--lh-h2);
-  font-weight: var(--fw-h2); letter-spacing: -0.01em;
+  margin: 0; font-size: var(--fs-h1); line-height: var(--lh-h1);
+  font-weight: var(--fw-h1); letter-spacing: -0.015em;
 }
 .easy-summary-pills, .easy-report-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .easy-verdict {
-  --tone: var(--info); display: grid; gap: 14px; margin-top: 18px; padding: 18px 20px;
-  border-radius: var(--r-lg); background: var(--sunken);
-  border-left: 4px solid var(--tone); box-shadow: var(--shadow-1);
+  --tone: var(--info); display: grid; gap: 16px; padding: 24px 26px;
+  border-radius: var(--r-xl); background: var(--panel);
+  border-left: 4px solid var(--tone); box-shadow: var(--shadow-2);
 }
 .easy-verdict.is-ok { --tone: var(--ok); }
 .easy-verdict.is-warn { --tone: var(--warn); }
 .easy-verdict.is-bad { --tone: var(--bad); }
-.easy-verdict-lede { margin: 10px 0 0; font-size: 15px; line-height: 1.6; color: var(--ink); max-width: 62ch; }
-.easy-verdict-note { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); max-width: 62ch; }
-.easy-verdict .easy-summary-pills { margin-top: 12px; }
+.easy-verdict-lede { margin: 12px 0 0; font-size: 16px; font-weight: 500; line-height: 1.55; color: var(--ink); max-width: 62ch; }
+.easy-verdict-note { margin: 6px 0 0; font-size: 13.5px; color: var(--ink-2); max-width: 62ch; }
+.easy-verdict .easy-summary-pills { margin-top: 14px; }
 
 /* cover index: the answer before the evidence */
-.cover-index { list-style: none; margin: 0; padding: 0; display: grid; }
+.cover-index {
+  list-style: none; margin: 4px 0 0; padding: 6px; display: grid;
+  border-radius: var(--r-lg); background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
 .cover-index li + li { border-top: 1px solid var(--line-2); }
 .cover-index a {
   display: grid; gap: 12px; align-items: center; padding: 10px 12px; border-radius: var(--r);
@@ -384,7 +402,7 @@
 .cover-index .hl { grid-area: hl; }
 .cover-index .easy-pill { grid-area: pill; }
 .cover-index .sc { grid-area: sc; }
-.cover-index a:hover { background: var(--raised); }
+.cover-index a:hover { background: var(--panel); }
 .cover-index a:focus-visible { outline: 2px solid var(--focus-color); outline-offset: -2px; }
 .cover-index .no { font: 600 11.5px/1 var(--f-mono); color: var(--ink-3); }
 .cover-index .id {
@@ -400,13 +418,16 @@
 }
 .cover-index .sc small { font-size: 11.5px; font-weight: 500; color: var(--ink-3); margin-left: 1px; }
 
-.easy-subsec { margin-top: 22px; }
-.easy-subsec h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.easy-subsec {
+  padding: 22px 24px; border-radius: var(--r-xl);
+  background: var(--panel); box-shadow: var(--shadow-1);
+}
+.easy-subsec h3 { margin: 0 0 14px; font-size: 16px; font-weight: 600; color: var(--ink); }
 .easy-checklist, .easy-models-stack { display: flex; flex-direction: column; gap: 10px; }
 .easy-checklist.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .easy-check-item, .easy-model-card {
   padding: 14px 16px; border: 1px solid transparent; border-radius: var(--r-lg);
-  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); min-width: 0;
+  background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); min-width: 0;
 }
 .easy-check-head, .easy-model-top {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -422,14 +443,14 @@
   -webkit-mask: var(--ico-info) center / contain no-repeat; mask: var(--ico-info) center / contain no-repeat;
 }
 
-.easy-model-card.is-open { box-shadow: var(--shadow-1); }
+.easy-model-card.is-open { background: var(--panel); box-shadow: var(--shadow-1); }
 .easy-model-card.is-failed { box-shadow: inset 0 0 0 1px var(--bad-line); }
 .easy-model-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .easy-model-title b { font: 500 13px var(--f-mono); word-break: break-all; }
 .easy-score-group { display: flex; flex-wrap: wrap; gap: 6px; }
 .easy-score-chip {
-  display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px;
-  border-radius: var(--r-pill); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2);
+  display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 9px;
+  border-radius: var(--r-xs); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-soft);
   font-size: 12px; color: var(--ink-2); white-space: nowrap;
 }
 .easy-score-chip .v { font: 650 14px/1 var(--f-sans); font-variant-numeric: tabular-nums; color: var(--ink); }
@@ -499,6 +520,7 @@
   .easy-step-btn.is-current { flex: 1 1 auto; }
 
   .easy-panel { padding: 18px; }
+  .easy-verdict, .easy-subsec { padding: 18px 16px; }
   .easy-grid.cols-3, .easy-grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
   .easy-actions { flex-direction: column; align-items: stretch; }
   .easy-actions > .btn.primary { order: -1; width: 100%; height: 50px; font-size: 16px; }
@@ -537,6 +559,8 @@
    Windows forced colors — only the elements this file introduces
    ========================================================================== */
 @media (forced-colors: active) {
+  .easy-stepper, .easy-subsec { border-color: CanvasText; }
+  .easy-card.is-on { border-color: Highlight; }
   .easy-verdict { border-left-color: CanvasText; }
   .easy-step-btn.is-current {
     forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight;

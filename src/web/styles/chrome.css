@@ -40,6 +40,7 @@
   padding: 0 var(--s-6);
   background: var(--chrome);                 /* OPAQUE. No backdrop-filter, ever. */
   border-bottom: 1px solid var(--line-2);
+  box-shadow: 0 4px 16px -10px rgb(20 20 30 / 0.14);
 }
 .top.is-easy { grid-template-columns: minmax(0, 1fr) auto; }
 .top.is-easy .top-r { grid-column: 2; }

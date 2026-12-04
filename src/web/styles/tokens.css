@@ -41,16 +41,16 @@
    this file, including forced-colors (never var(), never color-mix()).
 
    MEASURED CONTRAST (sRGB relative luminance, WCAG 2.x, computed from the hex
-   values below; "panel" = --panel, "bg" = --bg, "sunken" = --sunken)
-   light  --line  #86868b : 3.62:1 panel | 3.33:1 bg | 3.26:1 sunken
-   dark   --line  #6e6e73 : 3.47:1 panel | 3.88:1 bg | 3.69:1 sunken
+   values below; "panel" = --panel, "rail" = --surface-rail, "bg" = --bg, "sunken" = --sunken)
+   light  --line  #86868b : 3.62:1 panel | 3.38:1 rail | 3.12:1 bg | 3.18:1 sunken
+   dark   --line  #6e6e73 : 3.47:1 panel | 3.69:1 rail | 3.90:1 bg | 3.69:1 sunken
    light  --ink   #19191c : 17.54:1 panel
-   light  --ink-2 #55555a :  7.45:1 panel
-   light  --ink-3 #6e6e74 :  5.07:1 panel | 4.66:1 bg | 4.56:1 sunken
+   light  --ink-2 #55555a :  7.41:1 panel
+   light  --ink-3 #69696f :  5.45:1 panel | 5.09:1 rail | 4.69:1 bg | 4.79:1 sunken
    dark   --ink   #f3f3f5 : 15.87:1 panel
-   dark   --ink-2 #bababe :  9.05:1 panel
-   dark   --ink-3 #919197 :  5.61:1 panel
-   light  white on --accent #3757df : 5.84:1      dark: 4.89:1
+   dark   --ink-2 #bababe :  9.09:1 panel
+   dark   --ink-3 #919197 :  5.61:1 panel | 5.97:1 rail | 6.31:1 bg
+   light  white on --accent #3757df : 5.85:1      dark: 4.88:1
    ========================================================================== */
 
 /* -------------------------------------------------------------------------
@@ -118,8 +118,9 @@
   --rail: 360px;
   --page-max: 1180px;
   --gutter: 24px;
-  --ctl-h: 44px;
-  --ctl-h-sm: 34px;
+  --ctl-h: 40px;
+  --ctl-h-sm: 32px;
+  --ctl-h-lg: 46px;
   --band: 28px;        /* DNA band + slot height */
   --rowpad: 12px;      /* DNA / table row vertical padding */
   --slot-gap: 3px;
@@ -192,12 +193,13 @@
 :root:not([data-theme="dark"]):has(meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
 
-  /* Surfaces — every one that can hold a swatch is chroma 0 */
-  --bg: #f5f5f8;              /* page canvas, the only cool cast, never under data */
-  --bg-deep: #f0f0f3;         /* footer / outer zones */
-  --panel: #ffffff;           /* cards, the data surface */
-  --raised: #f9f9f9;          /* hover / selected row inside a panel */
-  --sunken: #f3f3f3;          /* tracks, wells, segmented track */
+  /* Surfaces — 4-level neutral hierarchy; every surface that can hold a swatch is chroma 0 */
+  --bg: #eceef2;              /* L0 page canvas — deep enough that pure-white panels lift clearly */
+  --bg-deep: #e4e6ec;         /* footer / outer zones */
+  --surface-rail: #f6f7f9;    /* L1 stepped-back tool bench (rail, library toolbar) */
+  --panel: #ffffff;           /* L2/L3 cards, the chroma-0 data surface */
+  --raised: #f7f7f7;          /* chroma-0 hover / recessed inner cards */
+  --sunken: #f0f0f2;          /* tracks, wells, segmented rail */
   --data: var(--panel);       /* the only surface a swatch may sit on */
   --chrome: #ffffff;          /* sticky header: OPAQUE, no blur */
   --tip-bg: #ffffff;          /* loupe: OPAQUE, carries a data chip */
@@ -206,15 +208,16 @@
   --overlay-strong: var(--panel);        /* legacy alias, now opaque */
 
   /* Lines */
-  --line: #86868b;            /* CONTROL border, 3.62:1 on panel. Literal for the canvas. */
-  --line-2: #e9e9eb;          /* hairline divider (decorative, exempt) */
+  --line: #86868b;            /* CONTROL / input border, 3.62:1 on panel. Literal for the canvas. */
+  --line-soft: #d5d7dc;       /* passive / secondary control border (unselected cards, pills) */
+  --line-2: #e7e8ec;          /* hairline divider (decorative, exempt) */
   --line-hair: var(--line-2); /* same thing, clearer name at call sites */
   --line-strong: #6b6b70;     /* hovered / pressed control border, 5.30:1 on panel */
 
   /* Ink */
   --ink: #19191c;             /* 17.54:1 on panel. Literal for the canvas. */
-  --ink-2: #55555a;           /* 7.45:1 */
-  --ink-3: #6e6e74;           /* 5.07:1 on panel, 4.66:1 on bg. Literal for the canvas. */
+  --ink-2: #55555a;           /* 7.41:1 */
+  --ink-3: #69696f;           /* 5.45:1 on panel, 4.69:1 on bg. Literal for the canvas. */
   --ink-4: #9e9ea3;           /* disabled / non-text only (exempt from 1.4.3) */
   --placeholder: var(--ink-3);/* placeholder text must clear 4.5:1, so it uses ink-3 */
   --ink-inv: #fcfcfd;
@@ -256,17 +259,17 @@
   --swatch-ring: inset 0 0 0 1px rgb(0 0 0 / 0.08);   /* edge only, never tints the chip */
   --hatch: #e6e6e6;                                /* empty / waiting slot hatching */
 
-  /* Elevation (light: hairline + soft drop) */
+  /* Elevation (light: hairline + layered soft drop) */
   --shadow-0: 0 0 0 1px rgb(20 20 30 / 0.06);
-  --shadow-1: 0 0 0 1px rgb(20 20 30 / 0.05), 0 1px 2px rgb(20 20 30 / 0.05),
-    0 2px 6px -2px rgb(20 20 30 / 0.05);
-  --shadow-2: 0 0 0 1px rgb(20 20 30 / 0.05), 0 2px 4px rgb(20 20 30 / 0.04),
-    0 12px 32px -12px rgb(20 20 30 / 0.14);
-  --shadow-3: 0 0 0 1px rgb(20 20 30 / 0.06), 0 6px 16px -4px rgb(20 20 30 / 0.1),
-    0 24px 56px -20px rgb(20 20 30 / 0.24);
-  --shadow-float: 0 0 0 1px rgb(20 20 30 / 0.07), 0 12px 32px -8px rgb(20 20 30 / 0.16),
+  --shadow-1: 0 0 0 1px rgb(20 20 30 / 0.06), 0 1px 2px rgb(20 20 30 / 0.05),
+    0 4px 12px -4px rgb(20 20 30 / 0.08);
+  --shadow-2: 0 0 0 1px rgb(20 20 30 / 0.07), 0 4px 10px -2px rgb(20 20 30 / 0.07),
+    0 16px 36px -14px rgb(20 20 30 / 0.16);
+  --shadow-3: 0 0 0 1px rgb(20 20 30 / 0.07), 0 8px 20px -4px rgb(20 20 30 / 0.11),
+    0 26px 56px -18px rgb(20 20 30 / 0.24);
+  --shadow-float: 0 0 0 1px rgb(20 20 30 / 0.08), 0 12px 32px -8px rgb(20 20 30 / 0.16),
     0 40px 100px -24px rgb(20 20 30 / 0.32);
-  --shadow-accent: 0 1px 2px rgb(40 60 160 / 0.3), 0 6px 16px -6px rgb(55 87 223 / 0.55);
+  --shadow-accent: 0 1px 2px rgb(40 60 160 / 0.28), 0 6px 16px -6px rgb(55 87 223 / 0.5);
 
   /* Aurora: page-background zone only (Easy hero). Never near a data card. */
   --aurora-1: oklch(0.86 0.1 300 / 0.36);
@@ -296,19 +299,21 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])):not(:has(meta[name="color-scheme"][content="light"])) {
     color-scheme: dark;
-    --bg: #0a0a0b;
-    --bg-deep: #070708;
+    --bg: #0a0a0c;
+    --bg-deep: #060608;
+    --surface-rail: #121214;
     --panel: #191919;
     --raised: #222222;
     --sunken: #121212;
     --data: var(--panel);
-    --chrome: #191919;
+    --chrome: #161618;
     --tip-bg: #2c2c2e;
     --scrim: oklch(0.05 0.005 286 / 0.6);
     --overlay: var(--chrome);
     --overlay-strong: var(--panel);
     --line: #6e6e73;          /* 3.47:1 on panel. Literal for the canvas. */
-    --line-2: #2a2a2c;
+    --line-soft: #323236;
+    --line-2: #27272a;
     --line-hair: var(--line-2);
     --line-strong: #8e8e93;
     --ink: #f3f3f5;            /* 15.87:1 on panel. Literal for the canvas. */
@@ -345,10 +350,10 @@
     --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.1);
     --hatch: #2e2e2e;
     --shadow-0: 0 0 0 1px rgb(255 255 255 / 0.06);
-    --shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 0 0 1px rgb(255 255 255 / 0.06),
-      0 1px 2px rgb(0 0 0 / 0.4);
-    --shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
-      0 16px 40px -16px rgb(0 0 0 / 0.7);
+    --shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
+      0 2px 6px rgb(0 0 0 / 0.45);
+    --shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
+      0 18px 44px -14px rgb(0 0 0 / 0.78);
     --shadow-3: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08),
       0 28px 60px -20px rgb(0 0 0 / 0.8);
     --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
@@ -376,19 +381,21 @@
 :root:not([data-theme="light"]):has(> head > meta[name="color-scheme"][content="dark"]),
 :root:not([data-theme="light"]):has(meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --bg: #0a0a0b;
-  --bg-deep: #070708;
+  --bg: #0a0a0c;
+  --bg-deep: #060608;
+  --surface-rail: #121214;
   --panel: #191919;
   --raised: #222222;
   --sunken: #121212;
   --data: var(--panel);
-  --chrome: #191919;
+  --chrome: #161618;
   --tip-bg: #2c2c2e;
   --scrim: oklch(0.05 0.005 286 / 0.6);
   --overlay: var(--chrome);
   --overlay-strong: var(--panel);
   --line: #6e6e73;
-  --line-2: #2a2a2c;
+  --line-soft: #323236;
+  --line-2: #27272a;
   --line-hair: var(--line-2);
   --line-strong: #8e8e93;
   --ink: #f3f3f5;
@@ -425,10 +432,10 @@
   --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.1);
   --hatch: #2e2e2e;
   --shadow-0: 0 0 0 1px rgb(255 255 255 / 0.06);
-  --shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 0 0 1px rgb(255 255 255 / 0.06),
-    0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
-    0 16px 40px -16px rgb(0 0 0 / 0.7);
+  --shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
+    0 2px 6px rgb(0 0 0 / 0.45);
+  --shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
+    0 18px 44px -14px rgb(0 0 0 / 0.78);
   --shadow-3: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08),
     0 28px 60px -20px rgb(0 0 0 / 0.8);
   --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
@@ -486,8 +493,9 @@
   --fs-body: 14px;
   --fs-body-sm: 13px;
   --fs-display: 54px;
-  --ctl-h: 38px;
-  --ctl-h-sm: 30px;
+  --ctl-h: 36px;
+  --ctl-h-sm: 28px;
+  --ctl-h-lg: 42px;
   --band: 20px;
   --rowpad: 6px;
   --slot-gap: 2px;
@@ -504,6 +512,7 @@
 @media (prefers-contrast: more) {
   :root {
     --line: #6b6b70;          /* 5.30:1 on panel */
+    --line-soft: #86868b;
     --line-2: #c6c6ca;
     --line-strong: #55555a;
     --ink-3: #55555a;
@@ -514,6 +523,7 @@
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])) {
     --line: #8e8e93;
+    --line-soft: #6e6e73;
     --line-2: #4b4c4f;
     --line-strong: #b4b4b9;
     --ink-3: #b4b4b9;
@@ -525,6 +535,7 @@
   :root[data-theme="dark"],
   :root:not([data-theme="light"]):has(> head > meta[name="color-scheme"][content="dark"]) {
     --line: #8e8e93;
+    --line-soft: #6e6e73;
     --line-2: #4b4c4f;
     --line-strong: #b4b4b9;
     --ink-3: #b4b4b9;
@@ -562,6 +573,7 @@
   :root {
     --bg: Canvas;
     --bg-deep: Canvas;
+    --surface-rail: Canvas;
     --panel: Canvas;
     --raised: Canvas;
     --sunken: Canvas;
@@ -573,13 +585,14 @@
     --overlay-strong: Canvas;
 
     --line: #86868b;           /* canvas only; CSS borders are UA-forced */
+    --line-soft: CanvasText;
     --line-2: GrayText;
     --line-hair: GrayText;
     --line-strong: CanvasText;
 
     --ink: #19191c;            /* canvas only */
     --ink-2: CanvasText;
-    --ink-3: #6e6e74;          /* canvas only */
+    --ink-3: #69696f;          /* canvas only */
     --ink-4: GrayText;
     --placeholder: GrayText;
     --ink-inv: Canvas;

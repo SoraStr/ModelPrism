@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classifyUrlAddressSpace, redactSecrets } from "../src/core/collector.js";
 import { loadReferenceLibrary } from "../src/core/library.js";
-import { isReportedModelConsistent } from "../src/core/modelBinding.js";
+import {
+  autoBindClaimedModel,
+  isDeepSeekV41FlashVariant,
+  isReportedModelConsistent,
+} from "../src/core/modelBinding.js";
 import { parseColorResponse } from "../src/core/parser.js";
 import type { ProbeSample } from "../src/core/types.js";
 import {
@@ -866,7 +870,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     });
     expect(stealthRes.report.claimedModelResolved?.metrics.side_jsd ?? 1).toBeLessThan(0.35);
     expect(stealthRes.report.verdict).not.toBe("match");
-    expect(stealthRes.report.summary).toContain("隐蔽基线样本较少");
+    expect(stealthRes.report.summary).toContain("伪装参考样本较少");
 
     // 4. Joint 36-cell evaluation (confirms >30 shared cells) + strong near-neighbor clue (below hard gate yet big gap12)
     const fable51JointClean = makeSamplesFromCells(
@@ -1003,5 +1007,20 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(onRes.report.claimedModelResolved?.reasoningProfile).toBe("cot_low");
     expect(onRes.report.verdict).toBe("match");
     expect(onRes.report.topCandidate?.modelId).toBe("deepseek/deepseek-v3.2");
+  });
+
+  it("flags both DeepSeek V4.1 Flash post-training variants on binding without false positives", async () => {
+    const lib = await loadReferenceLibrary();
+    expect(isDeepSeekV41FlashVariant("deepseek-v4.1-flash")).toBe(true);
+    expect(isDeepSeekV41FlashVariant("deepseek/deepseek-v4.1-flash")).toBe(true);
+    expect(isDeepSeekV41FlashVariant("deepseek-v4.1-flash-1017")).toBe(true);
+    expect(isDeepSeekV41FlashVariant("deepseek/deepseek-v4.1-flash-1017")).toBe(true);
+    expect(isDeepSeekV41FlashVariant("deepseek/deepseek-v4-flash")).toBe(false);
+    expect(isDeepSeekV41FlashVariant("deepseek/deepseek-v3.2")).toBe(false);
+    expect(isDeepSeekV41FlashVariant(null)).toBe(false);
+
+    const autoAlias = autoBindClaimedModel(lib.models, "cf-deepseek-v4.1-flash-cot");
+    expect(autoAlias.claimedModelId).toBe("deepseek/deepseek-v4.1-flash-1017");
+    expect(isDeepSeekV41FlashVariant(autoAlias.claimedModelId)).toBe(true);
   });
 });

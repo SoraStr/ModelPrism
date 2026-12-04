@@ -171,48 +171,48 @@ const EN_US: I18nDictionary = {
     matchWithSurfaceDrift: (claimed, energy, tau, hexJsd) =>
       `Core colors match ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}), with minor gateway formatting drift (Hex JSD ${hexJsd.toFixed(3)}).`,
     suspicious: (claimed, energy, tau, top, recS2) =>
-      `Distance to ${claimed} (${energy.toFixed(4)}) sits near cutoff (${tau.toFixed(4)}); closest candidate is ${top}.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
+      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}); closest match is ${top}.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
     suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate) =>
-      `Distance to ${claimed} (${energy.toFixed(4)}) sits near cutoff (${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
+      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
     suspiciousTightUnlisted: (claimed, energy, tau, cutoff, disp, recS2) =>
-      `Distance to ${claimed} (${energy.toFixed(4)}) sits near cutoff (${tau.toFixed(4)}). All Top-10 neighbors scored below ${cutoff} with tight within-cell dispersion (Δ=${disp.toFixed(3)}, non-mixed palette).${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
+      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}). All Top-10 matches scored below ${cutoff} while answers stayed consistent (Δ=${disp.toFixed(3)}).${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
     sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted) =>
       unlisted
-        ? `No dedicated baseline for ${claimed}; probe distribution aligns with its GPT base/Pro counterpart ${top} (${claimedDist.toFixed(4)} vs cutoff ${tau.toFixed(4)}).${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`
-        : `Aligns more closely with ${top} (${topEnergy.toFixed(4)}) than ${claimed} (${claimedDist.toFixed(4)} vs cutoff ${tau.toFixed(4)}); both share the same GPT base model as base/Pro variants.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
+        ? `No separate reference for ${claimed}; results align with its same-family variant ${top} (${claimedDist.toFixed(4)} vs τ ${tau.toFixed(4)}).${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`
+        : `Closer to ${top} (${topEnergy.toFixed(4)}) than ${claimed} (${claimedDist.toFixed(4)} vs τ ${tau.toFixed(4)}); both share the same base model variant.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
     mismatchSwap: (claimed, top, topScore, claimedEnergy, topEnergy) =>
-      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)}) and closely aligns with ${top} (${topEnergy.toFixed(4)}, ${topScore}/100).`,
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)}) and closely matches ${top} (${topEnergy.toFixed(4)}, ${topScore}/100).`,
     mismatchDowngrade: (claimed, top, family, claimedEnergy, topEnergy) =>
-      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)}), aligning with same-family (${family}) ${top} (${topEnergy.toFixed(4)}).`,
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)}) and closely matches same-family (${family}) ${top} (${topEnergy.toFixed(4)}).`,
     mismatchNearNeighborClue: (claimed, claimedEnergy, tau, top, topScore, gap12, cutoff, sameFamily, recS2) =>
-      `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}). Within-cell dispersion stays tight (non-mixed palette) and core colors align closely with ${sameFamily ? "same-family " : ""}${top} (${topScore}/100, +${gap12} ahead of #2), though formatting or system-prompt mutation kept it below the ${cutoff} hard gate.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). Replies are consistent and closest to ${sameFamily ? "same-family " : ""}${top} (${topScore}/100, +${gap12} ahead of #2), but stayed below the ${cutoff} confirmation bar.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
     mismatchTightUnlisted: (claimed, claimedEnergy, tau, cutoff, disp, recS2) =>
-      `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}). All Top-10 neighbors scored below ${cutoff}, while within-cell dispersion is tight (Δ=${disp.toFixed(3)}, non-mixed palette), pointing to an unlisted model/checkpoint or prompt-shifted baseline.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). All Top-10 matches scored below ${cutoff} while replies stayed consistent (Δ=${disp.toFixed(3)}), pointing to an unlisted model or system-prompt shift.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
     mismatchTentative: (claimed, claimedEnergy, tau) =>
-      `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}). Quick screen has too few samples to lock the actual model — run deep confirmation (+30 calls).`,
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). Too few samples to identify the exact model yet — run a re-check (+30 calls).`,
     mismatchNoMatch: (claimed, claimedEnergy, tau) =>
-      `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}), with no close match in the library.`,
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}), with no close match in the library.`,
     mismatchLowNeighbors: (claimed, claimedEnergy, tau, recS2, gate) =>
-      `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
     stealthSmallBaselineHint: (claimed, refMedianN) =>
-      ` Note: ${claimed} has a small Stealth baseline (~${Math.round(refMedianN)} reps/cell); run a Standard or Deep check to cross-verify.`,
+      ` Note: ${claimed} has a small Stealth reference (~${Math.round(refMedianN)} samples/prompt); run Standard or Deep mode to confirm.`,
     standardSmallBaselineHint: (claimed, refMedianN) =>
-      ` Note: ${claimed} currently has a thin reference baseline (~${Math.round(refMedianN)} reps/cell), which can inflate U-distance variance.`,
+      ` Note: ${claimed} has a small reference (~${Math.round(refMedianN)} samples/prompt), which can make the distance reading noisier.`,
     suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2) =>
-      `${claimed} remains Top-1 across the entire library with tight surface agreement (Hex JSD ${hexJsd.toFixed(3)}), though distance (${energy.toFixed(4)}) exceeds cutoff (${tau.toFixed(4)}). Because the reference baseline for ${claimed} is thin (~${Math.round(refMedianN)} reps/cell), this is downgraded from a hard mismatch to suspicious.${recS2 ? " Run deep confirmation to cross-verify." : ""}`,
+      `${claimed} still ranks #1 across the library with matching colors (Hex JSD ${hexJsd.toFixed(3)}), though distance (${energy.toFixed(4)}) slightly exceeds τ (${tau.toFixed(4)}). Because its reference is small (~${Math.round(refMedianN)} samples/prompt), this is marked borderline instead of mismatch.${recS2 ? " Run a re-check to confirm." : ""}`,
     unknownModel: (claimed, top, topScore) =>
       top
-        ? `No baseline on file for "${claimed}". Closest known model: ${top} (${topScore}/100).`
-        : `No baseline on file for "${claimed}". Save this probe as a custom baseline.`,
+        ? `No reference on file for "${claimed}". Closest match: ${top} (${topScore}/100).`
+        : `No reference on file for "${claimed}". You can save this run as your own reference.`,
     unknownModelLowNeighbors: (claimed, gate) =>
-      `No baseline on file for "${claimed}", and ${formatLowNeighborReason("en-US", gate)}.`,
+      `No reference on file for "${claimed}", and ${formatLowNeighborReason("en-US", gate)}.`,
     unknownStealthMissing: (claimed, top, topScore, lowNeighbors, gate) => {
       const reason = formatLowNeighborReason("en-US", gate);
       const capReason = reason.charAt(0).toUpperCase() + reason.slice(1);
-      return `"${claimed}" is in the reference library, but has no Stealth (implicit CSS/JSON) baseline yet. Switch to Quick/Standard/Deep mode or enroll a Stealth baseline.${lowNeighbors ? ` ${capReason}.` : top ? ` Closest Stealth-enrolled model: ${top} (${topScore}/100).` : ""}`;
+      return `"${claimed}" has no Stealth reference yet. Switch to Quick, Standard, or Deep mode instead.${lowNeighbors ? ` ${capReason}.` : top ? ` Closest Stealth model: ${top} (${topScore}/100).` : ""}`;
     },
     insufficientData: (validCells) =>
-      `Only ${validCells} valid probe cell(s) collected; at least 2 valid cells are required.`,
+      `Only ${validCells} valid prompt group(s) collected; at least 2 are required.`,
   },
   compareHeadlines: {
     same_model: (score) => `Consistent behavior — likely the same model (${score}/100)`,
@@ -232,81 +232,81 @@ const EN_US: I18nDictionary = {
   },
   anomalies: {
     unrequested_reasoning_traces: {
-      title: "Reasoning trace present",
-      detail: (count, pct) => `${count} response(s) (${pct}) contained hidden or explicit <think> reasoning tokens.`,
+      title: "Thinking mode active",
+      detail: (count, pct) => `${count} response(s) (${pct}) included thinking traces.`,
     },
     hidden_token_overhead: {
-      title: "High output token overhead",
-      detail: (count, pct) => `${count} response(s) (${pct}) emitted >35 output tokens without visible reasoning tags.`,
+      title: "Extra output tokens detected",
+      detail: (count, pct) => `${count} response(s) (${pct}) billed over 35 output tokens for a short color reply.`,
     },
     injected_system_prompt: {
-      title: "Hidden system prompt injection suspected",
+      title: "Hidden system prompt added",
       detail: (count, pct, medTokens, medCached) =>
-        `${count} response(s) (${pct}) billed ~${medTokens} input tokens${medCached != null ? ` (~${medCached} cached)` : ""} vs. ~60–150 expected for raw HuePrint probes — typical of Codex/IDE OAuth pools prepending fixed instructions, which can skew standard color priors (verify with Stealth mode).`,
+        `${count} call(s) (${pct}) billed ~${medTokens} input tokens${medCached != null ? ` (~${medCached} cached)` : ""} vs. ~60–150 expected. This relay likely prepends its own system prompt, which can shift Standard tests — try Stealth mode to confirm.`,
     },
     input_token_variance: {
-      title: "Inconsistent input_tokens on identical prompts",
+      title: "System prompt varies across calls",
       detail: (cellCount, totalCells, examples) =>
-        `${cellCount}/${totalCells} identical-prompt cell(s) billed fluctuating input_tokens (${examples.join("; ")}). Because HuePrint sends byte-identical payloads per cell, token drift indicates dynamic system-prompt rewriting or multi-wrapper pool routing.`,
+        `Identical questions billed different input token counts in ${cellCount}/${totalCells} groups (${examples.join("; ")}), pointing to a changing system prompt or mixed relay wrappers.`,
     },
     mixed_upstream_telemetry: {
-      title: "Multi-channel mixed routing detected",
+      title: "Mixed channels suspected",
       detail: (reasons) =>
-        `Request telemetry split across distinct upstream channels within one run (${reasons.join("; ")}), indicating mixed-pool or sticky-hash routing.`,
+        `Responses in this single run showed traits of multiple upstream channels (${reasons.join("; ")}).`,
     },
     response_caching_suspect: {
-      title: "Suspected response caching",
-      detail: (cells) => `Collapsed to a single hex at T=1.0 with <50% median latency in cell(s): ${cells.join(", ")}.`,
+      title: "Cached replies suspected",
+      detail: (cells) => `Returned the exact same color far faster than normal in: ${cells.join(", ")}.`,
     },
     low_entropy_replay_suspect: {
-      title: "Low-entropy replay / collapse",
-      detail: (qEnt, rEnt) => `Query hex entropy (${qEnt} bits) collapsed below 25% of reference entropy (${rEnt} bits).`,
+      title: "Overly repetitive replies",
+      detail: (qEnt, rEnt) => `Color variety (${qEnt} bits) dropped below 25% of the reference (${rEnt} bits), suggesting caching or locked sampling.`,
     },
     t0_non_determinism: {
-      title: "T=0 non-determinism",
-      detail: (cells) => `${cells} cell(s) produced multiple distinct colors even at temperature=0.`,
+      title: "Inconsistent replies at T=0",
+      detail: (cells) => `${cells} prompt group(s) returned different colors even when temperature was set to 0.`,
     },
     low_validity_rate: {
-      title: "Low format compliance",
-      detail: (pct) => `Only ${pct} of responses parsed cleanly into valid hex/RGB colors.`,
+      title: "Many replies failed to parse",
+      detail: (pct) => `Only ${pct} of replies contained a recognizable color.`,
     },
     reported_model_mismatch: {
-      title: "Reported model header mismatch",
-      detail: (claimed, reported) => `Claimed "${claimed}", but API responses reported: ${reported.join(", ")}.`,
+      title: "Returned model name differs",
+      detail: (claimed, reported) => `Requested "${claimed}", but the API returned: ${reported.join(", ")}.`,
     },
     cross_gateway_surface_drift: {
-      title: "Surface syntax / gateway drift",
+      title: "Slight formatting difference",
       detail: (hexJsd, energyReg) =>
-        `Discrete Hex JSD is elevated (${hexJsd}) while continuous 3D color energy remains low (${energyReg}), typical of cross-gateway routing.`,
+        `Color formatting differed slightly (Hex JSD ${hexJsd}) while the underlying colors still matched (distance ${energyReg}) — typical of relay routing.`,
     },
     probe_interception_pong: {
-      title: "Gateway ping/pong probe interception detected",
+      title: "Probes intercepted",
       detail: (count, pct) =>
-        `${count} response(s) (${pct}) returned a synthetic msg_ping / "pong" healthcheck stub instead of calling the model. This relay likely intercepts short prompts or custom system fields (or mixes blocked accounts); retry with Stealth mode or fold the system prompt into the user message.`,
+        `${count} call(s) (${pct}) returned a canned placeholder reply ("pong") instead of reaching the model. Retry with Stealth mode or the alternate prompt format.`,
     },
     non_canonical_anthropic_id: {
-      title: "Non-canonical Anthropic msg_01 response IDs",
+      title: "Abnormal Claude response IDs",
       detail: (badCount, total, pct, badChars) =>
-        `${badCount}/${total} (${pct}) Anthropic msg_01 response IDs violated canonical Base58 format${badChars.length > 0 ? ` (contained forbidden Base62 chars: ${badChars.join(", ")})` : ""}, indicating relay-rewritten IDs or a non-standard upstream pool.`,
+        `${badCount}/${total} (${pct}) Claude response IDs did not follow Anthropic's standard format${badChars.length > 0 ? ` (unexpected characters: ${badChars.join(", ")})` : ""}, suggesting relay-rewritten responses.`,
     },
     forged_thinking_signature: {
-      title: "Forged / non-Anthropic thinking signature (UUID)",
+      title: "Suspected forged Claude thinking signature",
       detail: (count, pct) =>
-        `${count} response(s) (${pct}) emitted a UUID string in thinking.signature instead of Anthropic's signed protobuf envelope — strong evidence of a non-official proxy or synthetic thinking wrapper.`,
+        `${count} response(s) (${pct}) returned a non-official signature format instead of Anthropic's signed thinking block.`,
     },
     thinking_signature_size_anomaly: {
-      title: "Oversized thinking signature with 0 billed thinking_tokens",
+      title: "Hidden thinking usage suspected",
       detail: (count, pct, medianKb) =>
-        `${count} response(s) (${pct}) reported 0 thinking_tokens while returning ~${medianKb} KB encrypted thinking signatures, suggesting hidden thinking or suppressed usage accounting.`,
+        `${count} response(s) (${pct}) reported 0 thinking tokens while returning ~${medianKb} KB of encrypted thinking data.`,
     },
   },
   ui: {
-    appName: "HuePrint",
-    tagline: "Color-Preference Model Consistency Detection Tool",
-    stage1Label: "Stage-1 Quick Screen",
-    stage2Label: "Stage-2 Confirmation",
-    customLabel: "Custom Probe",
-    recommendStage2Banner: "Borderline Stage-1 score — Stage-2 confirmation (+30 calls) recommended.",
+    appName: "ModelPrism",
+    tagline: "Color-Fingerprint Model Verification Tool",
+    stage1Label: "Initial Check",
+    stage2Label: "Re-check",
+    customLabel: "Custom Check",
+    recommendStage2Banner: "Borderline result — run a re-check (+30 calls) to confirm.",
     metrics: {
       energy_reg: "Regularized Energy",
       u_reg_clipped: "Unbiased U-Energy",
@@ -315,7 +315,7 @@ const EN_US: I18nDictionary = {
       voxel_jsd: "Voxel JSD (8x8x8)",
       hex_jsd: "Exact Hex JSD",
       w2_raw: "Bures-Wasserstein W2",
-      side_jsd: "Syntax & CoT JSD",
+      side_jsd: "Syntax & Thinking JSD",
     },
   },
 };
@@ -365,49 +365,49 @@ const ZH_CN: I18nDictionary = {
   },
   verdictSummaries: {
     match: (claimed, energy, tau, pVal) =>
-      `色彩分布与 ${claimed} 基线吻合（距离 ${energy.toFixed(4)} <= 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}）。`,
+      `色彩分布与 ${claimed} 参考样本吻合（能量距离 ${energy.toFixed(4)} <= 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}）。`,
     matchWithSurfaceDrift: (claimed, energy, tau, hexJsd) =>
-      `核心色彩与 ${claimed} 一致（距离 ${energy.toFixed(4)} <= ${tau.toFixed(4)}），仅输出格式有轻微网关差异（Hex JSD ${hexJsd.toFixed(3)}）。`,
+      `核心色彩与 ${claimed} 一致（能量距离 ${energy.toFixed(4)} <= ${tau.toFixed(4)}），仅输出格式略有差异（Hex JSD ${hexJsd.toFixed(3)}）。`,
     suspicious: (claimed, energy, tau, top, recS2) =>
-      `与 ${claimed} 的距离（${energy.toFixed(4)}）接近阈值（${tau.toFixed(4)}），目前最接近 ${top}。${recS2 ? "建议执行深度复核（+30 次）确认。" : ""}`,
+      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），目前最接近 ${top}。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
     suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate) =>
-      `与 ${claimed} 的距离（${energy.toFixed(4)}）接近阈值（${tau.toFixed(4)}），且 ${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议执行深度复核（+30 次）确认。" : ""}`,
+      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），且${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
     suspiciousTightUnlisted: (claimed, energy, tau, cutoff, disp, recS2) =>
-      `与 ${claimed} 的距离（${energy.toFixed(4)}）接近阈值（${tau.toFixed(4)}）。Top-10 最近邻均低于 ${cutoff} 分，但样本内分布收敛（Δ=${disp.toFixed(3)}，非色彩混流）。${recS2 ? "建议执行深度复核（+30 次）确认。" : ""}`,
+      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}）。模型库前 10 名均低于 ${cutoff} 分，但回答稳定收敛（Δ=${disp.toFixed(3)}）。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
     sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted) =>
       unlisted
-        ? `指纹库暂无 ${claimed} 的独立基线，实测分布与同底座 GPT 变体 ${top} 高度接近（距离 ${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）。${recS2 ? "建议执行深度复核（+30 次）进一步确认。" : ""}`
-        : `实测更接近 ${top}（距离 ${topEnergy.toFixed(4)}），与声称的 ${claimed}（距离 ${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）属于同一 GPT 底座模型的 Pro/基础变体。${recS2 ? "建议执行深度复核（+30 次）确认。" : ""}`,
+        ? `模型库暂无 ${claimed} 的单独样本，实测结果与同系列变体 ${top} 高度接近（能量距离 ${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`
+        : `实测更接近 ${top}（能量距离 ${topEnergy.toFixed(4)}），与 ${claimed}（${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）属于同一底座的不同变体。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
     mismatchSwap: (claimed, top, topScore, claimedEnergy, topEnergy) =>
-      `明显偏离声称的 ${claimed}（距离 ${claimedEnergy.toFixed(4)}），与 ${top} 高度接近（距离 ${topEnergy.toFixed(4)}，${topScore}/100）。`,
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)}），更接近 ${top}（${topEnergy.toFixed(4)}，匹配度 ${topScore}/100）。`,
     mismatchDowngrade: (claimed, top, family, claimedEnergy, topEnergy) =>
-      `明显偏离声称的 ${claimed}（距离 ${claimedEnergy.toFixed(4)}），更接近同家族（${family}）的 ${top}（距离 ${topEnergy.toFixed(4)}）。`,
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)}），更接近同系列（${family}）的 ${top}（${topEnergy.toFixed(4)}）。`,
     mismatchNearNeighborClue: (claimed, claimedEnergy, tau, top, topScore, gap12, cutoff, sameFamily, recS2) =>
-      `实测明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。样本内分布收敛（非色彩混流），核心色板与${sameFamily ? "同家族 " : ""}${top} 高度接近（${topScore}/100，领先第 2 名 ${gap12} 分），但受表层格式或系统提示词改写影响未达硬归因门槛（${cutoff} 分）。${recS2 ? "建议执行深度复核（+30 次）进一步确认。" : ""}`,
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。回答稳定，最接近${sameFamily ? "同系列 " : ""}${top}（${topScore}/100，领先第 2 名 ${gap12} 分），但未达 ${cutoff} 分确认线。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
     mismatchTightUnlisted: (claimed, claimedEnergy, tau, cutoff, disp, recS2) =>
-      `实测明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。Top-10 最近邻均低于 ${cutoff} 分，但样本内分布收敛（Δ=${disp.toFixed(3)}，非色彩混流），更可能是未收录模型/新版本或受提示词改写偏移。${recS2 ? "建议执行深度复核（+30 次）进一步确认。" : ""}`,
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。模型库前 10 名均低于 ${cutoff} 分，但回答稳定收敛（Δ=${disp.toFixed(3)}），可能是未收录模型或系统提示词改写导致。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
     mismatchTentative: (claimed, claimedEnergy, tau) =>
-      `实测色彩明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。当前快速初筛样本较少，暂无法锁定真实模型，建议执行深度复核（+30 次）确认。`,
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。当前题数较少，建议加测复核（+30 题）进一步确认。`,
     mismatchNoMatch: (claimed, claimedEnergy, tau) =>
-      `实测色彩明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），且指纹库中暂无高度匹配的已知模型。`,
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），模型库中暂无接近的参考样本。`,
     mismatchLowNeighbors: (claimed, claimedEnergy, tau, recS2, gate) =>
-      `实测色彩明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），且 ${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议执行深度复核（+30 次）进一步确认。" : ""}`,
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），且${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
     stealthSmallBaselineHint: (claimed, refMedianN) =>
-      ` 此外，${claimed} 当前隐蔽基线样本较少（每格约 ${Math.round(refMedianN)} 次），建议补跑标准或深度常规模式交叉复核。`,
+      ` 注：${claimed} 的伪装参考样本较少（每题约 ${Math.round(refMedianN)} 次），建议补跑标准或深度模式确认。`,
     standardSmallBaselineHint: (claimed, refMedianN) =>
-      ` 注：${claimed} 当前参考基线样本偏薄（每格约 ${Math.round(refMedianN)} 次），小样本方差可能放大距离读数。`,
+      ` 注：${claimed} 的参考样本偏少（每题约 ${Math.round(refMedianN)} 次），结果波动可能偏大。`,
     suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2) =>
-      `${claimed} 在全库 203 个模型中仍稳居 Top-1，且离散色块高度吻合（Hex JSD ${hexJsd.toFixed(3)}），仅连续距离（${energy.toFixed(4)}）略超阈值（${tau.toFixed(4)}）；由于该模型当前参考基线样本较薄（每格约 ${Math.round(refMedianN)} 次），暂按“临界/可疑”处理而不直接红牌误判。${recS2 ? "建议补跑深度确认。" : ""}`,
+      `${claimed} 在全库仍排第 1 且颜色高度吻合（Hex JSD ${hexJsd.toFixed(3)}），仅能量距离（${energy.toFixed(4)}）略超阈值 τ（${tau.toFixed(4)}）。因该模型参考样本偏少（每题约 ${Math.round(refMedianN)} 次），暂按临界处理而非直接判不符。${recS2 ? "建议加测复核确认。" : ""}`,
     unknownModel: (claimed, top, topScore) =>
       top
-        ? `指纹库暂无 "${claimed}" 的基线，当前最接近 ${top}（${topScore}/100）。`
-        : `指纹库暂无 "${claimed}" 的基线，可将其保存为自定义基线。`,
+        ? `模型库暂无 "${claimed}" 的参考样本，最接近 ${top}（${topScore}/100）。`
+        : `模型库暂无 "${claimed}" 的参考样本，可保存为我的样本。`,
     unknownModelLowNeighbors: (claimed, gate) =>
-      `指纹库暂无 "${claimed}" 的基线，且 ${formatLowNeighborReason("zh-CN", gate)}。`,
+      `模型库暂无 "${claimed}" 的参考样本，且${formatLowNeighborReason("zh-CN", gate)}。`,
     unknownStealthMissing: (claimed, top, topScore, lowNeighbors, gate) =>
-      `"${claimed}" 已收录在标准指纹库中，但暂无隐蔽（Stealth CSS/JSON）基线。请改用快速/标准/深度模式，或先录入隐蔽基线。${lowNeighbors ? `${formatLowNeighborReason("zh-CN", gate)}。` : top ? `当前最接近的已收录隐蔽模型：${top}（${topScore}/100）。` : ""}`,
+      `"${claimed}" 暂无伪装模式参考样本，请改用快速、标准或深度模式检测。${lowNeighbors ? `${formatLowNeighborReason("zh-CN", gate)}。` : top ? `最接近的伪装模型：${top}（${topScore}/100）。` : ""}`,
     insufficientData: (validCells) =>
-      `仅收集到 ${validCells} 个有效探针单元；至少需要 2 个有效单元。`,
+      `仅收集到 ${validCells} 组有效回答，至少需要 2 组才能比对。`,
   },
   compareHeadlines: {
     same_model: (score) => `两个接口行为一致，为同一模型（${score}/100）`,
@@ -417,91 +417,91 @@ const ZH_CN: I18nDictionary = {
   },
   compareSummaries: {
     same_model: (energy, tau, pVal) =>
-      `两份快照的 3D 色彩几何分布一致（能量距离 ${energy.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `，置换检验 p=${pVal.toFixed(3)}` : ""}）。`,
+      `两端色彩分布一致（能量距离 ${energy.toFixed(4)} <= 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}）。`,
     drifted: (energy, tau, hexJsd, pVal) =>
-      `色彩几何距离处于临界区间（能量距离 ${energy.toFixed(4)} vs 阈值 ${tau.toFixed(4)}），且离散 Hex 分布存在偏移（Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），常见于跨网关路由、采样参数或小版本更新变化。`,
+      `两端能量距离接近阈值 τ（${energy.toFixed(4)} vs ${tau.toFixed(4)}），离散颜色有轻微偏移（Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），常见于不同中转线路或参数差异。`,
     different_model: (energy, tau, pVal) =>
-      `两份快照的色彩分布差异明显（能量距离 ${energy.toFixed(4)} > ${tau.toFixed(4)}${pVal != null ? `，置换检验 p=${pVal.toFixed(3)}` : ""}），底层权重或模型版本不同。`,
+      `两端色彩分布差异明显（能量距离 ${energy.toFixed(4)} > 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），底层不是同一个模型或版本不同。`,
     insufficient_data: (shared) =>
-      `两份快照之间仅存在 ${shared} 个重合的有效探针单元。`,
+      `两端仅重合 ${shared} 组有效回答，暂时无法对比。`,
   },
   anomalies: {
     unrequested_reasoning_traces: {
-      title: "包含思考链输出",
-      detail: (count, pct) => `共 ${count} 条响应（${pct}）包含隐式或显式 <think> 推理文本。`,
+      title: "已开启思考模式",
+      detail: (count, pct) => `共 ${count} 条回答（${pct}）包含思考过程。`,
     },
     hidden_token_overhead: {
       title: "输出 Token 偏高",
-      detail: (count, pct) => `共 ${count} 条响应（${pct}）在无可见思考标签的情况下输出超过 35 个 Token。`,
+      detail: (count, pct) => `共 ${count} 条简短色彩回答（${pct}）消耗了超过 35 个输出 Token。`,
     },
     injected_system_prompt: {
-      title: "疑似前置注入隐藏系统提示词",
+      title: "接口悄悄加了系统提示词",
       detail: (count, pct, medTokens, medCached) =>
-        `共 ${count} 次请求（${pct}）消耗约 ${medTokens} input tokens${medCached != null ? `（缓存约 ${medCached}）` : ""}，远超 HuePrint 原始探针（~60–150 tokens）—— 常见于 Codex/IDE OAuth 逆向号池强行拼接固定系统指令，可能扭曲标准色彩先验，建议结合隐蔽模式（Stealth）研判。`,
+        `共 ${count} 次请求（${pct}）消耗约 ${medTokens} 个输入 Token${medCached != null ? `（缓存约 ${medCached}）` : ""}，明显高于正常测试题（约 60–150）。接口可能前置加了固定系统提示词，会影响常规测试结果，建议用伪装模式确认。`,
     },
     input_token_variance: {
-      title: "同探针输入 Token 账单跳变（疑似改写请求或多套壳混接）",
+      title: "每次加的系统提示词不一致",
       detail: (cellCount, totalCells, examples) =>
-        `共 ${cellCount}/${totalCells} 个相同请求单元出现 input_tokens 上下波动（如 ${examples.join("；")}）。HuePrint 对同一单元发送逐字节一致的请求体，账单跳变说明网关存在动态改写 system/请求体或多套壳渠道混接。`,
+        `有 ${cellCount}/${totalCells} 组完全相同的题目，账单显示的输入 Token 却上下波动（如 ${examples.join("；")}），说明接口可能在动态改写系统提示词或混接了多个渠道。`,
     },
     mixed_upstream_telemetry: {
-      title: "遥测实锤多渠道混流",
+      title: "疑似混用多个渠道",
       detail: (reasons) =>
-        `同一次探测内底层遥测特征分裂为多种上游渠道（${reasons.join("；")}），说明该网关存在多号池混流或粘性路由切换。`,
+        `同一次检测中出现了多种不同上游渠道的响应特征（${reasons.join("；")}），疑似混池或随机切换线路。`,
     },
     response_caching_suspect: {
-      title: "疑似响应缓存 / 固定返回",
-      detail: (cells) => `在 T=1.0 下以下单元仅返回单一颜色且延迟低于中位数 50%：${cells.join(", ")}。`,
+      title: "疑似返回固定缓存",
+      detail: (cells) => `以下题目每次都返回完全相同的颜色，且速度反常偏快：${cells.join(", ")}。`,
     },
     low_entropy_replay_suspect: {
-      title: "低熵塌缩 / 重放嫌疑",
-      detail: (qEnt, rEnt) => `实测 Hex 熵（${qEnt} bits）跌破参考基线熵（${rEnt} bits）的 25%。`,
+      title: "回答过于单一，疑似返回缓存",
+      detail: (qEnt, rEnt) => `回答颜色多样性（${qEnt} bits）低于正常水平（${rEnt} bits）的 25%，可能开启了缓存或锁死随机性。`,
     },
     t0_non_determinism: {
-      title: "T=0 非确定性输出",
-      detail: (cells) => `共有 ${cells} 个探针单元在 temperature=0 下仍输出了多种不同颜色。`,
+      title: "固定随机性下回答仍不一致",
+      detail: (cells) => `有 ${cells} 组题目在 temperature=0 下仍返回了不同颜色。`,
     },
     low_validity_rate: {
-      title: "颜色格式遵循率偏低",
-      detail: (pct) => `仅 ${pct} 的响应被成功解析为有效 Hex/RGB 颜色。`,
+      title: "有效颜色回答偏少",
+      detail: (pct) => `仅 ${pct} 的回答能正确解析出颜色。`,
     },
     reported_model_mismatch: {
-      title: "响应头模型名与声称不符",
-      detail: (claimed, reported) => `声称模型为 "${claimed}"，但接口实际返回模型字段为：${reported.join(", ")}。`,
+      title: "接口返回的模型名不一致",
+      detail: (claimed, reported) => `请求的是 "${claimed}"，但接口返回的模型名为：${reported.join(", ")}。`,
     },
     cross_gateway_surface_drift: {
-      title: "表层格式 / 跨网关漂移",
+      title: "输出格式略有差异",
       detail: (hexJsd, energyReg) =>
-        `离散 Hex JSD 偏高（${hexJsd}），但连续 3D 色彩能量距离仍保持低位（${energyReg}），属于典型的跨网关路由特征。`,
+        `回答写法略有差别（Hex JSD ${hexJsd}），但核心颜色分布仍吻合（能量距离 ${energyReg}），常见于不同中转线路。`,
     },
     probe_interception_pong: {
-      title: "检测到网关 msg_ping / pong 探针拦截桩",
+      title: "接口拦截了测试",
       detail: (count, pct) =>
-        `共 ${count} 次请求（${pct}）未实际调用模型，而是被网关直接拦截返回了 msg_ping / "pong" 假桩。常见于拦截自定义 system 字段、短探针或号池混入失效账号；建议切换隐蔽模式（Stealth）或开启“将 system 合并进 user”重试。`,
+        `共 ${count} 次请求（${pct}）未送达模型，而是直接返回了固定的敷衍内容（pong）。建议切换伪装模式或换种问法重测。`,
     },
     non_canonical_anthropic_id: {
-      title: "Anthropic msg_01 响应 ID 不符合官方 Base58 规范",
+      title: "Claude 响应编号异常",
       detail: (badCount, total, pct, badChars) =>
-        `共 ${badCount}/${total}（${pct}）条 msg_01 响应 ID 违背 Anthropic 官方严格 Base58 编码${badChars.length > 0 ? `（混入禁用 Base62 字符：${badChars.join("、")}）` : ""}，表明中转层改写了响应 ID 或来自非标准上游通道。`,
+        `共 ${badCount}/${total}（${pct}）条响应编号不符合 Claude 官方格式${badChars.length > 0 ? `（含异常字符：${badChars.join("、")}）` : ""}，疑似经过中转改写。`,
     },
     forged_thinking_signature: {
-      title: "检测到伪造 thinking 签名（UUID 假签名）",
+      title: "疑似伪造 Claude 思考签名",
       detail: (count, pct) =>
-        `共 ${count} 条响应（${pct}）在 thinking.signature 中返回了 UUID 字符串而非 Anthropic 原生加密 protobuf 信封，强指向非官方套壳或本地伪造思考包装代理。`,
+        `共 ${count} 条回答（${pct}）返回的思考签名不是官方格式，高度疑似非官方中转伪造。`,
     },
     thinking_signature_size_anomaly: {
-      title: "思考 Token 报 0 但加密签名体积异常偏大",
+      title: "存在未显示的思考消耗",
       detail: (count, pct, medianKb) =>
-        `共 ${count} 条响应（${pct}）账单显示 thinking_tokens=0，但 thinking 签名体积中位数高达约 ${medianKb} KB，提示存在未计入账单的隐藏思考或特殊上游封装。`,
+        `共 ${count} 条回答（${pct}）账单未显示思考 Token，却返回了约 ${medianKb} KB 的加密思考内容。`,
     },
   },
   ui: {
-    appName: "影色舞 HuePrint",
-    tagline: "基于色彩偏好的模型一致性检测工具",
-    stage1Label: "Stage-1 快速初筛",
-    stage2Label: "Stage-2 深度复核",
-    customLabel: "自定义探测",
-    recommendStage2Banner: "Stage-1 处于临界区间，建议追加 30 次调用执行 Stage-2 复核。",
+    appName: "棱镜 ModelPrism",
+    tagline: "基于色彩偏好的模型检测工具",
+    stage1Label: "初检",
+    stage2Label: "加测复核",
+    customLabel: "自定义检测",
+    recommendStage2Banner: "结果接近临界值，建议加测 30 题复核确认。",
     metrics: {
       energy_reg: "正则化能量距离",
       u_reg_clipped: "无偏 U 统计量",
