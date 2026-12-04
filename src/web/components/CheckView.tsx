@@ -1,4 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  extraHeadersToRows,
+  rowsToExtraHeaders,
+  type CustomHeaderRow,
+} from "../../core/customHeaders.js";
 import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
 import {
   autoBindClaimedModel,
@@ -48,6 +53,7 @@ import {
 import {
   ApiKeyInput,
   CloseIcon,
+  CustomHeadersEditor,
   PROVIDER_PRESETS,
   PresetModeGrid,
   ProviderPresetChips,
@@ -151,6 +157,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [preset, setPreset] = useState<ProbePreset>("quick");
   const [autoStage2, setAutoStage2] = useState(true);
   const [accountId, setAccountId] = useState("");
+  const [customHeaders, setCustomHeaders] = useState<CustomHeaderRow[]>([]);
 
   const [urlError, setUrlError] = useState<string | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -219,6 +226,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setClaimedManual(!ctx.claimedModelId);
     setProtocol(ctx.protocol);
     setPreset(ctx.preset);
+    setCustomHeaders(extraHeadersToRows(ctx.extraHeaders));
     onTransportChange(ctx.transport);
     setUrlInvalid(false);
     setUrlError(null);
@@ -487,6 +495,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
         previousSamples: stage1Samples,
         transport,
         foldSystemIntoUser,
+        extraHeaders: rowsToExtraHeaders(customHeaders),
       },
       {
         onStart: (d) => {
@@ -562,6 +571,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           concurrency,
           transport,
           foldSystemIntoUser,
+          extraHeaders: rowsToExtraHeaders(customHeaders),
         },
         {
           onStart: (d) => {
@@ -953,6 +963,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
         model: model.trim(),
         protocol: "anthropic-messages",
         accountId: accountId.trim() || undefined,
+        extraHeaders: rowsToExtraHeaders(customHeaders),
         transport,
       });
       setSigCheckResult(r);
@@ -1247,7 +1258,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
                 </>
               )}
 
-              <div className="switch-row" style={{ marginTop: "10px" }}>
+              <div className="switch-row">
                 <label htmlFor="check-fold-system">
                   {strings.check.foldSystemLabel}
                 </label>
@@ -1259,6 +1270,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
                   onChange={(e) => setFoldSystemIntoUser(e.target.checked)}
                 />
               </div>
+
+              <CustomHeadersEditor
+                rows={customHeaders}
+                onChange={setCustomHeaders}
+                strings={strings}
+                idPrefix="check-hdr"
+              />
             </details>
 
           </section>

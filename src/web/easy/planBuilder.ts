@@ -347,18 +347,18 @@ function applyRunningClearSummaries(params: {
   const runningSummary = params.isCompare
     ? params.hasCompareData
       ? zh
-        ? "检测中：暂未发现异常（第一轮对比完成，正在执行第二轮核验）。"
-        : "Checking: No anomaly so far (first round complete, running follow-up round)."
+        ? "首轮对比暂未发现异常，正在进行第二轮核验。"
+        : "No anomaly in round 1; running follow-up round."
       : zh
-        ? "检测中：暂未发现异常，等待两端采样完成后实时更新。"
-        : "Checking: No anomaly so far; awaiting endpoint comparison samples."
+        ? "等待两端采样完成后更新。"
+        : "Waiting for endpoint comparison samples."
     : params.finishedCount > 0
       ? zh
-        ? `检测中：暂未发现异常（已完成 ${params.finishedCount} 个模型，其余模型仍在采样）。`
-        : `Checking: No anomaly so far (${params.finishedCount} model(s) completed, remaining still running).`
+        ? `已完成 ${params.finishedCount} 个模型，暂未发现异常，其余采样中。`
+        : `No anomaly across ${params.finishedCount} completed model(s); remaining still running.`
       : zh
-        ? "检测中：暂未发现异常，等待首批模型采样完成后实时更新。"
-        : "Checking: No anomaly so far; awaiting first completed model.";
+        ? "等待采样完成后更新。"
+        : "Waiting for samples to complete.";
 
   return params.checklist.map((item) =>
     item.status === "clear" ? { ...item, summary: runningSummary } : item

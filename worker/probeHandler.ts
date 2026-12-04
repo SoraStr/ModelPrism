@@ -1,4 +1,13 @@
 import { redactSecrets, redactUrlCredentials, sanitizeRemoteText } from "../src/core/collector.js";
+import {
+  isForbiddenCustomHeaderName,
+  isSensitiveHeaderName,
+  isValidCustomHeaderName,
+  MAX_CUSTOM_HEADERS,
+  MAX_CUSTOM_HEADER_VALUE_LEN,
+  REDIRECT_SAFE_HEADERS,
+  setHeaderCaseInsensitive,
+} from "../src/core/customHeaders.js";
 
 export interface RateLimiterBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -47,30 +56,6 @@ const BLOCKED_PORTS = new Set([
   21, 22, 23, 25, 53, 110, 111, 135, 139, 143, 389, 445, 465, 587, 636,
   1433, 1521, 2049, 2375, 2376, 3306, 3389, 5432, 5672, 5984, 6379,
   7000, 7001, 8500, 9042, 9200, 9300, 11211, 27017, 27018, 27019,
-]);
-
-const ALLOWED_FORWARD_HEADERS = new Set([
-  "content-type",
-  "accept",
-  "authorization",
-  "x-api-key",
-  "api-key",
-  "ocp-apim-subscription-key",
-  "x-goog-api-key",
-  "anthropic-version",
-  "anthropic-beta",
-  "openai-organization",
-  "openai-project",
-  "http-referer",
-  "x-title",
-]);
-
-const SECRET_FORWARD_HEADERS = new Set([
-  "authorization",
-  "x-api-key",
-  "api-key",
-  "ocp-apim-subscription-key",
-  "x-goog-api-key",
 ]);
 
 const BLOCKED_METADATA_HOSTS = new Set([
@@ -460,20 +445,39 @@ function collectForwardHeaders(
   };
 
   if (rawHeaders && typeof rawHeaders === "object" && !Array.isArray(rawHeaders)) {
+    let forwardedCount = 0;
     for (const [rawKey, rawVal] of Object.entries(rawHeaders)) {
       if (typeof rawVal !== "string") continue;
       const cleanName = rawKey.trim();
       const lowerName = cleanName.toLowerCase();
-      if (!ALLOWED_FORWARD_HEADERS.has(lowerName)) continue;
-      if (/[\r\n\0]/.test(rawVal)) {
+      if (!cleanName || isForbiddenCustomHeaderName(cleanName)) continue;
+      if (!isValidCustomHeaderName(cleanName)) {
         return {
           ok: false,
-          response: jsonResponse(400, { error: "Invalid control characters in forwarded header" }),
+          response: jsonResponse(400, { error: "Invalid forwarded header name" }),
         };
       }
-      forwardHeaders[cleanName] = rawVal;
-      if (SECRET_FORWARD_HEADERS.has(lowerName) && rawVal.trim().length >= 6) {
-        const trimmedVal = rawVal.trim();
+      if (/[\r\n\0]/.test(rawVal) || rawVal.length > MAX_CUSTOM_HEADER_VALUE_LEN) {
+        return {
+          ok: false,
+          response: jsonResponse(400, { error: "Invalid control characters or oversized forwarded header" }),
+        };
+      }
+      forwardedCount += 1;
+      if (forwardedCount > MAX_CUSTOM_HEADERS) {
+        return {
+          ok: false,
+          response: jsonResponse(400, {
+            error: `Too many forwarded headers (max ${MAX_CUSTOM_HEADERS})`,
+          }),
+        };
+      }
+      setHeaderCaseInsensitive(forwardHeaders, cleanName, rawVal);
+      const trimmedVal = rawVal.trim();
+      if (
+        trimmedVal.length >= 6 &&
+        (isSensitiveHeaderName(lowerName) || (!REDIRECT_SAFE_HEADERS.has(lowerName) && trimmedVal.length >= 8))
+      ) {
         secrets.push(trimmedVal);
         const bearerMatch = /^Bearer\s+(.+)$/i.exec(trimmedVal);
         if (bearerMatch?.[1]) secrets.push(bearerMatch[1].trim());
@@ -573,13 +577,13 @@ async function executeGuardedRelayFetch(params: {
         return jsonResponse(400, { error: redactSecrets(msg, requestSecrets) });
       }
 
-      // Prevent credential leakage across unrelated registrable domains or HTTPS -> HTTP downgrades
+      // Prevent credential / custom auth header leakage across unrelated registrable domains or HTTPS -> HTTP downgrades
       const sameSiteTail = registrableTail(nextUrl.hostname) === initialSiteTail;
       const downgradedToHttp = currentUrl.protocol === "https:" && nextUrl.protocol === "http:";
       if (!sameSiteTail || downgradedToHttp) {
         const stripped: Record<string, string> = {};
         for (const [hk, hv] of Object.entries(currentHeaders)) {
-          if (!SECRET_FORWARD_HEADERS.has(hk.toLowerCase())) {
+          if (REDIRECT_SAFE_HEADERS.has(hk.toLowerCase())) {
             stripped[hk] = hv;
           }
         }

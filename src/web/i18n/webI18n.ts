@@ -72,6 +72,15 @@ export interface WebStrings {
     refAutoOption: string;
     accountIdLabel: string;
     accountIdPlaceholder: string;
+    customHeadersLabel: string;
+    customHeadersAddBtn: string;
+    customHeadersClearBtn: string;
+    customHeadersNamePlaceholder: string;
+    customHeadersValuePlaceholder: string;
+    customHeadersRemoveAria: string;
+    customHeadersHint: string;
+    customHeadersForbiddenWarn: (names: string) => string;
+    customHeadersInvalidWarn: (names: string) => string;
     modes: {
       quick: string;
       standard: string;
@@ -503,6 +512,15 @@ const ZH_CN: WebStrings = {
     refAutoOption: "自动匹配",
     accountIdLabel: "Cloudflare Account ID",
     accountIdPlaceholder: "仅 Cloudflare 接口需要",
+    customHeadersLabel: "自定义请求头",
+    customHeadersAddBtn: "+ 添加请求头",
+    customHeadersClearBtn: "清空",
+    customHeadersNamePlaceholder: "请求头名称",
+    customHeadersValuePlaceholder: "值",
+    customHeadersRemoveAria: "删除此请求头",
+    customHeadersHint: "可选，支持直接粘贴多行 Name: Value 或 JSON；本地直连受浏览器 CORS 限制，自定义 User-Agent 等建议使用中转请求。",
+    customHeadersForbiddenWarn: (names) => `以下受保护请求头不会被发送：${names}`,
+    customHeadersInvalidWarn: (names) => `请求头名称格式无效（仅支持英文、数字与常见符号）：${names}`,
     modes: {
       quick: "快速（30 题）",
       standard: "标准（60 题）",
@@ -886,7 +904,7 @@ const ZH_CN: WebStrings = {
       blind_completed: "盲测完成",
       failed: "检测失败",
     },
-    checkingClearLabel: "检测中：暂未发现异常",
+    checkingClearLabel: "检测中",
     checkStatusLabels: {
       clear: "未发现异常",
       signal: "存在迹象",
@@ -985,6 +1003,15 @@ const EN_US: WebStrings = {
     refAutoOption: "Auto-match",
     accountIdLabel: "Cloudflare Account ID",
     accountIdPlaceholder: "Cloudflare only",
+    customHeadersLabel: "Custom Headers",
+    customHeadersAddBtn: "+ Add Header",
+    customHeadersClearBtn: "Clear",
+    customHeadersNamePlaceholder: "Header Name",
+    customHeadersValuePlaceholder: "Value",
+    customHeadersRemoveAria: "Remove header",
+    customHeadersHint: "Optional. Paste Name: Value lines or JSON to auto-fill. Browser Direct is limited by CORS; use Edge Relay for custom User-Agent or gateway headers.",
+    customHeadersForbiddenWarn: (names) => `Protected headers will be skipped: ${names}`,
+    customHeadersInvalidWarn: (names) => `Invalid header name format: ${names}`,
     modes: {
       quick: "Quick (30)",
       standard: "Standard (60)",
@@ -1368,7 +1395,7 @@ const EN_US: WebStrings = {
       blind_completed: "Blind Check Done",
       failed: "Check Failed",
     },
-    checkingClearLabel: "Checking: No anomaly so far",
+    checkingClearLabel: "Checking",
     checkStatusLabels: {
       clear: "No Anomaly",
       signal: "Signal Noted",

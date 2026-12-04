@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classifyUrlAddressSpace, redactSecrets } from "../src/core/collector.js";
+import {
+  extraHeadersToRows,
+  parsePastedHeaders,
+  rowsToExtraHeaders,
+} from "../src/core/customHeaders.js";
 import { loadReferenceLibrary } from "../src/core/library.js";
 import {
   autoBindClaimedModel,
@@ -1022,5 +1027,110 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     const autoAlias = autoBindClaimedModel(lib.models, "cf-deepseek-v4.1-flash-cot");
     expect(autoAlias.claimedModelId).toBe("deepseek/deepseek-v4.1-flash-1017");
     expect(isDeepSeekV41FlashVariant(autoAlias.claimedModelId)).toBe(true);
+  });
+
+  it("forwards safe custom headers through Edge Relay, blocks forbidden headers, and strips custom headers on cross-domain redirects", async () => {
+    // 1. Parser & row sanitization helpers
+    const pastedLines = parsePastedHeaders("X-Tenant-Id: acme-1\nUser-Agent: CustomClient/2.0\nCookie: bad=1");
+    expect(pastedLines).toEqual([
+      { name: "X-Tenant-Id", value: "acme-1" },
+      { name: "User-Agent", value: "CustomClient/2.0" },
+      { name: "Cookie", value: "bad=1" },
+    ]);
+    const pastedJson = parsePastedHeaders('{"CF-AIG-Authorization":"Bearer aig-secret-123456","X-Env":"prod"}');
+    expect(pastedJson).toEqual([
+      { name: "CF-AIG-Authorization", value: "Bearer aig-secret-123456" },
+      { name: "X-Env", value: "prod" },
+    ]);
+    const sanitized = rowsToExtraHeaders([
+      { id: "1", name: "X-Tenant-Id", value: "acme-1" },
+      { id: "2", name: "Cookie", value: "stolen=1" },
+      { id: "3", name: "CF-Connecting-IP", value: "1.2.3.4" },
+      { id: "4", name: "CF-AIG-Authorization", value: "Bearer aig-secret-123456" },
+      { id: "5", name: "Bad Header", value: "nope" },
+    ]);
+    expect(sanitized).toEqual({
+      "X-Tenant-Id": "acme-1",
+      "CF-AIG-Authorization": "Bearer aig-secret-123456",
+    });
+    expect(extraHeadersToRows(sanitized)).toHaveLength(2);
+
+    // 2. Worker Edge Relay forwards safe custom headers + overrides User-Agent while dropping forbidden ones
+    const seen: Headers[] = [];
+    const relayRes = await handleWorkerApiRequest(
+      makeRelayPost({
+        url: "https://gateway-a.example.com/v1/chat/completions",
+        headers: {
+          Authorization: "Bearer sk-main-12345678",
+          "User-Agent": "MyCustomAgent/9.0",
+          "X-Tenant-Id": "tenant-alpha",
+          "X-Custom-Token": "tok-super-secret-999",
+          "CF-AIG-Authorization": "Bearer aig-gateway-key-999",
+          Cookie: "sid=should-not-pass",
+          Host: "evil.internal",
+          "X-Forwarded-For": "127.0.0.1",
+          "Sec-Fetch-Site": "cross-site",
+          "CF-Connecting-IP": "1.1.1.1",
+        },
+        body: '{"model":"gpt-4o"}',
+      }),
+      {},
+      {
+        upstreamFetch: async (_input, init) => {
+          seen.push(new Headers(init?.headers));
+          if (seen.length === 1) {
+            return new Response("", {
+              status: 307,
+              headers: { Location: "https://gateway-b.other-domain.org/v1/chat/completions" },
+            });
+          }
+          return new Response('{"ok":true}', {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        },
+      }
+    );
+
+    expect(relayRes.status).toBe(200);
+    expect(seen).toHaveLength(2);
+    // Hop 1: safe custom headers forwarded, forbidden headers dropped
+    expect(seen[0].get("user-agent")).toBe("MyCustomAgent/9.0");
+    expect(seen[0].get("x-tenant-id")).toBe("tenant-alpha");
+    expect(seen[0].get("x-custom-token")).toBe("tok-super-secret-999");
+    expect(seen[0].get("cf-aig-authorization")).toBe("Bearer aig-gateway-key-999");
+    expect(seen[0].get("cookie")).toBeNull();
+    expect(seen[0].get("host")).toBeNull();
+    expect(seen[0].get("x-forwarded-for")).toBeNull();
+    expect(seen[0].get("sec-fetch-site")).toBeNull();
+    expect(seen[0].get("cf-connecting-ip")).toBeNull();
+
+    // Hop 2 (cross-domain redirect): custom auth & custom headers stripped
+    expect(seen[1].get("authorization")).toBeNull();
+    expect(seen[1].get("x-custom-token")).toBeNull();
+    expect(seen[1].get("cf-aig-authorization")).toBeNull();
+    expect(seen[1].get("x-tenant-id")).toBeNull();
+    expect(seen[1].get("user-agent")).toBe("MyCustomAgent/9.0");
+
+    // 3. Worker rejects invalid header name or CRLF injection with 400
+    const badNameRes = await handleWorkerApiRequest(
+      makeRelayPost({
+        url: "https://gateway-a.example.com/v1/chat/completions",
+        headers: { "Bad Header Name": "123" },
+        body: '{"model":"gpt-4o"}',
+      }),
+      {}
+    );
+    expect(badNameRes.status).toBe(400);
+
+    const crlfRes = await handleWorkerApiRequest(
+      makeRelayPost({
+        url: "https://gateway-a.example.com/v1/chat/completions",
+        headers: { "X-Custom": "val\r\nX-Injected: 1" },
+        body: '{"model":"gpt-4o"}',
+      }),
+      {}
+    );
+    expect(crlfRes.status).toBe(400);
   });
 });

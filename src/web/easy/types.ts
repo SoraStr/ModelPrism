@@ -117,6 +117,7 @@ export interface EasyCompareEndpointInput {
   model: string;
   protocol: ApiProtocol;
   accountId?: string;
+  extraHeaders?: Record<string, string>;
 }
 
 export interface EasyInjectedAudit {
@@ -130,6 +131,7 @@ export interface EasyInjectedAudit {
     protocol: ApiProtocol;
     preset: ProbePreset;
     transport: TransportMode;
+    extraHeaders?: Record<string, string>;
   };
 }
 

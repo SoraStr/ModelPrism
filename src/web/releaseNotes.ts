@@ -74,6 +74,19 @@ export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
       {
         kind: "new",
         title: {
+          "zh-CN": "支持自定义请求头",
+          "en-US": "Custom HTTP request headers",
+        },
+        detail: {
+          "zh-CN":
+            "检测页、对比页双端、简易模式与录入样本弹窗均支持添加自定义请求头，可直接粘贴多行键值或 JSON 自动拆分；中转请求已支持安全透传并自动拦截危险头与跨站泄露。",
+          "en-US":
+            "Added custom request headers across Check, Compare (per endpoint), Easy Mode, and custom baseline enrollment with paste-to-split support and safe Worker relay forwarding.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
           "zh-CN": "DeepSeek V4.1 Flash 版本提醒与关于页完善",
           "en-US": "DeepSeek V4.1 Flash version notice and updated About dialog",
         },

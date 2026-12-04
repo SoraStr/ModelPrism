@@ -1,5 +1,11 @@
 import { parseColorResponse } from "./parser.js";
 import { buildProbeJobs, loadPrompts } from "./prompts.js";
+import {
+  isForbiddenCustomHeaderName,
+  isValidCustomHeaderName,
+  MAX_CUSTOM_HEADER_VALUE_LEN,
+  setHeaderCaseInsensitive,
+} from "./customHeaders.js";
 import type {
   AnthropicSampleTelemetry,
   ApiProtocol,
@@ -101,21 +107,6 @@ const BLOCKED_METADATA_HOSTS = new Set([
   "metadata.goog",
   "metadata",
   "instance-data",
-]);
-
-const FORBIDDEN_EXTRA_HEADERS = new Set([
-  "host",
-  "content-length",
-  "transfer-encoding",
-  "connection",
-  "keep-alive",
-  "upgrade",
-  "te",
-  "trailer",
-  "proxy-authorization",
-  "__proto__",
-  "constructor",
-  "prototype",
 ]);
 
 const FORBIDDEN_BODY_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -1084,10 +1075,9 @@ async function callModelEndpoint(
     for (const [hk, hv] of Object.entries(target.extraHeaders)) {
       if (typeof hv !== "string") continue;
       const cleanName = hk.trim();
-      if (!cleanName || FORBIDDEN_EXTRA_HEADERS.has(cleanName.toLowerCase())) continue;
-      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(cleanName)) continue;
-      if (/[\r\n\0]/.test(hv)) continue;
-      headers[cleanName] = hv;
+      if (!isValidCustomHeaderName(cleanName) || isForbiddenCustomHeaderName(cleanName)) continue;
+      if (/[\r\n\0]/.test(hv) || hv.length > MAX_CUSTOM_HEADER_VALUE_LEN) continue;
+      setHeaderCaseInsensitive(headers, cleanName, hv);
       if (hv.trim().length >= 8) targetSecrets.push(hv.trim());
     }
   }
@@ -1616,10 +1606,9 @@ async function sendAnthropicMessagesRaw(
     for (const [hk, hv] of Object.entries(target.extraHeaders)) {
       if (typeof hv !== "string") continue;
       const cleanName = hk.trim();
-      if (!cleanName || FORBIDDEN_EXTRA_HEADERS.has(cleanName.toLowerCase())) continue;
-      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(cleanName)) continue;
-      if (/[\r\n\0]/.test(hv)) continue;
-      headers[cleanName] = hv;
+      if (!isValidCustomHeaderName(cleanName) || isForbiddenCustomHeaderName(cleanName)) continue;
+      if (/[\r\n\0]/.test(hv) || hv.length > MAX_CUSTOM_HEADER_VALUE_LEN) continue;
+      setHeaderCaseInsensitive(headers, cleanName, hv);
     }
   }
 

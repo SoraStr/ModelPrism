@@ -425,7 +425,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   }, [plannedModelIds, plannedCallsById, modelOutcomes, progressText, progressCurrent]);
 
   const renderLedger = () => {
-    if (!ledger) return null;
+    if (!ledger || ledger.length <= 1) return null;
     return (
       <div className="easy-ledger">
         {ledger.map((row) => {
@@ -660,7 +660,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                         </span>
                       </div>
                       <p>{item.summary}</p>
-                      {item.note && <div className="easy-caveat">{item.note}</div>}
+                      {item.note && !isCheckingClear && (
+                        <div className="easy-caveat">{item.note}</div>
+                      )}
                     </div>
                   );
                 })}

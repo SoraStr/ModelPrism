@@ -3,6 +3,7 @@ import {
   autoBindClaimedModel,
   buildEndpointUrl,
   buildProbeJobs,
+  collectHeaderSecrets,
   collectProbes,
   compareEndpoints,
   computeCellDistance,
@@ -20,6 +21,7 @@ import {
   resolveReferenceModel,
   resolveStage2Preset,
   samplesToReferenceModel,
+  sanitizeExtraHeaders,
   summarizeReferenceCell,
   type ModelBinding,
   VALID_PROBE_PRESETS,
@@ -365,6 +367,7 @@ function resolveBrowserTarget(
     protocol?: ApiProtocol;
     accountId?: string;
     foldSystemIntoUser?: boolean;
+    extraHeaders?: Record<string, string>;
   },
   transport: TransportMode
 ): CollectorTarget {
@@ -373,6 +376,7 @@ function resolveBrowserTarget(
   const accountId = raw.accountId?.trim() || undefined;
   const apiKey = raw.apiKey?.trim() || undefined;
   const protocolRaw: ApiProtocol = raw.protocol ?? "auto";
+  const extraHeaders = sanitizeExtraHeaders(raw.extraHeaders);
 
   if (!model || (!baseUrl && !accountId)) {
     throw new Error("Missing required `baseUrl` or `model`");
@@ -385,7 +389,7 @@ function resolveBrowserTarget(
     assertSafeEndpointUrl(fullUrl, { allowLoopback: transport === "direct" });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Invalid target endpoint configuration";
-    throw new Error(redactSecrets(msg, [apiKey, accountId]));
+    throw new Error(redactSecrets(msg, [apiKey, accountId, ...collectHeaderSecrets(extraHeaders)]));
   }
 
   return {
@@ -395,6 +399,7 @@ function resolveBrowserTarget(
     protocol: protocolRaw,
     accountId,
     ...(raw.foldSystemIntoUser ? { foldSystemIntoUser: true } : {}),
+    ...(extraHeaders ? { extraHeaders } : {}),
   };
 }
 
@@ -614,6 +619,7 @@ export async function runAuditStream(
     previousSamples?: ProbeSample[];
     transport?: TransportMode;
     foldSystemIntoUser?: boolean;
+    extraHeaders?: Record<string, string>;
   },
   callbacks: SseCallbacks<AuditResultPayload>,
   signal?: AbortSignal
@@ -684,7 +690,11 @@ export async function runAuditStream(
 
     if (collectRes.samples.length === 0 && collectRes.failedCount > 0 && firstError) {
       callbacks.onError?.(
-        redactSecrets((firstError as Error).message, [target.apiKey, target.accountId])
+        redactSecrets((firstError as Error).message, [
+          target.apiKey,
+          target.accountId,
+          ...collectHeaderSecrets(target.extraHeaders),
+        ])
       );
       return;
     }
@@ -741,6 +751,7 @@ export async function runAuditStream(
         redactSecrets(err instanceof Error ? err.message : String(err), [
           target.apiKey,
           target.accountId,
+          ...collectHeaderSecrets(target.extraHeaders),
         ])
       );
     }
@@ -755,6 +766,7 @@ export async function runCompareStream(
       model: string;
       protocol?: ApiProtocol;
       accountId?: string;
+      extraHeaders?: Record<string, string>;
     };
     endpointB: {
       baseUrl?: string;
@@ -762,6 +774,7 @@ export async function runCompareStream(
       model: string;
       protocol?: ApiProtocol;
       accountId?: string;
+      extraHeaders?: Record<string, string>;
     };
     preset: ProbePreset;
     locale: Locale;
@@ -846,8 +859,10 @@ export async function runCompareStream(
         redactSecrets(rawMsg, [
           targetA.apiKey,
           targetA.accountId,
+          ...collectHeaderSecrets(targetA.extraHeaders),
           targetB.apiKey,
           targetB.accountId,
+          ...collectHeaderSecrets(targetB.extraHeaders),
         ])
       );
       return;
@@ -895,8 +910,10 @@ export async function runCompareStream(
         redactSecrets(err instanceof Error ? err.message : String(err), [
           targetA.apiKey,
           targetA.accountId,
+          ...collectHeaderSecrets(targetA.extraHeaders),
           targetB.apiKey,
           targetB.accountId,
+          ...collectHeaderSecrets(targetB.extraHeaders),
         ])
       );
     }
@@ -910,6 +927,7 @@ export async function runEnrollStream(
     model: string;
     protocol?: ApiProtocol;
     accountId?: string;
+    extraHeaders?: Record<string, string>;
     id: string;
     displayName?: string;
     vendor?: string;
@@ -970,7 +988,11 @@ export async function runEnrollStream(
 
     if (collectRes.samples.length === 0 && collectRes.failedCount > 0 && firstError) {
       callbacks.onError?.(
-        redactSecrets((firstError as Error).message, [target.apiKey, target.accountId])
+        redactSecrets((firstError as Error).message, [
+          target.apiKey,
+          target.accountId,
+          ...collectHeaderSecrets(target.extraHeaders),
+        ])
       );
       return;
     }
@@ -1005,6 +1027,7 @@ export async function runEnrollStream(
         redactSecrets(err instanceof Error ? err.message : String(err), [
           target.apiKey,
           target.accountId,
+          ...collectHeaderSecrets(target.extraHeaders),
         ])
       );
     }
@@ -1080,6 +1103,7 @@ export async function runThinkingSignatureCheck(
     model: string;
     protocol?: ApiProtocol;
     accountId?: string;
+    extraHeaders?: Record<string, string>;
     transport?: TransportMode;
   },
   signal?: AbortSignal
@@ -1101,6 +1125,7 @@ export async function runCrossSignatureCheck(
       model: string;
       protocol?: ApiProtocol;
       accountId?: string;
+      extraHeaders?: Record<string, string>;
     };
     verifier: {
       baseUrl?: string;
@@ -1108,6 +1133,7 @@ export async function runCrossSignatureCheck(
       model: string;
       protocol?: ApiProtocol;
       accountId?: string;
+      extraHeaders?: Record<string, string>;
     };
     transport?: TransportMode;
   },

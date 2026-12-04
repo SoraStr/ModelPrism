@@ -88,9 +88,9 @@
    ========================================================================== */
 .fl {
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-  margin: 16px 0 7px; font-size: 13px; font-weight: 500; color: var(--ink-2);
+  margin: 16px 0 6px; font-size: 13px; font-weight: 500; color: var(--ink-2);
 }
-.fl:first-of-type { margin-top: 0; }
+.fl:first-child { margin-top: 0; }
 .fl .hint {
   display: inline-flex; align-items: center; gap: 5px;
   font-size: 12px; font-weight: 400; color: var(--ink-3);
@@ -216,6 +216,41 @@ select.in:not(.select-wrap *) {
 }
 
 /* ==========================================================================
+   Custom request headers editor (shared across Check, Compare, Easy, Enroll)
+   ========================================================================== */
+.hdr-editor {
+  display: grid; gap: 6px; margin-top: 16px;
+}
+.hdr-editor > .fl { margin: 0; }
+.hdr-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px;
+  border-radius: var(--r-xs);
+  background: var(--accent-soft); color: var(--accent-text);
+  font: 600 11px/1 var(--f-mono); font-variant-numeric: tabular-nums;
+}
+.hdr-list { display: grid; gap: 6px; }
+.hdr-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto;
+  gap: 6px; align-items: center;
+}
+.hdr-row .in {
+  height: var(--ctl-h-sm); padding: 0 10px;
+  font-size: 12.5px; border-radius: var(--r-sm);
+}
+.hdr-row .in.is-bad { box-shadow: inset 0 0 0 1.5px var(--bad); }
+.hdr-row .ibtn { width: var(--ctl-h-sm); height: var(--ctl-h-sm); flex: none; }
+.hdr-row .ibtn svg { width: 15px; height: 15px; }
+.hdr-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.hdr-add { justify-self: start; }
+.hdr-hint { margin: 2px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--ink-3); }
+
+@media (max-width: 380px) {
+  .hdr-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .hdr-row input:nth-child(2) { grid-column: 1 / -1; }
+}
+
+/* ==========================================================================
    Segmented controls — one implementation for .nav, .mode-switch and .seg
    ========================================================================== */
 .nav, .mode-switch, .seg {
@@ -302,11 +337,16 @@ select.in:not(.select-wrap *) {
 /* ==========================================================================
    Disclosure — solid hairline divider (unified with all section rules)
    ========================================================================== */
-details.adv { margin-top: 14px; border-top: 1px solid var(--line-2); }
+details.adv { margin-top: 16px; border-top: 1px solid var(--line-2); }
+details.adv[open] { padding-bottom: 4px; }
 details.adv summary {
   list-style: none; display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; padding: 10px 2px; font-size: 13px; color: var(--ink-2); cursor: pointer;
+  gap: 12px; padding: 12px 2px 10px; font-size: 13px; color: var(--ink-2); cursor: pointer;
 }
+details.adv > summary + .fl { margin-top: 4px; }
+details.adv > summary + .hdr-editor { margin-top: 4px; }
+details.adv > .switch-row { margin-top: 16px; }
+details.adv > .hdr-editor { margin-top: 16px; }
 details.adv summary::-webkit-details-marker { display: none; }
 details.adv summary::after {
   content: ""; width: 16px; height: 16px; flex: none; background: var(--ink-3);

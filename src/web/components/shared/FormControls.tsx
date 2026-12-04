@@ -1,4 +1,11 @@
 import React from "react";
+import {
+  isForbiddenCustomHeaderName,
+  isValidCustomHeaderName,
+  MAX_CUSTOM_HEADERS,
+  parsePastedHeaders,
+  type CustomHeaderRow,
+} from "../../../core/customHeaders.js";
 import type { ApiProtocol, Locale, ProbePreset, TransportMode } from "../../../core/types.js";
 import type { WebStrings } from "../../i18n/webI18n.js";
 
@@ -331,3 +338,191 @@ export const ColophonFooter: React.FC<{ strings: WebStrings }> = ({ strings }) =
     <span className="mono">rgb100_v1</span>
   </footer>
 );
+
+let nextHeaderRowSeq = 1;
+function makeHeaderRowId(): string {
+  nextHeaderRowSeq += 1;
+  return `chdr-${Date.now().toString(36)}-${nextHeaderRowSeq}`;
+}
+
+interface CustomHeadersEditorProps {
+  rows: readonly CustomHeaderRow[];
+  onChange: (next: CustomHeaderRow[]) => void;
+  strings: WebStrings;
+  idPrefix?: string;
+  label?: string;
+  hideLabel?: boolean;
+  disabled?: boolean;
+}
+
+export const CustomHeadersEditor: React.FC<CustomHeadersEditorProps> = ({
+  rows,
+  onChange,
+  strings,
+  idPrefix = "hdr",
+  label,
+  hideLabel = false,
+  disabled = false,
+}) => {
+  const activeCount = rows.filter(
+    (r) =>
+      r.name.trim() !== "" &&
+      r.value.trim() !== "" &&
+      isValidCustomHeaderName(r.name) &&
+      !isForbiddenCustomHeaderName(r.name)
+  ).length;
+
+  const forbiddenNames: string[] = [];
+  const invalidNames: string[] = [];
+  for (const r of rows) {
+    const clean = r.name.trim();
+    if (!clean) continue;
+    if (!isValidCustomHeaderName(clean)) {
+      if (!invalidNames.includes(clean)) invalidNames.push(clean);
+    } else if (isForbiddenCustomHeaderName(clean)) {
+      if (!forbiddenNames.includes(clean)) forbiddenNames.push(clean);
+    }
+  }
+
+  const handleAddRow = () => {
+    if (rows.length >= MAX_CUSTOM_HEADERS) return;
+    onChange([...rows, { id: makeHeaderRowId(), name: "", value: "" }]);
+  };
+
+  const handleUpdate = (id: string, field: "name" | "value", val: string) => {
+    onChange(rows.map((r) => (r.id === id ? { ...r, [field]: val } : r)));
+  };
+
+  const handleRemove = (id: string) => {
+    onChange(rows.filter((r) => r.id !== id));
+  };
+
+  const handlePasteIntoName = (
+    rowId: string,
+    ev: React.ClipboardEvent<HTMLInputElement>
+  ) => {
+    const text = ev.clipboardData?.getData("text/plain") ?? "";
+    const parsed = parsePastedHeaders(text);
+    if (!parsed || parsed.length === 0) return;
+    ev.preventDefault();
+    const nextRows: CustomHeaderRow[] = [];
+    for (const r of rows) {
+      if (r.id === rowId) {
+        for (const p of parsed) {
+          if (nextRows.length >= MAX_CUSTOM_HEADERS) break;
+          nextRows.push({ id: makeHeaderRowId(), name: p.name, value: p.value });
+        }
+      } else if (nextRows.length < MAX_CUSTOM_HEADERS) {
+        nextRows.push(r);
+      }
+    }
+    onChange(nextRows);
+  };
+
+  return (
+    <div className="hdr-editor">
+      {!hideLabel && (
+        <div className="fl">
+          <span>
+            {label ?? strings.check.customHeadersLabel}
+            {activeCount > 0 && <span className="hdr-count">{activeCount}</span>}
+          </span>
+          {rows.length > 0 && (
+            <button
+              type="button"
+              className="fl-link"
+              disabled={disabled}
+              onClick={() => onChange([])}
+            >
+              {strings.check.customHeadersClearBtn}
+            </button>
+          )}
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div className="hdr-list">
+          {rows.map((row, idx) => {
+            const clean = row.name.trim();
+            const isBad =
+              clean !== "" &&
+              (!isValidCustomHeaderName(clean) || isForbiddenCustomHeaderName(clean));
+            return (
+              <div key={row.id} className="hdr-row">
+                <input
+                  id={`${idPrefix}-k-${idx}`}
+                  type="text"
+                  className={`in mono${isBad ? " is-bad" : ""}`}
+                  value={row.name}
+                  disabled={disabled}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={strings.check.customHeadersNamePlaceholder}
+                  aria-label={`${strings.check.customHeadersNamePlaceholder} ${idx + 1}`}
+                  aria-invalid={isBad || undefined}
+                  onPaste={(ev) => handlePasteIntoName(row.id, ev)}
+                  onChange={(e) => handleUpdate(row.id, "name", e.target.value)}
+                />
+                <input
+                  id={`${idPrefix}-v-${idx}`}
+                  type="text"
+                  className="in mono"
+                  value={row.value}
+                  disabled={disabled}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={strings.check.customHeadersValuePlaceholder}
+                  aria-label={`${strings.check.customHeadersValuePlaceholder} ${idx + 1}`}
+                  onChange={(e) => handleUpdate(row.id, "value", e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="ibtn"
+                  disabled={disabled}
+                  aria-label={strings.check.customHeadersRemoveAria}
+                  title={strings.check.customHeadersRemoveAria}
+                  onClick={() => handleRemove(row.id)}
+                >
+                  <CloseIcon />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {invalidNames.length > 0 && (
+        <p className="field-err" role="alert">
+          {strings.check.customHeadersInvalidWarn(invalidNames.join(", "))}
+        </p>
+      )}
+      {forbiddenNames.length > 0 && (
+        <p className="field-warn" role="note">
+          {strings.check.customHeadersForbiddenWarn(forbiddenNames.join(", "))}
+        </p>
+      )}
+
+      <div className="hdr-foot">
+        <button
+          type="button"
+          className="btn sm hdr-add"
+          disabled={disabled || rows.length >= MAX_CUSTOM_HEADERS}
+          onClick={handleAddRow}
+        >
+          {strings.check.customHeadersAddBtn}
+        </button>
+        {hideLabel && rows.length > 0 && (
+          <button
+            type="button"
+            className="fl-link"
+            disabled={disabled}
+            onClick={() => onChange([])}
+          >
+            {strings.check.customHeadersClearBtn}
+          </button>
+        )}
+      </div>
+      <p className="hdr-hint">{strings.check.customHeadersHint}</p>
+    </div>
+  );
+};

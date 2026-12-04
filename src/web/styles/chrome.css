@@ -15,32 +15,43 @@
 .mp-logo svg { width: 32px; height: 32px; display: block; }
 
 /* ==========================================================================
-   Top measured-colour bar — DATA, not chrome. 16 flat cells, no radius,
-   no gradient, no brand colour.
+   Sticky top shell — binds the measured-colour bar and opaque NavBar as one
+   rigid unit so the colour strip never detaches or jitters while scrolling.
    ========================================================================== */
+:root[data-colorbar="off"] { --bar-h: 0px; }
+:root[data-colorbar="off"] .colorbar { display: none; }
+
+.top-shell {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  width: 100%;
+  background: var(--chrome);
+  box-shadow: 0 4px 16px -10px rgb(20 20 30 / 0.14);
+}
+
+/* Top measured-colour bar — DATA, not chrome. 16 flat cells, no radius,
+   no gradient, no brand colour. */
 .colorbar {
   display: flex; gap: var(--swatch-gap);
   height: var(--bar-h); width: 100%;
-  background: var(--bg);
+  background: var(--chrome);
   border-bottom: 1px solid var(--line-2);
 }
 .colorbar i { flex: 1; transition: background-color var(--dur-4) var(--ease-out); }
 .colorbar.is-idle i { background: var(--line-2); }
 .colorbar.is-idle i:nth-child(even) { background: var(--hatch); }
-:root[data-colorbar="off"] .colorbar { display: none; }
 
 /* ==========================================================================
-   Sticky header — opaque
+   Opaque header inside .top-shell
    ========================================================================== */
 .top {
-  position: sticky; top: 0; z-index: 30;
   height: var(--header-h);
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center; gap: var(--s-4);
   padding: 0 var(--s-6);
   background: var(--chrome);                 /* OPAQUE. No backdrop-filter, ever. */
   border-bottom: 1px solid var(--line-2);
-  box-shadow: 0 4px 16px -10px rgb(20 20 30 / 0.14);
 }
 .top.is-easy { grid-template-columns: minmax(0, 1fr) auto; }
 .top.is-easy .top-r { grid-column: 2; }

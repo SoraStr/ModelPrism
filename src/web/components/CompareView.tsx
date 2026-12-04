@@ -1,4 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  extraHeadersToRows,
+  rowsToExtraHeaders,
+  type CustomHeaderRow,
+} from "../../core/customHeaders.js";
 import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
 import type {
   ApiProtocol,
@@ -31,6 +36,7 @@ import {
 import {
   ApiKeyInput,
   CloseIcon,
+  CustomHeadersEditor,
   PROVIDER_PRESETS,
   PresetModeGrid,
   ProviderPresetChips,
@@ -60,6 +66,7 @@ interface EndpointFieldsState {
   model: string;
   protocol: ApiProtocol;
   accountId: string;
+  customHeaders: CustomHeaderRow[];
   showKey: boolean;
   urlInvalid: boolean;
   modelInvalid: boolean;
@@ -108,6 +115,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     model: "gpt-4o",
     protocol: "auto",
     accountId: "",
+    customHeaders: [],
     showKey: false,
     urlInvalid: false,
     modelInvalid: false,
@@ -120,6 +128,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     model: "gpt-4o",
     protocol: "auto",
     accountId: "",
+    customHeaders: [],
     showKey: false,
     urlInvalid: false,
     modelInvalid: false,
@@ -180,6 +189,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       model: injectedCompare.endpointA.model,
       protocol: injectedCompare.endpointA.protocol,
       accountId: injectedCompare.endpointA.accountId ?? "",
+      customHeaders: extraHeadersToRows(injectedCompare.endpointA.extraHeaders),
       showKey: false,
       urlInvalid: false,
       modelInvalid: false,
@@ -191,6 +201,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       model: injectedCompare.endpointB.model,
       protocol: injectedCompare.endpointB.protocol,
       accountId: injectedCompare.endpointB.accountId ?? "",
+      customHeaders: extraHeadersToRows(injectedCompare.endpointB.extraHeaders),
       showKey: false,
       urlInvalid: false,
       modelInvalid: false,
@@ -297,6 +308,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             model: sideA.model.trim(),
             protocol: sideA.protocol,
             accountId: sideA.accountId.trim() || undefined,
+            extraHeaders: rowsToExtraHeaders(sideA.customHeaders),
           },
           endpointB: {
             baseUrl: sideB.baseUrl.trim(),
@@ -304,6 +316,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             model: sideB.model.trim(),
             protocol: sideB.protocol,
             accountId: sideB.accountId.trim() || undefined,
+            extraHeaders: rowsToExtraHeaders(sideB.customHeaders),
           },
           preset,
           locale,
@@ -454,11 +467,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
         />
 
         <details className="adv">
-          <summary>{strings.check.protocolLabel}</summary>
+          <summary>{strings.check.moreOptions}</summary>
+          <label className="fl" htmlFor={`${prefix}-proto`}>
+            <span>{strings.check.protocolLabel}</span>
+          </label>
           <Select
+            id={`${prefix}-proto`}
             value={state.protocol}
             ariaLabel={title + " " + strings.check.protocolLabel}
-            wrapStyle={{ marginTop: "8px" }}
             onChange={(v) => setState((s) => ({ ...s, protocol: v as ApiProtocol }))}
             options={SELECTABLE_PROTOCOLS.map((p) => ({
               value: p,
@@ -484,6 +500,13 @@ export const CompareView: React.FC<CompareViewProps> = ({
               />
             </>
           )}
+
+          <CustomHeadersEditor
+            rows={state.customHeaders}
+            onChange={(next) => setState((s) => ({ ...s, customHeaders: next }))}
+            strings={strings}
+            idPrefix={`${prefix}-hdr`}
+          />
         </details>
       </section>
     );
@@ -592,6 +615,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         model: sideA.model.trim(),
         protocol: "anthropic-messages" as const,
         accountId: sideA.accountId.trim() || undefined,
+        extraHeaders: rowsToExtraHeaders(sideA.customHeaders),
       };
       const epB = {
         baseUrl: sideB.baseUrl.trim(),
@@ -599,6 +623,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         model: sideB.model.trim(),
         protocol: "anthropic-messages" as const,
         accountId: sideB.accountId.trim() || undefined,
+        extraHeaders: rowsToExtraHeaders(sideB.customHeaders),
       };
       const [aToB, bToA] = await Promise.all([
         runCrossSignatureCheck({ source: epA, verifier: epB, transport }),

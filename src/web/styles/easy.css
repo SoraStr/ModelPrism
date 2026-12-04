@@ -281,7 +281,9 @@
   font-size: 11.5px; color: var(--ink-2); overflow-wrap: anywhere;
 }
 .easy-adv { margin-top: 16px; }
-.easy-adv-grid { max-width: 300px; padding-top: 6px; }
+.easy-adv-grid { display: grid; gap: 16px; max-width: 520px; padding-top: 4px; }
+.easy-adv-grid > div:first-child { max-width: 300px; }
+.easy-adv-grid .hdr-editor { margin-top: 0; }
 .easy-compare-box {
   padding: 16px; border-radius: var(--r-lg); background: var(--sunken);
   display: flex; flex-direction: column; gap: 10px; min-width: 0;

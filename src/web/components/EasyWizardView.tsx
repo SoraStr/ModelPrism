@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { rowsToExtraHeaders, type CustomHeaderRow } from "../../core/customHeaders.js";
 import { resolveStage2Preset } from "../../core/prompts.js";
 import type {
   ApiProtocol,
@@ -268,6 +269,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [protocol, setProtocol] = useState<ApiProtocol>("auto");
+  const [customHeaders, setCustomHeaders] = useState<CustomHeaderRow[]>([]);
   const [discovered, setDiscovered] = useState<DiscoveredModelEntry[]>([]);
   const [manualModels, setManualModels] = useState<DiscoveredModelEntry[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
@@ -289,6 +291,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     model: "",
     protocol: "auto",
   });
+  const [customHeadersA, setCustomHeadersA] = useState<CustomHeaderRow[]>([]);
+  const [customHeadersB, setCustomHeadersB] = useState<CustomHeaderRow[]>([]);
   const [discoveredA, setDiscoveredA] = useState<DiscoveredModelEntry[]>([]);
   const [discoveredB, setDiscoveredB] = useState<DiscoveredModelEntry[]>([]);
   const [fetchingA, setFetchingA] = useState(false);
@@ -552,6 +556,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
       const res = await discoverEndpointModels({
         baseUrl: baseUrl.trim(),
         apiKey,
+        extraHeaders: rowsToExtraHeaders(customHeaders),
         transport,
         libraryModels,
       });
@@ -587,6 +592,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
       const res = await discoverEndpointModels({
         baseUrl: ep.baseUrl.trim(),
         apiKey: ep.apiKey,
+        extraHeaders: rowsToExtraHeaders(side === "A" ? customHeadersA : customHeadersB),
         transport,
         libraryModels,
       });
@@ -627,6 +633,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         concurrency,
         previousSamples: params.previousSamples,
         transport,
+        extraHeaders: rowsToExtraHeaders(customHeaders),
       },
       {
         onSample: (d) => {
@@ -840,12 +847,14 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                 apiKey: endpointA.apiKey.trim() || undefined,
                 model: endpointA.model.trim(),
                 protocol: endpointA.protocol,
+                extraHeaders: rowsToExtraHeaders(customHeadersA),
               },
               endpointB: {
                 baseUrl: effB.baseUrl.trim(),
                 apiKey: effB.apiKey.trim() || undefined,
                 model: effB.model.trim(),
                 protocol: effB.protocol,
+                extraHeaders: rowsToExtraHeaders(customHeadersB),
               },
               preset: roundPreset,
               locale,
@@ -1141,6 +1150,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           onApiKeyChange={setApiKey}
           protocol={protocol}
           onProtocolChange={setProtocol}
+          customHeaders={customHeaders}
+          onCustomHeadersChange={setCustomHeaders}
           discovered={discovered}
           manualModels={manualModels}
           selectedModels={selectedModels}
@@ -1168,6 +1179,10 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           endpointB={endpointB}
           onChangeEndpointA={setEndpointA}
           onChangeEndpointB={setEndpointB}
+          customHeadersA={customHeadersA}
+          customHeadersB={customHeadersB}
+          onChangeCustomHeadersA={setCustomHeadersA}
+          onChangeCustomHeadersB={setCustomHeadersB}
           discoveredA={discoveredA}
           discoveredB={discoveredB}
           fetchingA={fetchingA}
@@ -1224,17 +1239,23 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                 protocol,
                 preset: round === "stealth" ? "stealth" : outcome.plan.primaryPreset,
                 transport,
+                extraHeaders: isDemoReplay ? undefined : rowsToExtraHeaders(customHeaders),
               },
             });
           }}
           onOpenCompareInExpert={(payload, round) => {
+            const effA: EasyCompareEndpointInput = {
+              ...endpointA,
+              extraHeaders: rowsToExtraHeaders(customHeadersA),
+            };
             const effB: EasyCompareEndpointInput = {
               ...endpointB,
               model: endpointB.model.trim() || endpointA.model.trim(),
+              extraHeaders: rowsToExtraHeaders(customHeadersB),
             };
             onOpenCompareInExpert({
               payload,
-              endpointA,
+              endpointA: effA,
               endpointB: effB,
               preset:
                 round === "stealth"

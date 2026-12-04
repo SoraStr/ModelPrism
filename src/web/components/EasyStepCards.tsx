@@ -1,10 +1,12 @@
 import React, { useMemo, useRef, useState } from "react";
+import type { CustomHeaderRow } from "../../core/customHeaders.js";
 import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
 import type { ApiProtocol, Locale, TransportMode } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import { Select } from "./Select.js";
 import {
   ApiKeyInput,
+  CustomHeadersEditor,
   OFFICIAL_PROVIDER_KEYS,
   PROVIDER_PRESETS,
   ProviderPresetChips,
@@ -258,6 +260,8 @@ interface Step3SingleProps {
   onApiKeyChange: (next: string) => void;
   protocol: ApiProtocol;
   onProtocolChange: (next: ApiProtocol) => void;
+  customHeaders: readonly CustomHeaderRow[];
+  onCustomHeadersChange: (next: CustomHeaderRow[]) => void;
   discovered: readonly DiscoveredModelEntry[];
   manualModels: readonly DiscoveredModelEntry[];
   selectedModels: readonly string[];
@@ -287,6 +291,8 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
   onApiKeyChange,
   protocol,
   onProtocolChange,
+  customHeaders,
+  onCustomHeadersChange,
   discovered,
   manualModels,
   selectedModels,
@@ -629,6 +635,12 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
               emptyLabel={strings.common.selectNoMatch}
             />
           </div>
+          <CustomHeadersEditor
+            rows={customHeaders}
+            onChange={onCustomHeadersChange}
+            strings={strings}
+            idPrefix="easy-hdr"
+          />
         </div>
       </details>
 
@@ -651,6 +663,10 @@ interface Step3CompareProps {
   endpointB: EasyCompareEndpointInput;
   onChangeEndpointA: (next: EasyCompareEndpointInput) => void;
   onChangeEndpointB: (next: EasyCompareEndpointInput) => void;
+  customHeadersA: readonly CustomHeaderRow[];
+  customHeadersB: readonly CustomHeaderRow[];
+  onChangeCustomHeadersA: (next: CustomHeaderRow[]) => void;
+  onChangeCustomHeadersB: (next: CustomHeaderRow[]) => void;
   discoveredA: readonly DiscoveredModelEntry[];
   discoveredB: readonly DiscoveredModelEntry[];
   fetchingA: boolean;
@@ -672,6 +688,10 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
   endpointB,
   onChangeEndpointA,
   onChangeEndpointB,
+  customHeadersA,
+  customHeadersB,
+  onChangeCustomHeadersA,
+  onChangeCustomHeadersB,
   discoveredA,
   discoveredB,
   fetchingA,
@@ -708,6 +728,8 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
     title: string;
     ep: EasyCompareEndpointInput;
     onChange: (next: EasyCompareEndpointInput) => void;
+    customHeaders: readonly CustomHeaderRow[];
+    onChangeCustomHeaders: (next: CustomHeaderRow[]) => void;
     showKey: boolean;
     onToggleShowKey: () => void;
     discovered: readonly DiscoveredModelEntry[];
@@ -806,6 +828,17 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
         />
       )}
       {params.error && <p className="field-err">{params.error}</p>}
+
+      <details className="adv easy-adv" style={{ marginTop: 12 }}>
+        <summary>{strings.check.customHeadersLabel}</summary>
+        <CustomHeadersEditor
+          rows={params.customHeaders}
+          onChange={params.onChangeCustomHeaders}
+          strings={strings}
+          idPrefix={`easy-cmp-hdr-${params.idPrefix}`}
+          hideLabel
+        />
+      </details>
     </div>
   );
 
@@ -833,6 +866,8 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
           title: strings.easy.compareSideATitle,
           ep: endpointA,
           onChange: onChangeEndpointA,
+          customHeaders: customHeadersA,
+          onChangeCustomHeaders: onChangeCustomHeadersA,
           showKey: showKeyA,
           onToggleShowKey: () => setShowKeyA((v) => !v),
           discovered: discoveredA,
@@ -848,6 +883,8 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
           title: strings.easy.compareSideBTitle,
           ep: endpointB,
           onChange: onChangeEndpointB,
+          customHeaders: customHeadersB,
+          onChangeCustomHeaders: onChangeCustomHeadersB,
           showKey: showKeyB,
           onToggleShowKey: () => setShowKeyB((v) => !v),
           discovered: discoveredB,

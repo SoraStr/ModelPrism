@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { rowsToExtraHeaders, type CustomHeaderRow } from "../../../core/customHeaders.js";
 import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../../core/i18n.js";
 import type {
   ApiProtocol,
@@ -12,7 +13,12 @@ import { runEnrollStream } from "../../api.js";
 import type { WebStrings } from "../../i18n/webI18n.js";
 import { rgb255ToHex, safeCssHex } from "../../utils/color.js";
 import { Select } from "../Select.js";
-import { ApiKeyInput, RunActionButton, TransportSwitch } from "../shared/FormControls.js";
+import {
+  ApiKeyInput,
+  CustomHeadersEditor,
+  RunActionButton,
+  TransportSwitch,
+} from "../shared/FormControls.js";
 import { NativeModal } from "./NativeModal.js";
 
 export interface EnrollBaselineDialogProps {
@@ -44,6 +50,7 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
   const [model, setModel] = useState("");
   const [protocol, setProtocol] = useState<ApiProtocol>("auto");
   const [accountId, setAccountId] = useState("");
+  const [customHeaders, setCustomHeaders] = useState<CustomHeaderRow[]>([]);
   const [preset, setPreset] = useState<ProbePreset>("standard");
   const [id, setId] = useState("");
   const [idTouched, setIdTouched] = useState(false);
@@ -101,6 +108,7 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           model: model.trim(),
           protocol,
           accountId: accountId.trim() || undefined,
+          extraHeaders: rowsToExtraHeaders(customHeaders),
           preset,
           id: id.trim(),
           displayName: displayName.trim() || id.trim(),
@@ -343,6 +351,18 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
             />
           </>
         )}
+
+        <details className="adv" style={{ marginTop: "12px" }}>
+          <summary>{strings.check.customHeadersLabel}</summary>
+          <CustomHeadersEditor
+            rows={customHeaders}
+            onChange={setCustomHeaders}
+            strings={strings}
+            idPrefix="enroll-hdr"
+            hideLabel
+            disabled={running}
+          />
+        </details>
 
         {error && (
           <div className="notice-bar is-error enroll-error" role="alert">

@@ -55,7 +55,7 @@ export const Header: React.FC<HeaderProps> = ({
   const barIdle = barPalette.length === 0;
 
   return (
-    <>
+    <div className="top-shell">
       <div className={barIdle ? "colorbar is-idle" : "colorbar"} aria-hidden="true">
         {barIdle
           ? Array.from({ length: BAR_CELLS }, (_, idx) => <i key={idx} />)
@@ -150,6 +150,6 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </header>
-    </>
+    </div>
   );
 };

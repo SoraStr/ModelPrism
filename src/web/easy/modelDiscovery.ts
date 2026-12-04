@@ -1,7 +1,10 @@
 import {
   assertSafeEndpointUrl,
   autoBindClaimedModel,
+  collectHeaderSecrets,
   redactSecrets,
+  sanitizeExtraHeaders,
+  setHeaderCaseInsensitive,
 } from "../../core/index.js";
 import type { ReferenceModel, TransportMode } from "../../core/types.js";
 import { getActiveProbeFetch } from "../api.js";
@@ -220,6 +223,7 @@ export function pickRecommendedModels(
 export interface DiscoverModelsOptions {
   baseUrl: string;
   apiKey?: string;
+  extraHeaders?: Record<string, string>;
   transport: TransportMode;
   libraryModels: readonly LibraryModelSummary[];
   signal?: AbortSignal;
@@ -254,6 +258,12 @@ export async function discoverEndpointModels(
       forwardHeaders["anthropic-version"] = "2023-06-01";
     } else {
       forwardHeaders.Authorization = `Bearer ${apiKey}`;
+    }
+  }
+  const extraHeaders = sanitizeExtraHeaders(options.extraHeaders);
+  if (extraHeaders) {
+    for (const [hk, hv] of Object.entries(extraHeaders)) {
+      setHeaderCaseInsensitive(forwardHeaders, hk, hv);
     }
   }
 
@@ -314,5 +324,5 @@ export async function discoverEndpointModels(
     }
   }
 
-  throw new Error(redactSecrets(lastError, [apiKey]));
+  throw new Error(redactSecrets(lastError, [apiKey, ...collectHeaderSecrets(extraHeaders)]));
 }

@@ -161,8 +161,8 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
 
     // Required Easy Mode user promises
     expect(zhStrings.easy.demoEntryLabel).toContain("演示");
-    expect(zhStrings.easy.checkingClearLabel).toBe("检测中：暂未发现异常");
-    expect(enStrings.easy.checkingClearLabel).toBe("Checking: No anomaly so far");
+    expect(zhStrings.easy.checkingClearLabel).toBe("检测中");
+    expect(enStrings.easy.checkingClearLabel).toBe("Checking");
     expect(zhStrings.easy.singleSuspicions.cheap_swap.note).toContain("思考预算");
     expect(enStrings.easy.singleSuspicions.cheap_swap.note).toContain("reasoning_effort");
   });
@@ -362,7 +362,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(mixedItem?.status).toBe("confirmed");
     expect(evalRes.accessNotes.some((n) => n.code === "injected_system_prompt")).toBe(true);
 
-    // Running checklist: clear items stay in pending "检测中：暂未发现异常..." wording while signals stay immediate
+    // Running checklist: clear items stay in pending wording while signals stay immediate
     const runningEmptyEvalZh = evaluateSuspicionChecklist({
       scenario: "third_party_relay",
       suspicions: ["cheap_swap", "mixed_routing", "prompt_injection", "cache_replay"],
@@ -372,7 +372,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     });
     for (const item of runningEmptyEvalZh.checklist) {
       expect(item.status).toBe("clear");
-      expect(item.summary.startsWith("检测中：暂未发现异常")).toBe(true);
+      expect(item.summary).toBe("等待采样完成后更新。");
     }
 
     const runningEmptyEvalEn = evaluateSuspicionChecklist({
@@ -382,7 +382,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       locale: "en-US",
       running: true,
     });
-    expect(runningEmptyEvalEn.checklist[0].summary.startsWith("Checking: No anomaly so far")).toBe(true);
+    expect(runningEmptyEvalEn.checklist[0].summary).toBe("Waiting for samples to complete.");
 
     const runningPartialEval = evaluateSuspicionChecklist({
       scenario: "third_party_relay",
@@ -392,7 +392,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       running: true,
     });
     expect(runningPartialEval.checklist.find((c) => c.id === "cheap_swap")?.summary).toContain(
-      "检测中：暂未发现异常（已完成 1 个模型"
+      "已完成 1 个模型，暂未发现异常"
     );
     expect(runningPartialEval.checklist.find((c) => c.id === "mixed_routing")?.status).toBe("confirmed");
 
