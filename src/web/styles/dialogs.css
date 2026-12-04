@@ -1,0 +1,759 @@
+/* ModelPrism 棱镜 — "Spectral Glass" dialogs: settings, About, library
+   inspector and baseline enroll (spec F2, F3, G1–G5).
+   Every dialog is OPAQUE (--panel) and the scrim is a flat dim, never a blur. */
+
+/* ==========================================================================
+   Dialog shell (G1)
+   ========================================================================== */
+
+dialog.app-dialog {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  width: min(860px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+}
+
+dialog.app-dialog.is-narrow {
+  width: min(520px, calc(100vw - 32px));
+}
+
+dialog.app-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* MANDATORY scroll-chaining rules per modern-web-guidance `dialog` */
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: var(--scrim);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.dialog-title {
+  margin: 0;
+  font: 600 17px/1.35 var(--f-sans);
+}
+
+.dialog-body {
+  padding: 20px 24px 26px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* the inspector title is a long mono model id (F2.3) */
+.app-dialog.is-inspector .dialog-title {
+  font: 500 15px/1.4 var(--f-mono);
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   Settings rows (G1, G4)
+   ========================================================================== */
+
+.dlg-sec {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.dlg-sec:first-child {
+  padding-top: 0;
+}
+
+.dlg-sec:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.dlg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.dlg-row.is-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.dlg-row .lbl {
+  font-size: var(--fs-small);
+  color: var(--ink-2);
+}
+
+.dlg-row .lbl small {
+  display: block;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+
+/* The segmented control is shrink-to-fit, so the label column keeps its width and
+   the hint under it never wraps into three lines. inline-grid + 1fr columns keeps
+   the buttons equal-width (a flex: 1 1 0 child of a shrink-to-fit box does not
+   contribute its max-content, which truncated "边缘中转（免费域名）"). */
+.dlg-row .seg:not(.is-theme) {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: center;
+  flex: none;
+  width: auto;
+  min-height: var(--ctl-h-sm);
+}
+
+.dlg-row .seg button {
+  padding: 0 12px;
+}
+
+.dlg-row .in[type="number"] {
+  width: 78px;
+}
+
+.dlg-h {
+  margin: 0 0 6px;
+  font: 600 var(--fs-small)/1.4 var(--f-sans);
+  color: var(--ink);
+}
+
+.dlg-note {
+  margin: 0 0 10px;
+  font-size: var(--fs-small);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.dlg-note.is-sub {
+  margin: 14px 0 6px;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+
+.dlg-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 44px; /* the confirm row reserves its height so the dialog never jumps */
+  padding: 8px 0;
+  border-top: 1px solid var(--line-2);
+}
+
+.dlg-inline-row .mono {
+  font-size: var(--fs-micro);
+  color: var(--ink-2);
+}
+
+.dlg-inline-row .btn.sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.dlg-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dlg-code {
+  display: block;
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  font: 400 var(--fs-mono-sm)/1.5 var(--f-mono);
+  color: var(--ink-2);
+  word-break: break-all;
+}
+
+.dlg-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/* ==========================================================================
+   Appearance — three theme thumbnails, each with a 1 px frame (G2)
+   ========================================================================== */
+
+.seg.is-theme {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.seg.is-theme .theme-opt {
+  appearance: none;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  justify-items: center;
+  height: auto;
+  min-height: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  box-shadow: none;
+  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+    background-color var(--dur-1) var(--ease);
+}
+
+.seg.is-theme .theme-opt:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.seg.is-theme .theme-opt[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.seg.is-theme .theme-opt .thumb {
+  position: relative;
+  inline-size: 56px;
+  block-size: 38px;
+  border: 1px solid var(--line); /* the frame is what keeps the dark thumb visible */
+  border-radius: var(--r-chip);
+  overflow: hidden;
+}
+
+.theme-opt .t-bar {
+  position: absolute;
+  inset: 7px 9px auto 9px;
+  block-size: 6px;
+  border-radius: 2px;
+}
+
+.theme-opt .t-dot {
+  position: absolute;
+  inset: 17px 9px auto auto;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+}
+
+.theme-opt .t-line {
+  position: absolute;
+  inset: auto 9px 8px 9px;
+  block-size: 3px;
+  border-radius: 2px;
+}
+
+/* literal hex on purpose: a thumbnail depicts a theme that is not the current one */
+.theme-opt.is-light .thumb { background: #f5f5f8; }
+.theme-opt.is-light .t-bar { background: #19191c; }
+.theme-opt.is-light .t-dot { background: #3757df; }
+.theme-opt.is-light .t-line { background: #86868b; }
+
+.theme-opt.is-dark .thumb { background: #0a0a0b; }
+.theme-opt.is-dark .t-bar { background: #f3f3f5; }
+.theme-opt.is-dark .t-dot { background: #4366e8; }
+.theme-opt.is-dark .t-line { background: #6e6e73; }
+
+.theme-opt.is-system .thumb {
+  background: linear-gradient(105deg, #f5f5f8 0 50%, #0a0a0b 50% 100%);
+}
+.theme-opt.is-system .t-bar {
+  background: linear-gradient(105deg, #19191c 0 50%, #f3f3f5 50% 100%);
+}
+.theme-opt.is-system .t-dot { background: #3757df; }
+.theme-opt.is-system .t-line {
+  background: linear-gradient(105deg, #86868b 0 50%, #6e6e73 50% 100%);
+}
+
+/* ==========================================================================
+   About — ModelPrism block above the pinned HuePrint lines (G3)
+   ========================================================================== */
+
+.dlg-about {
+  display: grid;
+  gap: 14px;
+}
+
+.dlg-about-mp {
+  display: grid;
+  gap: 2px;
+}
+
+.dlg-about-mp .dlg-about-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dlg-about-mp .mp-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.dlg-about-mp .mp-logo svg {
+  width: 28px;
+  height: 28px;
+}
+
+.dlg-about-mp b {
+  font: 600 14px/1.4 var(--f-sans);
+  color: var(--ink);
+}
+
+.dlg-about-mp > span {
+  font-size: var(--fs-small);
+  color: var(--ink-2);
+}
+
+.dlg-about-hp {
+  display: grid;
+  gap: 3px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-2);
+  font-size: var(--fs-small);
+  color: var(--ink-2);
+}
+
+.dlg-about-hp .mono {
+  font: 400 var(--fs-mono-sm)/1.5 var(--f-mono);
+  color: var(--ink-3);
+}
+
+.dlg-about-ver-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   What's New / Release Notes dialog
+   ========================================================================== */
+
+dialog.app-dialog.is-whatsnew {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.wn-latest {
+  display: grid;
+  gap: 10px;
+}
+
+.wn-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wn-ver {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-chip);
+  background: var(--sunken);
+  font: 600 12px/1.4 var(--f-mono);
+  color: var(--ink);
+}
+
+.wn-date {
+  font: 400 12px/1.4 var(--f-mono);
+  color: var(--ink-3);
+}
+
+.wn-headline {
+  margin: 0;
+  font: 600 15px/1.45 var(--f-sans);
+  color: var(--ink);
+}
+
+.wn-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.wn-list.is-compact {
+  gap: 8px;
+}
+
+.wn-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+
+.wn-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 2px 7px;
+  margin-top: 2px;
+  border-radius: var(--r-chip);
+  border: 1px solid var(--info-line);
+  font: 600 11px/1.35 var(--f-mono);
+  letter-spacing: 0.02em;
+  color: var(--info-text);
+  background: var(--info-soft);
+}
+
+.wn-tag.is-new {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-text);
+}
+
+.wn-tag.is-fix {
+  background: var(--ok-soft);
+  border-color: var(--ok-line);
+  color: var(--ok-text);
+}
+
+.wn-tag.is-improve {
+  background: var(--warn-soft);
+  border-color: var(--warn-line);
+  color: var(--warn-text);
+}
+
+.wn-copy b {
+  display: block;
+  font: 600 var(--fs-small)/1.4 var(--f-sans);
+  color: var(--ink);
+}
+
+.wn-copy p {
+  margin: 3px 0 0;
+  font-size: var(--fs-small);
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.wn-history {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-2);
+}
+
+.wn-history > summary {
+  cursor: pointer;
+  font: 500 var(--fs-small)/1.4 var(--f-sans);
+  color: var(--ink-2);
+  user-select: none;
+}
+
+.wn-history > summary:hover {
+  color: var(--ink);
+}
+
+.wn-history-body {
+  display: grid;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.wn-past {
+  padding-top: 10px;
+  border-top: 1px solid var(--line-2);
+}
+
+.wn-past:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.wn-past-head {
+  margin: 6px 0 8px;
+  font: 500 var(--fs-small)/1.45 var(--f-sans);
+  color: var(--ink);
+}
+
+/* ==========================================================================
+   Library inspector (F2)
+   ========================================================================== */
+
+.insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.insp-id {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.insp-sw {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.insp-sw .sig {
+  gap: 2px;
+}
+
+/* 22 × 22 data chips with a neutral edge, never a tinted strip (F2.2) */
+.app-dialog .sig i {
+  display: block;
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: var(--r-chip);
+  box-shadow: var(--swatch-ring);
+}
+
+.insp-cap {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+
+.insp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  font: 400 12px/1.5 var(--f-mono);
+  color: var(--ink-2);
+}
+
+.insp-meta .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--f-sans);
+}
+
+.insp-meta .imp {
+  color: var(--ink-2);
+}
+
+.insp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.insp-actions .seg {
+  width: auto;
+}
+
+.insp-actions .seg button {
+  flex: none;
+  padding: 0 12px;
+}
+
+.insp-note {
+  margin: 0;
+}
+
+/* ==========================================================================
+   Baseline enroll (F3)
+   ========================================================================== */
+
+.enroll-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.enroll-grid.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.enroll-error {
+  margin: 14px 0 0;
+}
+
+.enroll-prog {
+  margin-top: 16px;
+}
+
+.enroll-prog .fl {
+  margin-top: 0;
+}
+
+.enroll-actions {
+  margin-top: 18px;
+}
+
+.enroll-actions .btn-run {
+  margin-top: 0;
+}
+
+/* validation: the tone is carried by a glyph in the label row + a message (F3.3) */
+.fl.is-bad > span:first-child::after {
+  content: "";
+  display: inline-block;
+  inline-size: 13px;
+  block-size: 13px;
+  margin-left: 6px;
+  vertical-align: -2px;
+  background: var(--bad);
+  -webkit-mask: var(--ico-bad) center / contain no-repeat;
+  mask: var(--ico-bad) center / contain no-repeat;
+}
+
+.fl-err {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--bad-text);
+}
+
+/* acquisition strip — four cell states, 1 px gaps, hatched = not yet sent */
+.app-dialog .ticks {
+  display: flex;
+  gap: var(--slot-gap);
+  height: 30px;
+  margin-top: 6px;
+}
+
+.app-dialog .ticks i {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--r-chip);
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px);
+}
+
+.app-dialog .ticks i.on {
+  background-image: none;
+  box-shadow: var(--swatch-ring);
+}
+
+.app-dialog .ticks i.bad {
+  background: var(--bad-soft);
+  box-shadow: inset 0 0 0 1.5px var(--bad-line);
+}
+
+.app-dialog .ticks i.fly {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent-line);
+  animation: mp-pulse 1.4s var(--ease-in-out) infinite;
+}
+
+@keyframes mp-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.app-dialog .acq-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.app-dialog .acq-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-dialog .acq-legend i {
+  inline-size: 12px;
+  block-size: 12px;
+  flex: none;
+  border-radius: var(--r-chip);
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px);
+}
+
+.app-dialog .acq-legend i.on {
+  background: var(--ink-3);
+  box-shadow: var(--swatch-ring);
+}
+
+.app-dialog .acq-legend i.bad {
+  background: var(--bad-soft);
+  box-shadow: inset 0 0 0 1.5px var(--bad-line);
+}
+
+.app-dialog .acq-legend i.fly {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent-line);
+}
+
+/* ==========================================================================
+   Responsive (only the breakpoints the spec allows)
+   ========================================================================== */
+
+@media (max-width: 720px) {
+  .enroll-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .insp-head {
+    align-items: flex-start;
+  }
+
+  /* label on its own line, control full width below it */
+  .dlg-row {
+    flex-wrap: wrap;
+  }
+
+  .dlg-row .seg:not(.is-theme) {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  .enroll-grid,
+  .enroll-grid.is-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

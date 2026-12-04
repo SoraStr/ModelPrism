@@ -16,6 +16,8 @@ interface MatchRankingProps {
   libraryCount?: number;
   onInspectModel?: (modelId: string) => void;
   locale?: Locale;
+  /** rows = Expert canvas list; cards = Easy report evidence */
+  variant?: "rows" | "cards";
   strings: WebStrings;
 }
 
@@ -28,6 +30,7 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
   libraryCount,
   onInspectModel,
   locale = "zh-CN",
+  variant = "rows",
   strings,
 }) => {
   const [barsReady, setBarsReady] = useState(false);
@@ -54,14 +57,12 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
     <section className="sec">
       <div className="sec-h">
         <div>
-          <h2>
-            {strings.results.rankingTitle} <small>NEAREST</small>
-          </h2>
+          <h2>{strings.results.rankingTitle}</h2>
           <p>{strings.results.rankingSubtitle(countLabel)}</p>
         </div>
       </div>
 
-      <div>
+      <div className={variant === "cards" ? "rk-cards" : undefined}>
         {candidates.slice(0, 5).map((c, idx) => {
           const isClaimed = claimedModelId ? c.modelId === claimedModelId : false;
           const isTop1 = idx === 0;
@@ -69,16 +70,18 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
           const shortPart = rest.length > 0 ? rest.join("/") : vendorPart;
           const hasPrefix = rest.length > 0;
 
-          const tags: string[] = [];
+          const tags: Array<{ text: string; cls: string }> = [];
           if (isClaimed) {
-            tags.push(strings.results.tagClaimed);
+            tags.push({ text: strings.results.tagClaimed, cls: "claimed" });
           } else if (c.sameModelVariantAsClaimed) {
-            tags.push(strings.results.tagSameModelVariant);
+            tags.push({ text: strings.results.tagSameModelVariant, cls: "" });
           } else if (c.sameFamilyAsClaimed) {
-            tags.push(strings.results.tagSameFamily);
+            tags.push({ text: strings.results.tagSameFamily, cls: "" });
+          } else if (isTop1) {
+            tags.push({ text: strings.results.tagClosest, cls: "closest" });
           }
           if (isTop1 && attributionTentative) {
-            tags.push(strings.results.tagTentative);
+            tags.push({ text: strings.results.tagTentative, cls: "" });
           }
           const isQuantTwin = Boolean(quantTwinNotice) && isQuantTwinModel(c.modelId);
 
@@ -86,7 +89,7 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
             <>
               <span className="no">{String(idx + 1).padStart(2, "0")}</span>
 
-              <div style={{ minWidth: 0 }}>
+              <div className="rk-main">
                 <div className="id">
                   {hasPrefix && <span>{vendorPart}/</span>}
                   {shortPart}
@@ -94,8 +97,8 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
                 <div className="meta">
                   <span>{c.vendor}</span>
                   {tags.map((t) => (
-                    <span key={t} className="tag">
-                      {t}
+                    <span key={t.text} className={`tag ${t.cls}`.trim()}>
+                      {t.text}
                     </span>
                   ))}
                   {isQuantTwin && (
@@ -158,18 +161,14 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
 
       {lowNeighborNotice && (
         <p className="rk-note" role="note">
-          <span className="rk-note-mark" aria-hidden="true">
-            ∅
-          </span>
+          <span className="rk-note-mark" aria-hidden="true" />
           <span>{lowNeighborNotice}</span>
         </p>
       )}
 
       {quantTwinNotice && (
         <p className="rk-note" role="note">
-          <span className="rk-note-mark" aria-hidden="true">
-            ≈
-          </span>
+          <span className="rk-note-mark" aria-hidden="true" />
           <span>
             {quantTwinNotice.map((seg, i) =>
               seg.strong ? <b key={i}>{seg.text}</b> : <React.Fragment key={i}>{seg.text}</React.Fragment>

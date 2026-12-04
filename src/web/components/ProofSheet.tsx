@@ -11,6 +11,8 @@ import { renderMidifiedText, rgb255ToHex, safeCssHex } from "../utils/color.js";
 export interface FactEntry {
   label: string;
   value: string;
+  /** prose value (not a technical token): render in the sans face */
+  plain?: boolean;
 }
 
 interface ProofSheetProps {
@@ -22,6 +24,8 @@ interface ProofSheetProps {
   // Running / live state
   samples: readonly ProbeSample[];
   totalExpected: number;
+  /** probes currently in flight (measured from concurrency, never invented) */
+  inFlight?: number;
   runningHeadline?: string;
   runningSummary?: string;
   runningFacts?: readonly FactEntry[];
@@ -51,6 +55,28 @@ function resolveSampleHex(sample: ProbeSample | undefined): string | null {
   return sample.parsed.canonical_hex ?? rgb255ToHex(sample.parsed.rgb);
 }
 
+/** Four-state legend for the acquisition strip (shared with Compare). */
+export const AcqLegend: React.FC<{ strings: WebStrings }> = ({ strings }) => (
+  <div className="acq-legend">
+    <span>
+      <i className="acq-c on" aria-hidden="true" />
+      {strings.probing.acqRecovered}
+    </span>
+    <span>
+      <i className="acq-c bad" aria-hidden="true" />
+      {strings.probing.acqInvalid}
+    </span>
+    <span>
+      <i className="acq-c fly" aria-hidden="true" />
+      {strings.probing.acqInFlight}
+    </span>
+    <span>
+      <i className="acq-c wait" aria-hidden="true" />
+      {strings.probing.acqPending}
+    </span>
+  </div>
+);
+
 export const ProofSheet: React.FC<ProofSheetProps> = ({
   mode,
   phase,
@@ -59,6 +85,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
   libraryCount,
   samples,
   totalExpected,
+  inFlight = 0,
   runningHeadline,
   runningSummary,
   runningFacts,
@@ -117,28 +144,22 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     };
   }, [phase, targetScore, verifyReport, compareReport]);
 
-  // Verdict stamp metadata
+  // Verdict stamp metadata — always a word, never a colour alone.
   const stampMeta = useMemo((): { text: string; cls: string } => {
     if (phase === "idle") {
-      return {
-        text: locale === "zh-CN" ? "待采样  IDLE" : "IDLE",
-        cls: "",
-      };
+      return { text: locale === "zh-CN" ? "待命" : "Idle", cls: "" };
     }
     if (phase === "running") {
-      return {
-        text: locale === "zh-CN" ? "采样中  SAMPLING" : "SAMPLING",
-        cls: "live",
-      };
+      return { text: locale === "zh-CN" ? "采样中" : "Sampling", cls: "run" };
     }
     if (mode === "verify" && verifyReport) {
       const map: Record<VerificationReport["verdict"], { text: string; cls: string }> =
         locale === "zh-CN"
           ? {
-              match: { text: "MATCH  一致", cls: "ok stamped" },
-              suspicious: { text: "SUSPICIOUS  可疑", cls: "warn stamped" },
-              mismatch: { text: "MISMATCH  不符", cls: "bad stamped" },
-              unknown: { text: "UNKNOWN  未收录", cls: "stamped" },
+              match: { text: "一致", cls: "ok stamped" },
+              suspicious: { text: "可疑", cls: "warn stamped" },
+              mismatch: { text: "不符", cls: "bad stamped" },
+              unknown: { text: "未收录", cls: "stamped" },
             }
           : {
               match: { text: "MATCH", cls: "ok stamped" },
@@ -152,10 +173,10 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
       const map: Record<CompareReport["verdict"], { text: string; cls: string }> =
         locale === "zh-CN"
           ? {
-              same_model: { text: "SAME  同源一致", cls: "ok stamped" },
-              drifted: { text: "DRIFTED  轻微漂移", cls: "warn stamped" },
-              different_model: { text: "DIFFERENT  显著不同", cls: "bad stamped" },
-              insufficient_data: { text: "INSUFFICIENT  数据不足", cls: "stamped" },
+              same_model: { text: "同源一致", cls: "ok stamped" },
+              drifted: { text: "轻微漂移", cls: "warn stamped" },
+              different_model: { text: "显著不同", cls: "bad stamped" },
+              insufficient_data: { text: "数据不足", cls: "stamped" },
             }
           : {
               same_model: { text: "SAME MODEL", cls: "ok stamped" },
@@ -165,7 +186,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
             };
       return map[compareReport.verdict];
     }
-    return { text: "IDLE", cls: "" };
+    return { text: locale === "zh-CN" ? "待命" : "Idle", cls: "" };
   }, [phase, mode, locale, verifyReport, compareReport]);
 
   // Distance & cutoff for linear ruler
@@ -208,14 +229,15 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     return null;
   }, [phase, mode, verifyReport, compareReport]);
 
-  const countLabel = libraryCount > 0 ? String(libraryCount) : "200";
+  // null while the library is still loading (or failed to load): never show a stale count.
+  const countLabel = libraryCount > 0 ? String(libraryCount) : null;
 
   const headlineText =
     phase === "idle"
       ? mode === "verify"
         ? locale === "zh-CN"
-          ? "填写左侧端点后开始验真，或回放一个留出集示例"
-          : "Configure an endpoint on the left to verify, or replay a held-out scenario"
+          ? "填写端点信息后开始验真；没有 Key？可先回放离线示例"
+          : "Fill in the endpoint details to verify, or replay an offline example without a key"
         : strings.compare.heroTitle
       : phase === "running"
         ? runningHeadline ?? strings.probing.running
@@ -227,8 +249,8 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     phase === "idle"
       ? mode === "verify"
         ? locale === "zh-CN"
-          ? `影色舞向目标接口发送 30–60 次轻量色彩探针，将回答投影至 RGB100 空间，并与内置 ${countLabel} 个参考模型的色彩分布比对能量距离。`
-          : `HuePrint sends 30–60 compact color probes, projects responses into RGB100 space, and measures energy distance against ${countLabel} reference models.`
+          ? `棱镜向目标接口发送 30–60 次轻量色彩探针，将回答投影至 RGB100 空间，并与内置${countLabel ? ` ${countLabel} 个` : ""}参考模型的色彩分布比对能量距离。`
+          : `ModelPrism sends 30–60 compact color probes, projects responses into RGB100 space, and measures energy distance against the built-in ${countLabel ? `${countLabel} ` : ""}reference models.`
         : strings.compare.heroDesc
       : phase === "running"
         ? runningSummary ?? ""
@@ -247,14 +269,14 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     if (phase === "idle") {
       return locale === "zh-CN"
         ? [
-            { label: "状态", value: "等待输入" },
+            { label: "状态", value: "等待输入", plain: true },
             { label: "协议", value: "rgb100_v1" },
-            { label: "参考库", value: `${countLabel} 模型` },
+            { label: "参考库", value: countLabel ? `${countLabel} 模型` : "内置指纹库", plain: true },
           ]
         : [
-            { label: "Status", value: "Awaiting input" },
+            { label: "Status", value: "Awaiting input", plain: true },
             { label: "Protocol", value: "rgb100_v1" },
-            { label: "Library", value: `${countLabel} models` },
+            { label: "Library", value: countLabel ? `${countLabel} models` : "Built-in", plain: true },
           ];
     }
     if (phase === "running") {
@@ -275,6 +297,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     const b1 = pct(tau);
     const b2 = pct(tau * 1.35);
     const pinLeft = pinReady ? pct(d) : 0;
+    const zone = d <= tau ? "ok" : d <= tau * 1.35 ? "warn" : "bad";
 
     const tickValues: number[] = [];
     for (let v = 0; v <= max + 1e-9; v += step) {
@@ -282,75 +305,123 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     }
 
     return (
-      <div
-        className="ruler"
-        role="img"
-        aria-label={
-          locale === "zh-CN"
-            ? `能量距离 ${d.toFixed(4)}，判定阈值 τ ${tau.toFixed(4)}`
-            : `Energy distance ${d.toFixed(4)}, threshold tau ${tau.toFixed(4)}`
-        }
-      >
-        <div className="track">
-          <span className="z ok" style={{ width: `${b1}%` }} />
-          <span className="z warn" style={{ width: `${Math.max(0, b2 - b1)}%` }} />
-          <span className="z bad" style={{ width: `${Math.max(0, 100 - b2)}%` }} />
-        </div>
-
-        {tickValues.map((tv) => (
-          <React.Fragment key={tv}>
-            <span className="tick" style={{ left: `${pct(tv)}%` }} />
-            <span className="tl" style={{ left: `${pct(tv)}%` }}>
-              {tv.toFixed(2)}
-            </span>
-          </React.Fragment>
-        ))}
-
-        <span className="tau" style={{ left: `${b1}%` }} />
-        <span className="tau-l" style={{ left: `${b1}%` }}>
-          τ {tau.toFixed(4)}
-        </span>
-
-        <span
-          className="pin"
-          style={
-            {
-              left: `${pinLeft}%`,
-              "--c": `var(--${colorVar})`,
-            } as React.CSSProperties
-          }
-        />
-        <span
-          className="pin-l"
-          style={
-            {
-              left: `${pinLeft}%`,
-              "--c": `var(--${colorVar})`,
-            } as React.CSSProperties
+      <>
+        <div
+          className="ruler"
+          role="img"
+          aria-label={
+            locale === "zh-CN"
+              ? `能量距离 ${d.toFixed(4)}，判定阈值 τ ${tau.toFixed(4)}`
+              : `Energy distance ${d.toFixed(4)}, threshold tau ${tau.toFixed(4)}`
           }
         >
-          d {d.toFixed(4)}
-        </span>
-      </div>
+          <div className="track">
+            <span className={`z ok${zone === "ok" ? " is-active" : ""}`} style={{ width: `${b1}%` }} />
+            <span
+              className={`z warn${zone === "warn" ? " is-active" : ""}`}
+              style={{ width: `${Math.max(0, b2 - b1)}%` }}
+            />
+            <span
+              className={`z bad${zone === "bad" ? " is-active" : ""}`}
+              style={{ width: `${Math.max(0, 100 - b2)}%` }}
+            />
+          </div>
+
+          {tickValues.map((tv, i) => (
+            <React.Fragment key={tv}>
+              <span className="tick" style={{ left: `${pct(tv)}%` }} />
+              <span
+                className={`tl${i === 0 ? " is-first" : ""}${
+                  i === tickValues.length - 1 ? " is-last" : ""
+                }${i % 2 === 1 ? " is-alt" : ""}`}
+                style={{ left: `${pct(tv)}%` }}
+              >
+                {tv.toFixed(2)}
+              </span>
+            </React.Fragment>
+          ))}
+
+          <span className="tau" style={{ left: `${b1}%` }} />
+          <span className="tau-l" style={{ left: `${b1}%` }}>
+            τ {tau.toFixed(4)}
+          </span>
+
+          <span
+            className="pin"
+            style={
+              {
+                left: `${pinLeft}%`,
+                "--c": `var(--${colorVar})`,
+              } as React.CSSProperties
+            }
+          />
+          <span
+            className="pin-l"
+            style={
+              {
+                left: `${pinLeft}%`,
+                "--c": `var(--${colorVar})`,
+              } as React.CSSProperties
+            }
+          >
+            d {d.toFixed(4)}
+          </span>
+        </div>
+
+        <p className="ruler-readout" aria-hidden="true">
+          <span>d {d.toFixed(4)}</span>
+          <span>τ {tau.toFixed(4)}</span>
+        </p>
+
+        <div className="ruler-zones" aria-hidden="true">
+          <span className="ok">
+            <i />
+            {strings.results.gaugeSafe} ≤ τ
+          </span>
+          <span className="warn">
+            <i />
+            {strings.results.gaugeBorderline} ≤ 1.35 τ
+          </span>
+          <span className="bad">
+            <i />
+            {strings.results.gaugeMismatch} &gt; 1.35 τ
+          </span>
+        </div>
+      </>
     );
   };
 
-  const renderTickStrip = () => {
+  const renderAcqStrip = () => {
+    if (phase === "idle") {
+      return (
+        <div className="ticks is-idle" aria-hidden="true">
+          {Array.from({ length: 16 }).map((_, idx) => (
+            <i key={idx} />
+          ))}
+        </div>
+      );
+    }
+    const inflight = Math.max(0, Math.min(inFlight, slotCount - samples.length));
     return (
       <div className="ticks" aria-hidden="true">
         {Array.from({ length: slotCount }).map((_, idx) => {
           const smp = samples[idx];
           if (!smp) {
-            return <i key={idx} />;
+            return (
+              <i
+                key={idx}
+                className={idx < samples.length + inflight ? "acq-c fly" : "acq-c wait"}
+              />
+            );
           }
           const hex = resolveSampleHex(smp);
           if (!hex) {
-            return <i key={idx} className="bad" title="INVALID" />;
+            return <i key={idx} className="acq-c bad" title={strings.probing.acqInvalid} />;
           }
           return (
             <i
               key={idx}
-              className="on"
+              className="acq-c on"
               style={{ backgroundColor: safeCssHex(hex) }}
               data-hex={hex}
               data-tip={`#${idx + 1} ${smp.task_id}`}
@@ -361,21 +432,25 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     );
   };
 
-  return (
-    <section className="proof" aria-live="polite">
-      <svg className="reg tl" aria-hidden="true">
-        <use href="#reg" />
-      </svg>
-      <svg className="reg tr" aria-hidden="true">
-        <use href="#reg" />
-      </svg>
-      <svg className="reg bl" aria-hidden="true">
-        <use href="#reg" />
-      </svg>
-      <svg className="reg br" aria-hidden="true">
-        <use href="#reg" />
-      </svg>
+  const showRuler = phase === "done" && Boolean(rulerData);
+  // Compare carries its own per-side acquisition rows above the sheet.
+  const showStrip = !showRuler && !(mode === "compare" && phase === "running");
+  const showGauge = showRuler || showStrip;
 
+  const scorePct =
+    phase === "running"
+      ? totalExpected > 0
+        ? (samples.length / totalExpected) * 100
+        : 0
+      : animatedScore;
+
+  return (
+    <section
+      className={`proof${phase === "idle" ? " is-idle" : ""}${
+        phase === "running" ? " is-running" : ""
+      }`.trim()}
+      aria-live="polite"
+    >
       <div>
         <div className={`stamp ${stampMeta.cls}`.trim()}>{stampMeta.text}</div>
         <h1 className="headline">{renderMidifiedText(headlineText)}</h1>
@@ -384,58 +459,74 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
           <ul className="anomaly-list">
             {anomalies.map((a) => (
               <li key={a.code}>
-                <strong>{a.title}</strong> {renderMidifiedText(a.detail)}
+                <span>
+                  <strong>{a.title}</strong> {renderMidifiedText(a.detail)}
+                </span>
               </li>
             ))}
           </ul>
         )}
       </div>
 
-      <div className="readout">
-        <span
-          className="big"
-          style={
-            phase === "idle" || (mode === "verify" && verifyReport?.verdict === "unknown")
-              ? { color: "var(--ink-3)" }
-              : undefined
-          }
-        >
-          {phase === "idle"
-            ? "--"
-            : phase === "running"
-              ? String(samples.length)
-              : mode === "verify" && verifyReport?.verdict === "unknown"
-                ? "--"
-                : String(animatedScore)}
-        </span>
-        <span className="unit">
-          {phase === "running" ? `/${totalExpected}` : "/100"}
-        </span>
+      <div
+        className={`readout${phase === "running" ? " is-count" : ""}`.trim()}
+        style={{ "--score": scorePct } as React.CSSProperties}
+      >
+        <div className="big-row">
+          <span
+            className="big"
+            style={
+              phase === "idle" || (mode === "verify" && verifyReport?.verdict === "unknown")
+                ? { color: "var(--ink-3)" }
+                : undefined
+            }
+          >
+            {phase === "idle"
+              ? "--"
+              : phase === "running"
+                ? String(samples.length)
+                : mode === "verify" && verifyReport?.verdict === "unknown"
+                  ? "--"
+                  : String(animatedScore)}
+          </span>
+          <span className="unit">{phase === "running" ? `/${totalExpected}` : "/100"}</span>
+        </div>
         <div className="cap">
           {phase === "running"
             ? locale === "zh-CN"
-              ? "已回收样本 SAMPLES"
-              : "SAMPLES COLLECTED"
+              ? "已回收样本"
+              : "Samples collected"
             : mode === "compare"
-              ? locale === "zh-CN"
-                ? "相似度 SIMILARITY"
-                : "SIMILARITY SCORE"
-              : locale === "zh-CN"
-                ? "匹配度 MATCH SCORE"
-                : "MATCH SCORE"}
+              ? strings.results.similarityScoreLabel
+              : strings.results.matchScoreLabel}
         </div>
       </div>
 
-      <div className="gauge">
-        {phase === "done" && rulerData ? renderLinearRuler() : renderTickStrip()}
-      </div>
+      {showGauge && (
+        <div className="gauge">
+          {showRuler ? (
+            <>
+              <div className="gauge-h">
+                <b>{strings.results.gaugeTitle}</b>
+                <span>{strings.results.gaugeSubtitle}</span>
+              </div>
+              {renderLinearRuler()}
+            </>
+          ) : (
+            <>
+              {renderAcqStrip()}
+              {phase === "running" && <AcqLegend strings={strings} />}
+            </>
+          )}
+        </div>
+      )}
 
       {facts.length > 0 && (
         <dl className="facts">
           {facts.map((f) => (
             <div key={f.label}>
               <dt>{f.label}</dt>
-              <dd>{f.value}</dd>
+              <dd className={f.plain ? "is-plain" : undefined}>{f.value}</dd>
             </div>
           ))}
         </dl>
@@ -450,8 +541,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
 
         {phase === "done" && canStage2 && onStage2 && (
           <button type="button" className="btn primary" onClick={onStage2}>
-            {locale === "zh-CN" ? "深度复核" : "Stage-2 Confirm"}{" "}
-            <small>+{stage2ExtraCalls}</small>
+            {strings.results.stage2Btn(stage2ExtraCalls)}
           </button>
         )}
 

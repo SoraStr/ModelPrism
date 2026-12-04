@@ -1,0 +1,478 @@
+/* ModelPrism 棱镜 — "Spectral Glass" shared primitives.
+   Buttons, inputs, segmented controls, chips, switches, badges, the verdict
+   stamp, section headers, empty state, progress and notices. Every class name
+   here is one the feature areas already use; only the styling is new. */
+
+/* ==========================================================================
+   Buttons — pills
+   ========================================================================== */
+.btn {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center;
+  gap: 8px; height: 40px; padding: 0 18px;
+  border: 1px solid transparent; border-radius: var(--r-pill);
+  background: var(--panel); color: var(--ink);
+  font-size: 14px; font-weight: 500; white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
+    transform var(--dur-1) var(--ease);
+}
+.btn:hover:not([disabled]) { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.btn:active:not([disabled]) { transform: scale(0.98); }
+.btn svg { width: 17px; height: 17px; margin-left: -2px; color: var(--ink-2); }
+.btn.sm { height: var(--ctl-h-sm); padding: 0 14px; font-size: 13px; }
+.btn.lg { height: 48px; padding: 0 26px; font-size: 15.5px; }
+.btn.primary {
+  background: var(--accent); color: var(--accent-ink);
+  box-shadow: var(--shadow-accent), inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+.btn.primary svg { color: currentColor; margin: 0 -4px 0 0; }
+.btn.primary:hover:not([disabled]) { background: var(--accent-hover); }
+.btn.ghost { background: none; box-shadow: none; color: var(--ink-2); }
+.btn.ghost:hover:not([disabled]) { background: var(--sunken); color: var(--ink); box-shadow: none; }
+.btn.danger { color: var(--bad-text); }
+.btn.danger svg { color: currentColor; }
+.btn.danger:hover:not([disabled]) { background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad-line); }
+.btn[disabled] { opacity: 1; color: var(--ink-4); background: var(--sunken); box-shadow: none; cursor: not-allowed; }
+.btn[disabled] svg { color: var(--ink-4); }
+.btn small { font: 400 11px var(--f-mono); opacity: 0.72; }
+/* focus last so the ring survives every variant above (equal specificity, later wins) */
+.btn:focus-visible:not([disabled]) { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent), var(--focus-ring); }
+
+/* Full-width run / stop action (rail submit, enroll dialog) */
+.btn-run {
+  appearance: none; border: 0; width: 100%; height: 54px; margin-top: 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 8px 0 22px; border-radius: var(--r-pill);
+  background: var(--accent); color: var(--accent-ink);
+  font-size: 16px; font-weight: 650;
+  box-shadow: var(--shadow-accent), inset 0 1px 0 rgb(255 255 255 / 0.16);
+  transition: background-color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+.btn-run:hover { background: var(--accent-hover); }
+.btn-run:active { transform: scale(0.985); }
+.btn-run span:first-child { display: inline-flex; align-items: center; gap: 10px; }
+.btn-run span:first-child svg { width: 20px; height: 20px; }
+.btn-run span:last-child {
+  height: 38px; display: inline-flex; align-items: center; gap: 6px;
+  padding: 0 14px; border-radius: var(--r-pill);
+  background: rgb(255 255 255 / 0.16);
+  font-size: 13px; font-weight: 500;
+}
+.btn-run span:last-child .mono { font-size: 13px; font-weight: 600; }
+.btn-run.is-stop { background: var(--panel); color: var(--bad-text); box-shadow: inset 0 0 0 1.5px var(--bad-line); }
+.btn-run[disabled] { background: var(--sunken); color: var(--ink-4); box-shadow: none; cursor: not-allowed; }
+.btn-run:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent-ink), var(--focus-ring); }
+
+/* ==========================================================================
+   Icon buttons — 36 px circle
+   ========================================================================== */
+.ibtn {
+  appearance: none; border: 1px solid transparent; background: none;
+  width: 36px; height: 36px; padding: 0;
+  display: inline-grid; place-items: center;
+  border-radius: var(--r-pill);
+  color: var(--ink-2);
+  font: 600 13px var(--f-sans);
+  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.ibtn:hover { background: var(--sunken); color: var(--ink); }
+.ibtn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.ibtn svg { width: 18px; height: 18px; }
+
+/* ==========================================================================
+   Field labels
+   ========================================================================== */
+.fl {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  margin: 16px 0 7px; font-size: 13px; font-weight: 500; color: var(--ink-2);
+}
+.fl:first-of-type { margin-top: 0; }
+.fl .hint {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12px; font-weight: 400; color: var(--ink-3);
+}
+.fl .hint svg { width: 13px; height: 13px; }
+.fl-link {
+  appearance: none; border: 0; background: none; padding: 0;
+  color: var(--accent-text); font-size: 12px; font-weight: 500;
+}
+
+/* ==========================================================================
+   Inputs
+   ========================================================================== */
+.in {
+  width: 100%; height: var(--ctl-h); padding: 0 14px;
+  border: 1px solid transparent; border-radius: var(--r);
+  background: var(--panel); color: var(--ink); font-size: 14px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow var(--dur-1) var(--ease);
+}
+.in::placeholder { color: var(--placeholder); }
+.in:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.in:focus, .in:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent);
+}
+.in[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--bad), 0 0 0 4px var(--bad-soft); }
+/* an invalid field that is focused keeps the error edge and gains a focus halo */
+.in[aria-invalid="true"]:focus, .in[aria-invalid="true"]:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--bad), 0 0 0 4px color-mix(in oklab, var(--bad) 22%, transparent);
+}
+.in[disabled] { background: var(--sunken); color: var(--ink-4); box-shadow: inset 0 0 0 1px var(--line-2); }
+.in.mono { font-family: var(--f-mono); font-size: 13.5px; letter-spacing: -0.01em; }
+
+select.in { appearance: none; padding-right: 38px; cursor: pointer; background-image: none; }
+/* A select that is not wrapped in .select-wrap yet keeps a plain chevron, so it
+   never reads as a text field. The wrapper (B5) takes over as soon as it exists. */
+select.in:not(.select-wrap *) {
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%),
+    linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+.select-wrap { position: relative; display: block; }
+.select-wrap::after {
+  content: ""; position: absolute; right: 14px; top: 50%; width: 14px; height: 14px;
+  transform: translateY(-50%); background: var(--ink-3); pointer-events: none;
+  -webkit-mask: var(--ico-chev) center / contain no-repeat; mask: var(--ico-chev) center / contain no-repeat;
+  transition: transform var(--dur-2) var(--ease);
+}
+.select-wrap.is-open::after { transform: translateY(-50%) rotate(180deg); }
+
+/* ==========================================================================
+   Custom select — a button trigger plus a popover listbox, so the list is
+   styled, searchable and never clipped by a scroll container
+   ========================================================================== */
+.sel-trigger {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding-right: 38px; text-align: left; cursor: pointer; overflow: hidden;
+}
+.sel-trigger[disabled] { cursor: not-allowed; }
+.sel-trigger[aria-expanded="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent);
+}
+.sel-val { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sel-pop {
+  position: fixed; inset: auto; z-index: 60;
+  display: flex; flex-direction: column;
+  margin: 0; padding: 0; border: 0; max-width: none; max-height: 340px;
+  background: var(--panel); color: var(--ink); text-align: left;
+  border-radius: var(--r-lg); box-shadow: var(--shadow-float);
+  overflow: hidden;
+  animation: sel-pop-in var(--dur-2) var(--ease);
+}
+@keyframes sel-pop-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.sel-search { flex: none; padding: 8px 8px 0; }
+.sel-search .in { height: var(--ctl-h-sm); font-size: 13px; }
+.sel-list {
+  position: relative; flex: 0 1 auto; min-height: 0; margin: 0; padding: 6px;
+  list-style: none; overflow-y: auto; overscroll-behavior: contain;
+}
+.sel-list:focus { outline: none; }
+.sel-opt {
+  display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 10px;
+  border-radius: var(--r-sm); font-size: 13.5px; line-height: 1.35; color: var(--ink-2); cursor: pointer;
+}
+.sel-opt[data-active="true"] { background: var(--sunken); color: var(--ink); }
+.sel-opt[aria-selected="true"] { color: var(--ink); font-weight: 600; }
+.sel-opt[aria-selected="true"]::after {
+  content: ""; width: 14px; height: 14px; flex: none; background: var(--accent);
+  -webkit-mask: var(--ico-ok) center / contain no-repeat; mask: var(--ico-ok) center / contain no-repeat;
+}
+.sel-opt[aria-disabled="true"] { color: var(--ink-4); cursor: not-allowed; }
+.sel-opt-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel-list.is-mono .sel-opt { font-family: var(--f-mono); font-size: 13px; letter-spacing: -0.01em; }
+.sel-empty { padding: 16px 10px; font-size: 13px; color: var(--ink-3); text-align: center; }
+@media (pointer: coarse) { .sel-opt { min-height: 44px; } }
+
+.in-wrap { position: relative; }
+.in-wrap .in { padding-right: 48px; }
+.in-wrap .ibtn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
+
+.field-err {
+  display: flex; align-items: center; gap: 6px; margin: 5px 0 0;
+  font-size: 12px; color: var(--bad-text);
+}
+.field-err::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+  -webkit-mask: var(--ico-bad) center / contain no-repeat; mask: var(--ico-bad) center / contain no-repeat;
+}
+
+/* ==========================================================================
+   Segmented controls — one implementation for .nav, .mode-switch and .seg
+   ========================================================================== */
+.nav, .mode-switch, .seg {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+  background: var(--sunken); border-radius: var(--r-pill);
+  border: 1px solid transparent; box-shadow: inset 0 0 0 1px var(--line);
+}
+.nav button, .mode-switch button, .seg button {
+  appearance: none; border: 0; background: none;
+  height: calc(var(--ctl-h-sm) - 4px); padding: 0 16px;
+  border-radius: var(--r-pill);
+  font-size: 14px; font-weight: 500; color: var(--ink-2); white-space: nowrap;
+  transition: color var(--dur-1) var(--ease), background-color var(--dur-2) var(--ease);
+}
+.nav button:hover, .mode-switch button:hover, .seg button:hover { color: var(--ink); }
+.nav button[aria-current="page"], .mode-switch button[aria-pressed="true"], .seg button[aria-pressed="true"] {
+  background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-1);
+}
+.seg { display: flex; width: 100%; }
+.seg button {
+  flex: 1 1 0; min-width: 0; padding: 0 10px; font-size: 13px;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.seg.is-inline { display: inline-flex; width: auto; }
+.seg.is-inline button { flex: none; padding: 0 14px; }
+
+/* ==========================================================================
+   Choice chips — wrap instead of cramming a segmented bar
+   ========================================================================== */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button, .chip-btn {
+  appearance: none; border: 1px solid transparent; height: 32px; padding: 0 13px;
+  border-radius: var(--r-pill); background: var(--panel); color: var(--ink-2);
+  font-size: 13px; font-weight: 500; box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.chips button:hover, .chip-btn:hover { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.chips button[aria-pressed="true"], .chip-btn[aria-pressed="true"] {
+  background: var(--accent-soft); color: var(--accent-text); font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px var(--accent-line);
+}
+
+/* ==========================================================================
+   Switch
+   ========================================================================== */
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 16px; font-size: 13.5px; color: var(--ink);
+}
+.switch {
+  appearance: none; position: relative; flex: none; width: 42px; height: 26px; margin: 0;
+  border-radius: var(--r-pill); background: var(--line); cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease);
+}
+.switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: transform var(--dur-2) var(--ease-spring);
+}
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(16px); }
+.switch:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
+
+/* ==========================================================================
+   Checkboxes — style the native input, no new markup
+   ========================================================================== */
+.easy-check-inline input[type="checkbox"], .chk input[type="checkbox"] {
+  appearance: none; width: 16px; height: 16px; margin: 0; flex: none;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--panel);
+  display: inline-grid; place-items: center; cursor: pointer;
+}
+.easy-check-inline input[type="checkbox"]:checked, .chk input[type="checkbox"]:checked {
+  background: var(--accent); border-color: var(--accent);
+}
+.easy-check-inline input[type="checkbox"]:checked::after, .chk input[type="checkbox"]:checked::after {
+  content: ""; width: 12px; height: 12px; background: var(--accent-ink);
+  -webkit-mask: var(--ico-ok) center / contain no-repeat; mask: var(--ico-ok) center / contain no-repeat;
+}
+.easy-check-inline input[type="checkbox"]:focus-visible, .chk input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--focus-color); outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Disclosure
+   ========================================================================== */
+details.adv { margin-top: 14px; border-top: 1px dashed var(--line-2); }
+details.adv summary {
+  list-style: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 10px 2px; font-size: 13px; color: var(--ink-2); cursor: pointer;
+}
+details.adv summary::-webkit-details-marker { display: none; }
+details.adv summary::after {
+  content: ""; width: 16px; height: 16px; flex: none; background: var(--ink-3);
+  -webkit-mask: var(--ico-chev) center / contain no-repeat; mask: var(--ico-chev) center / contain no-repeat;
+  transition: transform var(--dur-2) var(--ease);
+}
+details.adv[open] summary::after { transform: rotate(180deg); }
+
+/* ==========================================================================
+   Badges, pills, status tags and the verdict stamp — icon + label, never
+   colour alone
+   ========================================================================== */
+.easy-pill, .badge, .tag {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 11px 0 9px;
+  border-radius: var(--r-pill);
+  background: var(--info-soft); color: var(--info-text);
+  font-size: 12.5px; font-weight: 600; white-space: nowrap;
+}
+.easy-pill::before, .badge::before, .stamp::before, .tag::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+  -webkit-mask: var(--ico-info) center / contain no-repeat; mask: var(--ico-info) center / contain no-repeat;
+}
+.easy-pill.is-ok, .badge.ok, .tag.ok {
+  background: var(--ok-soft); color: var(--ok-text); box-shadow: inset 0 0 0 1px var(--ok-line);
+}
+.easy-pill.is-warn, .badge.warn, .tag.warn {
+  background: var(--warn-soft); color: var(--warn-text); box-shadow: inset 0 0 0 1px var(--warn-line);
+}
+.easy-pill.is-bad, .badge.bad, .tag.bad {
+  background: var(--bad-soft); color: var(--bad-text); box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+.easy-pill.is-ok::before, .badge.ok::before, .stamp.ok::before, .tag.ok::before {
+  mask-image: var(--ico-ok); -webkit-mask-image: var(--ico-ok);
+}
+.easy-pill.is-warn::before, .badge.warn::before, .stamp.warn::before, .tag.warn::before {
+  mask-image: var(--ico-warn); -webkit-mask-image: var(--ico-warn);
+}
+.easy-pill.is-bad::before, .badge.bad::before, .stamp.bad::before, .tag.bad::before {
+  mask-image: var(--ico-bad); -webkit-mask-image: var(--ico-bad);
+}
+.easy-pill .n, .badge .n {
+  font: 650 12px/1 var(--f-sans); font-variant-numeric: tabular-nums;
+  padding-left: 7px; margin-left: 1px;
+  border-left: 1px solid color-mix(in oklab, currentColor 30%, transparent);
+}
+
+.stamp {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 14px 0 10px;
+  border-radius: var(--r-pill);
+  font-size: 15px; font-weight: 650;
+  background: var(--info-soft); color: var(--info-text);
+}
+.stamp::before { width: 18px; height: 18px; }
+.stamp .en { font: 600 11px/1 var(--f-sans); letter-spacing: 0.08em; opacity: 0.62; margin-left: 2px; }
+.stamp.ok { background: var(--ok-soft); color: var(--ok-text); box-shadow: inset 0 0 0 1px var(--ok-line); }
+.stamp.warn { background: var(--warn-soft); color: var(--warn-text); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.stamp.bad { background: var(--bad-soft); color: var(--bad-text); box-shadow: inset 0 0 0 1px var(--bad-line); }
+
+/* Verdict dot: a solid shape glyph (● ▲ ■), so the tone is never colour-only */
+.vdot {
+  width: 10px; height: 10px; flex: none; display: inline-block;
+  background: var(--ink-3);
+  -webkit-mask: var(--glyph-ok) center / contain no-repeat; mask: var(--glyph-ok) center / contain no-repeat;
+}
+.vdot.ok { background: var(--ok); }
+.vdot.warn {
+  background: var(--warn);
+  -webkit-mask-image: var(--glyph-warn); mask-image: var(--glyph-warn);
+}
+.vdot.bad {
+  background: var(--bad);
+  -webkit-mask-image: var(--glyph-bad); mask-image: var(--glyph-bad);
+}
+
+/* ==========================================================================
+   Swatch chip (swatch book, report cover)
+   ========================================================================== */
+.chip {
+  margin: 0; background: var(--panel);
+  border: 1px solid var(--line-2); border-radius: var(--r);
+}
+.chip .c {
+  aspect-ratio: 1 / 0.78;
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px);
+}
+.chip .c[data-hex] { background-image: none; }
+.chip .l { padding: 8px 9px 9px; border-top: 1px solid var(--line-2); }
+.chip .l b { display: block; font: 500 12px var(--f-mono); letter-spacing: 0.02em; color: var(--ink); }
+.chip .l span {
+  display: block; font-size: 11px; color: var(--ink-2); margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chip .l small { display: block; font: 400 10.5px var(--f-mono); color: var(--ink-3); margin-top: 1px; }
+
+/* ==========================================================================
+   Section headers
+   ========================================================================== */
+.sec { margin-top: 44px; }
+.sec-h {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 20px;
+  flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--line-2);
+}
+.sec-h h2, .sec-h h3 {
+  margin: 0; font-size: var(--fs-h2); line-height: var(--lh-h2); font-weight: var(--fw-h2);
+  display: flex; gap: 10px; align-items: baseline;
+}
+.sec-h h2 small, .sec-h h3 small { display: none; }   /* English micro-labels retire */
+.sec-h p { margin: 4px 0 0; color: var(--ink-3); font-size: var(--fs-small); max-width: 72ch; }
+
+/* ==========================================================================
+   Empty state — :not(.band) keeps the DNA band's hatched placeholder intact
+   ========================================================================== */
+.empty:not(.band) {
+  display: grid; justify-items: center; gap: 8px; padding: 28px 20px;
+  text-align: center; color: var(--ink-2);
+}
+.empty:not(.band) svg { width: 28px; height: 28px; color: var(--ink-4); }
+.empty:not(.band) b { font-size: 15px; font-weight: 600; color: var(--ink); }
+.empty:not(.band) p { font-size: 13.5px; line-height: 1.6; max-width: 46ch; }
+.empty:not(.band) .btn { margin-top: 6px; }
+
+/* ==========================================================================
+   Progress — the spectrum pinned to the full track width
+   ========================================================================== */
+.prog-track {
+  position: relative; height: 8px; border-radius: var(--r-pill);
+  background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line-2); overflow: hidden;
+}
+.prog-fill {
+  position: absolute; inset: 0 auto 0 0; border-radius: inherit;
+  background: var(--spectrum);
+  background-size: calc(100% * 100 / 44) 100%; background-position: left center;
+  background-repeat: no-repeat;
+  transition: width var(--dur-2) var(--ease-out);
+}
+.prog-fill::after {                       /* one sheen sweep; killed under reduced motion */
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.55), transparent) -40% 0 / 40% 100% no-repeat;
+  animation: mp-sheen 1.8s var(--ease-in-out) infinite;
+}
+@keyframes mp-sheen { to { background-position: 140% 0; } }
+
+/* ==========================================================================
+   Notices — neutral surface, tone edge, tone icon
+   ========================================================================== */
+.notice-bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 12px 12px 16px; margin-bottom: 20px;
+  border-radius: var(--r-lg);
+  background: var(--info-soft); color: var(--ink);
+  font-size: 13.5px; line-height: 1.6;
+  box-shadow: inset 0 0 0 1px var(--info-line);
+}
+.notice-bar::before {
+  content: ""; flex: none; align-self: flex-start; margin-top: 3px;
+  width: 16px; height: 16px; background: var(--ink-3);
+  -webkit-mask: var(--ico-info) center / contain no-repeat; mask: var(--ico-info) center / contain no-repeat;
+}
+.notice-bar > span { flex: 1; min-width: 0; }
+.notice-bar b { font-weight: 600; }
+.notice-bar .btn { flex: none; }
+.notice-bar.is-info { background: var(--info-soft); box-shadow: inset 0 0 0 1px var(--info-line); }
+.notice-bar.is-error { background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad-line); }
+.notice-bar.is-error::before {
+  background: var(--bad); -webkit-mask-image: var(--ico-bad); mask-image: var(--ico-bad);
+}
+.notice-bar.is-error b { color: var(--bad-text); }
+.notice-bar.is-warn { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.notice-bar.is-warn::before {
+  background: var(--warn); -webkit-mask-image: var(--ico-warn); mask-image: var(--ico-warn);
+}
+
+/* ==========================================================================
+   Touch targets (H1): every interactive target is at least 44 px on a coarse
+   pointer. .lm and .pill-filter belong to the library stylesheet.
+   ========================================================================== */
+@media (pointer: coarse) {
+  .seg button, .in-wrap .ibtn { min-height: 44px; }
+}

@@ -918,4 +918,90 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(jointRes.report.attributionConfirmed).toBe(false);
     expect(jointRes.report.headline).toContain("核心色板接近 anthropic/claude-fable-5.1");
   });
+
+  it("supports dual-profile CoT-low baselines, 3 new Dec 2026 models, and automatic CoT routing", async () => {
+    const lib = await loadReferenceLibrary();
+    expect(lib.modelCount).toBeGreaterThanOrEqual(203);
+    expect(lib.models.some((m) => m.id === "qwen/qwen4-35b-a3b")).toBe(true);
+    expect(lib.models.some((m) => m.id === "minimax/minimax-m4")).toBe(true);
+    expect(lib.models.some((m) => m.id === "z-ai/glm-5.4")).toBe(true);
+
+    const cotEnabledModels = lib.models.filter(
+      (m) => m.cotCells && Object.keys(m.cotCells).length >= 20
+    );
+    expect(cotEnabledModels.length).toBeGreaterThanOrEqual(120);
+
+    // Library summary must strip raw cotCells/cotImplicitCells while exposing metadata
+    const summaryRes = await getLibrary();
+    const v32Summary = summaryRes.models.find((m) => m.id === "deepseek/deepseek-v3.2");
+    expect(v32Summary).toBeDefined();
+    expect(v32Summary?.hasCotProfile).toBe(true);
+    expect(v32Summary?.cotCellCount).toBeGreaterThanOrEqual(40);
+    expect("cotCells" in (v32Summary ?? {})).toBe(false);
+    expect("cotImplicitCells" in (v32Summary ?? {})).toBe(false);
+
+    const v32 = lib.models.find((m) => m.id === "deepseek/deepseek-v3.2")!;
+    expect(v32.cotCells).toBeDefined();
+
+    const makeSamples = (
+      cells: Record<string, { rgb: [number, number, number][] }>,
+      withCot: boolean
+    ): ProbeSample[] => {
+      const out: ProbeSample[] = [];
+      for (const [ck, cell] of Object.entries(cells)) {
+        const [taskId, lang] = ck.split("|");
+        if (lang !== "en" && lang !== "zh") continue;
+        const format = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+        for (let r = 0; r < Math.min(3, cell.rgb.length); r++) {
+          const [rr, gg, bb] = cell.rgb[r];
+          const rawText =
+            format === "rgb_triplet"
+              ? `${rr},${gg},${bb}`
+              : `#${[rr, gg, bb].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+          const reasoning = withCot ? "First, let us choose a fitting color." : "";
+          out.push({
+            trial_key: `cot-test|${withCot ? "on" : "off"}|${ck}|r${r + 1}`,
+            task_id: taskId,
+            format,
+            lang,
+            temperature: 1.0,
+            rep: r + 1,
+            raw_text: rawText,
+            explicit_reasoning: reasoning,
+            usage: {
+              input_tokens: 75,
+              output_tokens: withCot ? 180 : 7,
+              reasoning_tokens: withCot ? 170 : 0,
+              cached_tokens: 0,
+            },
+            parsed: parseColorResponse(rawText, format, reasoning),
+          });
+        }
+      }
+      return out;
+    };
+
+    // 1. CoT-OFF query routes to standard baseline
+    const offRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "deepseek/deepseek-v3.2",
+      samples: makeSamples(v32.cells, false),
+      locale: "zh-CN",
+    });
+    expect(offRes.report.reasoningProfileUsed).toBe("standard");
+    expect(offRes.report.claimedModelResolved?.reasoningProfile).toBe("standard");
+    expect(offRes.report.verdict).toBe("match");
+
+    // 2. CoT-ON query routes automatically to cot_low baseline
+    const onRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "deepseek/deepseek-v3.2",
+      samples: makeSamples(v32.cotCells!, true),
+      locale: "zh-CN",
+    });
+    expect(onRes.report.reasoningProfileUsed).toBe("cot_low");
+    expect(onRes.report.claimedModelResolved?.reasoningProfile).toBe("cot_low");
+    expect(onRes.report.verdict).toBe("match");
+    expect(onRes.report.topCandidate?.modelId).toBe("deepseek/deepseek-v3.2");
+  });
 });

@@ -5,9 +5,11 @@ import type {
   Locale,
   ProbePreset,
   ProbeSample,
+  PromptsBatteryData,
   TransportMode,
 } from "../../core/types.js";
 import {
+  getPrompts,
   reanalyzeCompare,
   reanalyzeVerify,
   runAuditStream,
@@ -31,6 +33,7 @@ import {
   MAX_EASY_BATCH_MODELS,
   buildEasyAuditPlan,
   buildEasyComparePlan,
+  buildEasySiteExportPayload,
   estimatePresetCalls,
   evaluateSuspicionChecklist,
   synthesizeModelOutcome,
@@ -90,6 +93,184 @@ function extractSwatchesFromSamples(samples: readonly ProbeSample[]): string[] {
     )
     .filter((h): h is string => Boolean(h));
 }
+
+/* The brand spectrum appears in exactly five places app-wide; three of them
+   are here (hero illustration, eyebrow dot, headline brackets — the brackets
+   carry spectrum colour in zh-CN only, the English quotes are just bold). */
+
+/* The headline's quoted word is emphasised through its brackets, never through
+   the word itself. The tuple in webI18n keeps the brackets as part of the copy;
+   we only split them out here so they can be styled on their own. */
+const MARK_OPEN = new Set(["「", "“", "『", "《", "〈", "（", "(", "【", "[", "‘", "'", '"']);
+const MARK_CLOSE = new Set(["」", "”", "』", "》", "〉", "）", ")", "】", "]", "’", "'", '"']);
+
+function splitMarks(text: string): [string, string, string] {
+  let start = 0;
+  let end = text.length;
+  while (start < end && MARK_OPEN.has(text[start])) start += 1;
+  while (end > start && MARK_CLOSE.has(text[end - 1])) end -= 1;
+  return [text.slice(0, start), text.slice(start, end), text.slice(end)];
+}
+const EasyHero: React.FC<{
+  strings: WebStrings;
+  locale: Locale;
+  libraryCount: number;
+}> = ({ strings, locale, libraryCount }) => {
+  const hero = strings.easy.hero;
+  const [markOpen, markWord, markClose] = splitMarks(hero.title[1]);
+  return (
+    <section className="easy-hero">
+      <div className="easy-hero-copy">
+        <p className="easy-eyebrow">
+          <i className="spec-dot" aria-hidden="true" />
+          {hero.eyebrow}
+        </p>
+        <h1>
+          {hero.title[0]}
+          {locale === "zh-CN" ? null : " "}
+          <br />
+          {markOpen ? <span className="spec-mark spec-mark--open">{markOpen}</span> : null}
+          {markWord}
+          {markClose ? <span className="spec-mark spec-mark--close">{markClose}</span> : null}
+          {hero.title[2]}
+        </h1>
+        <p className="easy-hero-sub">{hero.sub}</p>
+        <ul className="easy-hero-facts">
+          <li>{hero.factKey}</li>
+          <li>{hero.factLocal}</li>
+          <li>{hero.factLibrary(String(libraryCount))}</li>
+        </ul>
+      </div>
+
+      <div className="easy-hero-art" aria-hidden="true">
+        <svg className="prism-art" viewBox="0 0 520 236" preserveAspectRatio="xMidYMid meet">
+          <defs>
+            <linearGradient id="ehFan" gradientUnits="userSpaceOnUse" x1="0" y1="14" x2="0" y2="232">
+              <stop offset="0" style={{ stopColor: "var(--spec-1)" }} />
+              <stop offset=".18" style={{ stopColor: "var(--spec-2)" }} />
+              <stop offset=".34" style={{ stopColor: "var(--spec-3)" }} />
+              <stop offset=".52" style={{ stopColor: "var(--spec-4)" }} />
+              <stop offset=".68" style={{ stopColor: "var(--spec-5)" }} />
+              <stop offset=".84" style={{ stopColor: "var(--spec-6)" }} />
+              <stop offset="1" style={{ stopColor: "var(--spec-7)" }} />
+            </linearGradient>
+            <linearGradient id="ehFacet" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="0" y2="196">
+              <stop offset="0" style={{ stopColor: "var(--spec-1)" }} />
+              <stop offset=".22" style={{ stopColor: "var(--spec-2)" }} />
+              <stop offset=".4" style={{ stopColor: "var(--spec-3)" }} />
+              <stop offset=".58" style={{ stopColor: "var(--spec-4)" }} />
+              <stop offset=".74" style={{ stopColor: "var(--spec-5)" }} />
+              <stop offset=".88" style={{ stopColor: "var(--spec-6)" }} />
+              <stop offset="1" style={{ stopColor: "var(--spec-7)" }} />
+            </linearGradient>
+            <linearGradient id="ehIn" gradientUnits="userSpaceOnUse" x1="0" y1="96" x2="0" y2="127">
+              <stop offset="0" style={{ stopColor: "var(--spec-1)" }} />
+              <stop offset=".25" style={{ stopColor: "var(--spec-3)" }} />
+              <stop offset=".55" style={{ stopColor: "var(--spec-4)" }} />
+              <stop offset=".8" style={{ stopColor: "var(--spec-6)" }} />
+              <stop offset="1" style={{ stopColor: "var(--spec-7)" }} />
+            </linearGradient>
+            <linearGradient id="ehFade" gradientUnits="userSpaceOnUse" x1="300" y1="0" x2="520" y2="0">
+              <stop offset="0" stopColor="#fff" stopOpacity="1" />
+              <stop offset=".3" stopColor="#fff" stopOpacity=".9" />
+              <stop offset=".55" stopColor="#fff" stopOpacity=".55" />
+              <stop offset=".74" stopColor="#fff" stopOpacity=".22" />
+              <stop offset=".88" stopColor="#fff" stopOpacity=".05" />
+              <stop offset=".96" stopColor="#fff" stopOpacity="0" />
+            </linearGradient>
+            <mask id="ehMask" maskUnits="userSpaceOnUse" x="0" y="0" width="520" height="236">
+              <rect width="520" height="236" fill="url(#ehFade)" />
+            </mask>
+            <linearGradient id="ehBody" x1="0" y1="0" x2=".85" y2="1">
+              <stop offset="0" style={{ stopColor: "var(--prism-a)" }} />
+              <stop offset="1" style={{ stopColor: "var(--prism-b)" }} />
+            </linearGradient>
+            <radialGradient id="ehFloor" cx="0.5" cy="0.5" r="0.5">
+              <stop offset="0" style={{ stopColor: "var(--prism-shadow)", stopOpacity: 1 }} />
+              <stop offset="1" style={{ stopColor: "var(--prism-shadow)", stopOpacity: 0 }} />
+            </radialGradient>
+            <linearGradient id="ehBeam" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="208" y2="0">
+              <stop offset="0" style={{ stopColor: "var(--beam-core)", stopOpacity: 0 }} />
+              <stop offset=".35" style={{ stopColor: "var(--beam-core)", stopOpacity: 1 }} />
+            </linearGradient>
+            <linearGradient id="ehHalo" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="208" y2="0">
+              <stop offset="0" style={{ stopColor: "var(--beam-halo)", stopOpacity: 0 }} />
+              <stop offset=".4" style={{ stopColor: "var(--beam-halo)", stopOpacity: 1 }} />
+            </linearGradient>
+          </defs>
+          {/* soft glow behind the fan: brand art only, never near a swatch */}
+          <path d="M304 100 L500 44 L500 206 L318 124 Z" fill="url(#ehFan)" opacity=".2" />
+          <path
+            d="M299.5 95.2 L520 14 L520 232 L316 126.6 Z"
+            fill="url(#ehFan)"
+            mask="url(#ehMask)"
+            opacity=".92"
+          />
+          <ellipse cx="262" cy="204" rx="112" ry="10" fill="url(#ehFloor)" />
+          <path
+            d="M0 151 L208.4 126.6"
+            stroke="url(#ehHalo)"
+            strokeWidth="10"
+            strokeLinecap="round"
+            opacity=".55"
+          />
+          <path d="M0 151 L208.4 126.6" stroke="url(#ehBeam)" strokeWidth="2.6" strokeLinecap="round" />
+          <path d="M262 22 L172 196 L286 196 Z" fill="url(#ehBody)" />
+          <path d="M262 22 L286 196 L352 196 Z" style={{ fill: "var(--prism-c)" }} />
+          <path
+            d="M262 22 L286 196 L352 196 Z"
+            fill="url(#ehFacet)"
+            style={{ opacity: "var(--prism-facet-o)" }}
+          />
+          <path d="M208.4 126.6 L299.5 95.2 L316 126.6 Z" fill="url(#ehIn)" opacity=".85" />
+          <path
+            d="M262 22 L352 196 L172 196 Z"
+            fill="none"
+            style={{ stroke: "var(--prism-edge)" }}
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M262 24 L285.6 194"
+            style={{ stroke: "var(--prism-hi)" }}
+            strokeWidth="1.3"
+            strokeLinecap="round"
+            opacity=".85"
+          />
+          <path
+            d="M258.6 30 L178.6 190.5"
+            style={{ stroke: "var(--prism-hi)" }}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            opacity=".9"
+          />
+        </svg>
+        <div className="art-cap l">
+          <b>{locale === "zh-CN" ? "接口的回答" : "Endpoint answers"}</b>
+          {locale === "zh-CN" ? "看起来都一样" : "all look alike"}
+        </div>
+        <div className="art-cap r">
+          <b>{locale === "zh-CN" ? "折射后的光谱" : "Refracted spectrum"}</b>
+          {locale === "zh-CN" ? "每个模型都不同" : "every model differs"}
+        </div>
+      </div>
+    </section>
+  );
+};
+
+const EasyColophon: React.FC<{ strings: WebStrings }> = ({ strings }) => (
+  <footer className="colophon">
+    <span className="colophon-brand">
+      <span className="mp-logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32">
+          <use href="#mp-mark" />
+        </svg>
+      </span>
+    </span>
+    <span>{strings.common.colophon}</span>
+    <span className="mono">rgb100_v1</span>
+  </footer>
+);
 
 export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   libraryModels,
@@ -155,6 +336,26 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   const [compareOutcome, setCompareOutcome] = useState<EasyCompareOutcome | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+
+  // The report's Color DNA strip needs the prompt battery. App.tsx does not
+  // pass it to Easy Mode, so fetch it here, lazily, only once a report exists.
+  const [prompts, setPrompts] = useState<PromptsBatteryData | null>(null);
+  useEffect(() => {
+    if (step !== 4 || prompts) return;
+    let cancelled = false;
+    void getPrompts()
+      .then((res) => {
+        if (!cancelled) setPrompts(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [step, prompts]);
+
+  // Running ledger: the models queued for the sweep currently in flight.
+  const [plannedIds, setPlannedIds] = useState<string[] | null>(null);
+  const [plannedCalls, setPlannedCalls] = useState<Record<string, number>>({});
 
   useEffect(() => {
     return () => {
@@ -639,6 +840,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         model: endpointB.model.trim() || endpointA.model.trim(),
       };
       setProgressTotal(comparePlan.totalEstimatedCalls);
+      setPlannedIds(null);
 
       let stdRes: CompareResultPayload | undefined;
       let stlRes: CompareResultPayload | undefined;
@@ -730,6 +932,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     // Sequential multi-model sweep
     const plans = auditPlan.models;
     setProgressTotal(auditPlan.totalEstimatedCalls);
+    setPlannedIds(plans.map((p) => p.requestModelId));
+    setPlannedCalls(Object.fromEntries(plans.map((p) => [p.requestModelId, p.estimatedCalls])));
     const completedOffsetRef = { value: 0 };
 
     try {
@@ -768,6 +972,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     setAborted(false);
     setProgressCurrent(0);
     setProgressTotal(existing.plan.estimatedCalls);
+    setPlannedIds(null);
     const offsetRef = { value: 0 };
     try {
       const refreshed = await executeSingleModelPlan(
@@ -815,6 +1020,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     setCompareOutcome(null);
     setProgressCurrent(0);
     setProgressTotal(plan.estimatedCalls);
+    setPlannedIds(null);
     setProgressText(
       strings.easy.runningQueueProgress(1, 1, plan.requestModelId, strings.easy.roundStandardLabel)
     );
@@ -880,21 +1086,16 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   };
 
   const handleExportSiteJson = () => {
-    downloadSanitizedReport(`hueprint-site-audit-${Date.now()}.json`, {
-      exportedAt: new Date().toISOString(),
-      scenario: isDemoReplay ? "demo_replay" : scenario,
-      suspicions: activeSuspicions,
-      evaluation,
-      outcomes: modelOutcomes.map((m) => ({
-        requestModelId: m.requestModelId,
-        status: m.status,
-        headline: m.headline,
-        explanation: m.explanation,
-        standardReport: m.standardResult?.report,
-        stealthReport: m.stealthResult?.report,
-      })),
-      ...(compareOutcome ? { compareOutcome } : {}),
-    });
+    downloadSanitizedReport(
+      `hueprint-site-audit-${Date.now()}.json`,
+      buildEasySiteExportPayload({
+        scenario: isDemoReplay ? "demo_replay" : scenario,
+        suspicions: activeSuspicions,
+        evaluation,
+        modelOutcomes,
+        compareOutcome,
+      })
+    );
   };
 
   const stepItems: readonly { num: 1 | 2 | 3 | 4; label: string }[] = [
@@ -906,6 +1107,14 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
 
   return (
     <div className="easy-wrap">
+      {step === 1 && (
+        <EasyHero
+          strings={strings}
+          locale={locale}
+          libraryCount={libraryModels.length}
+        />
+      )}
+
       <nav className="easy-stepper" aria-label={strings.uiMode.easy}>
         {stepItems.map((it) => {
           const isCurrent = step === it.num;
@@ -1021,6 +1230,10 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           compareOutcome={compareOutcome}
           evaluation={evaluation}
           strings={strings}
+          prompts={prompts}
+          plannedModelIds={plannedIds ?? undefined}
+          plannedCallsById={plannedCalls}
+          onBack={() => setStep(isDemoReplay ? 1 : 3)}
           onAbort={() => {
             abortRef.current?.abort();
             setAborted(true);
@@ -1070,6 +1283,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           }}
         />
       )}
+
+      <EasyColophon strings={strings} />
     </div>
   );
 };

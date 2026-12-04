@@ -19,12 +19,19 @@ import {
   EnrollBaselineDialog,
   LibraryInspectorDialog,
   SettingsDialog,
+  WhatsNewDialog,
 } from "./components/Dialogs.js";
 import { EasyWizardView } from "./components/EasyWizardView.js";
 import { Header } from "./components/Header.js";
 import { LibraryView } from "./components/LibraryView.js";
 import type { EasyInjectedAudit, EasyInjectedCompare } from "./easy/types.js";
 import { getWebStrings } from "./i18n/webI18n.js";
+import {
+  APP_VERSION,
+  markVersionSeen,
+  readSeenVersion,
+  shouldShowReleaseNotes,
+} from "./releaseNotes.js";
 import type {
   AppTab,
   ColorbarPreference,
@@ -115,6 +122,9 @@ export const App: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState<boolean>(() =>
+    shouldShowReleaseNotes(readSeenVersion(), APP_VERSION)
+  );
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [inspectedModel, setInspectedModel] = useState<ReferenceModel | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
@@ -251,8 +261,8 @@ export const App: React.FC = () => {
     document.documentElement.lang = locale;
     document.title =
       locale === "zh-CN"
-        ? "影色舞 HuePrint — 基于色彩偏好的模型一致性检测工具"
-        : "HuePrint — Color-Preference Model Consistency Detection Tool";
+        ? "棱镜 ModelPrism — 基于色彩偏好的模型一致性检测工具"
+        : "ModelPrism — Color-Preference Model Consistency Detection Tool";
   }, [locale]);
 
   useEffect(() => {
@@ -353,6 +363,42 @@ export const App: React.FC = () => {
   return (
     <>
       <svg width="0" height="0" className="sr-only" aria-hidden="true">
+        <symbol id="mp-mark" viewBox="0 0 32 32">
+          <defs>
+            {/* The glass facet is fixed hex, like the favicon: url(#mpGlass) inside a
+                <use> shadow tree resolves to this original gradient, so a token
+                override on .mp-logo could never reach it, and the light-theme
+                --logo-facet-1/2 (graphite on a graphite tile) does not match the
+                approved mark. Raw hex is allowed in the logo SVG (spec A1). */}
+            <linearGradient id="mpGlass" x1="0" y1="0" x2=".62" y2="1">
+              <stop offset="0" stopColor="#FFFFFF" />
+              <stop offset="1" stopColor="#C9CCD5" />
+            </linearGradient>
+            <linearGradient id="mpSpec" x1="0" y1="0" x2="0" y2="1">
+              <stop offset=".08" stopColor="#FF4F6D" />
+              <stop offset=".24" stopColor="#FF9A3D" />
+              <stop offset=".4" stopColor="#FFD84A" />
+              <stop offset=".56" stopColor="#3FD68D" />
+              <stop offset=".72" stopColor="#36B8F2" />
+              <stop offset=".86" stopColor="#5B6CFF" />
+              <stop offset="1" stopColor="#9A5BFF" />
+            </linearGradient>
+            <mask id="mpTri" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+              <path
+                d="M16 4.4 28.4 26.2H3.6z"
+                fill="#fff"
+                stroke="#fff"
+                strokeWidth="3"
+                strokeLinejoin="round"
+              />
+            </mask>
+          </defs>
+          <g mask="url(#mpTri)">
+            <path d="M16 0 0 30h20.5z" fill="url(#mpGlass)" />
+            <path d="M16 0 20.5 30H32V0z" fill="url(#mpSpec)" />
+            <path d="M16 2.6 20.3 28" style={{ stroke: "var(--logo-seam)" }} strokeWidth=".8" />
+          </g>
+        </symbol>
         <symbol id="reg" viewBox="0 0 18 18">
           <circle cx="9" cy="9" r="5" fill="none" stroke="currentColor" strokeWidth="1" />
           <path d="M9 0v18M0 9h18" stroke="currentColor" strokeWidth="1" />
@@ -380,7 +426,7 @@ export const App: React.FC = () => {
 
       <main className="app-main">
         {loadError && (
-          <div style={{ padding: "16px 24px 0" }}>
+          <div className="app-notice-wrap">
             <div className="notice-bar is-error" role="alert">
               <span>
                 {strings.common.errorPrefix}
@@ -471,17 +517,16 @@ export const App: React.FC = () => {
       <div
         className={`tip ${loupe ? "on" : ""}`}
         role="tooltip"
+        aria-hidden={loupe ? undefined : true}
         style={loupe ? { left: `${loupe.x}px`, top: `${loupe.y}px` } : undefined}
       >
         {loupe && (
           <>
             <i style={{ backgroundColor: /^#[0-9A-Fa-f]{6}$/.test(loupe.hex) ? loupe.hex : "#808080" }} />
-            <div>
+            <div className="tip-t">
               <b>{loupe.hex}</b>
-              <span>
-                {loupe.rgb100Text}
-                {loupe.extra ? `  ${loupe.extra}` : ""}
-              </span>
+              <span>{loupe.rgb100Text}</span>
+              {loupe.extra && <em>{loupe.extra}</em>}
             </div>
           </>
         )}
@@ -506,6 +551,20 @@ export const App: React.FC = () => {
         onColorbarPrefChange={setColorbarPref}
         customBaselineCount={customBaselineCount}
         onClearCustomBaselines={handleClearCustomBaselines}
+        onOpenWhatsNew={() => {
+          setSettingsOpen(false);
+          setWhatsNewOpen(true);
+        }}
+        strings={strings}
+      />
+
+      <WhatsNewDialog
+        open={whatsNewOpen}
+        onClose={() => {
+          markVersionSeen(APP_VERSION);
+          setWhatsNewOpen(false);
+        }}
+        locale={locale}
         strings={strings}
       />
 

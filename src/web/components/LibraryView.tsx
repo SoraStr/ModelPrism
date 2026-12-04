@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import type { Locale } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { LibraryModelSummary } from "../types.js";
+import { Select } from "./Select.js";
 
 interface LibraryViewProps {
   models: readonly LibraryModelSummary[];
@@ -232,15 +233,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     <div className="canvas-wide">
       <div className="lib-top">
         <div>
-          <h1>
-            {locale === "zh-CN" ? "指纹库" : "Fingerprint Library"}
-            <small>{countLabel} MODELS</small>
-          </h1>
-          <p>
-            {locale === "zh-CN"
-              ? "每行左侧 6 色为该模型的代表签名色（核心探针众数色），◇ 表示包含隐式 CSS/JSON 基线。点击任意一行查看三维点云与探针明细。"
-              : "Left 6 swatches show each model's modal signature colors; ◇ indicates Stealth CSS/JSON baseline coverage. Click any row to inspect."}
-          </p>
+          <h1>{strings.library.heroTitle(countLabel)}</h1>
+          <p>{strings.library.heroDesc}</p>
         </div>
 
         <div className="lib-controls">
@@ -256,7 +250,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <button
             type="button"
             className="btn"
-            style={{ height: "36px" }}
             aria-pressed={stealthOnly}
             onClick={() => setStealthOnly((v) => !v)}
           >
@@ -264,28 +257,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <small>{stealthCount}</small>
           </button>
 
-          <select
-            className="in"
-            style={{ width: "auto" }}
+          <Select
             value={sortBy}
-            aria-label={strings.library.sortLabel}
-            onChange={(e) => setSortBy(e.target.value as SortKey)}
-          >
-            <option value="name">
-              {strings.library.sortLabel}: {strings.library.sortName}
-            </option>
-            <option value="cells">
-              {strings.library.sortLabel}: {strings.library.sortCells}
-            </option>
-            <option value="points">
-              {strings.library.sortLabel}: {strings.library.sortPoints}
-            </option>
-          </select>
+            ariaLabel={strings.library.sortLabel}
+            onChange={(v) => setSortBy(v as SortKey)}
+            options={[
+              { value: "name", label: strings.library.sortLabel + ": " + strings.library.sortName },
+              { value: "cells", label: strings.library.sortLabel + ": " + strings.library.sortCells },
+              { value: "points", label: strings.library.sortLabel + ": " + strings.library.sortPoints },
+            ]}
+            searchLabel={strings.common.selectSearchPlaceholder}
+            emptyLabel={strings.common.selectNoMatch}
+          />
 
           <button
             type="button"
             className="btn primary"
-            style={{ height: "36px" }}
             onClick={onOpenEnroll}
           >
             {strings.library.enrollBtn}
@@ -293,7 +280,44 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       </div>
 
-      <div className="lib-pills" role="group" aria-label="Vendor filter">
+      <ul className="lib-legend">
+        <li>
+          <span className="sig" aria-hidden="true">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <i key={i} style={{ backgroundColor: "var(--hatch)" }} />
+            ))}
+          </span>
+          {strings.library.legendSwatches}
+        </li>
+        <li>
+          <span className="n">12c  480p</span>
+          {strings.library.legendCounts}
+        </li>
+        <li>
+          <span className="imp" aria-hidden="true">
+            ◇
+          </span>
+          {strings.library.canaryBadge}
+        </li>
+        <li>
+          <span className="imp" aria-hidden="true">
+            ✦
+          </span>
+          {locale === "zh-CN" ? "双基线（Standard + CoT）" : "Dual baseline (Standard + CoT)"}
+        </li>
+        <li>
+          <span className="imp" aria-hidden="true">
+            ◆
+          </span>
+          {strings.library.customBadge}
+        </li>
+      </ul>
+
+      <div
+        className="lib-pills"
+        role="group"
+        aria-label={locale === "zh-CN" ? "厂商筛选" : "Vendor filter"}
+      >
         {vendorPills.map((p) => (
           <button
             key={p.id}
@@ -308,7 +332,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </div>
 
       {groupedVendors.length === 0 ? (
-        <p className="idle-note">{strings.library.emptyState}</p>
+        <div className="idle-note lib-empty">
+          <p>{strings.library.emptyState}</p>
+          {(search.trim() !== "" || vendor !== "all" || stealthOnly) && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setSearch("");
+                setVendor("all");
+                setStealthOnly(false);
+              }}
+            >
+              {strings.library.resetFilters}
+            </button>
+          )}
+        </div>
       ) : (
         groupedVendors.map((grp) => (
           <section key={grp.vendorKey} className="vg">
@@ -327,6 +366,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     key={m.id}
                     type="button"
                     className="lm"
+                    data-model-id={m.id}
                     onClick={() => onSelectModel(m.id)}
                   >
                     <span className="sig" aria-hidden="true">
@@ -360,6 +400,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           ◇
                         </span>
                       )}
+                      {m.hasCotProfile && (
+                        <span
+                          className="imp"
+                          title={
+                            locale === "zh-CN"
+                              ? "含 CoT 思考双基线"
+                              : "Includes CoT dual baseline"
+                          }
+                        >
+                          ✦
+                        </span>
+                      )}
                       {m.isCustom && (
                         <span
                           className="imp"
@@ -376,6 +428,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </section>
         ))
       )}
+
+      <footer className="colophon">
+        <span className="colophon-brand">
+          <span className="mp-logo" aria-hidden="true">
+            <svg viewBox="0 0 32 32">
+              <use href="#mp-mark" />
+            </svg>
+          </span>
+        </span>
+        <span>{strings.common.colophon}</span>
+        <span className="mono">rgb100_v1</span>
+      </footer>
     </div>
   );
 };

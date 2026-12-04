@@ -37,16 +37,12 @@ export const Header: React.FC<HeaderProps> = ({
     { id: "library", index: "03", label: strings.tabs.library },
   ];
 
-  // Press color bar: 16-step Ansel Adams Zone-System achromatic wedge when idle,
-  // or hue-sorted measured colors when active data is present.
+  // Press color bar: hue-sorted measured colors when active data is present.
+  // Idle returns an empty palette — the bar then renders 16 styleless cells and
+  // .colorbar.is-idle paints them with two neutral greys (never data).
   const barPalette = useMemo(() => {
     const clean = (stampColors ?? []).filter(Boolean);
-    if (clean.length === 0) {
-      return Array.from(
-        { length: BAR_CELLS },
-        (_, i) => `oklch(${(0.12 + (i / (BAR_CELLS - 1)) * 0.84).toFixed(3)} 0 0)`
-      );
-    }
+    if (clean.length === 0) return [];
     const sorted = [...new Set(clean.map((h) => h.toUpperCase()))].sort(
       (a, b) => hexHue(a) - hexHue(b)
     );
@@ -56,32 +52,27 @@ export const Header: React.FC<HeaderProps> = ({
     );
   }, [stampColors]);
 
+  const barIdle = barPalette.length === 0;
+
   return (
     <>
-      <div className="colorbar" aria-hidden="true">
-        {barPalette.map((color, idx) => (
-          <i key={idx} style={{ backgroundColor: safeCssHex(color) }} />
-        ))}
+      <div className={barIdle ? "colorbar is-idle" : "colorbar"} aria-hidden="true">
+        {barIdle
+          ? Array.from({ length: BAR_CELLS }, (_, idx) => <i key={idx} />)
+          : barPalette.map((color, idx) => (
+              <i key={idx} style={{ backgroundColor: safeCssHex(color) }} />
+            ))}
       </div>
 
       <header className={uiMode === "easy" ? "top is-easy" : "top"}>
         <div className="brand" title={strings.brandSubtitle}>
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
-            <circle cx="10" cy="10" r="2.2" fill="currentColor" />
-            <path d="M10 0v20M0 10h20" stroke="currentColor" strokeWidth="1" />
-          </svg>
-          {locale === "zh-CN" ? (
-            <>
-              <b>影色舞</b>
-              <span>HuePrint</span>
-            </>
-          ) : (
-            <>
-              <b>HuePrint</b>
-              <span>Color Proof</span>
-            </>
-          )}
+          <span className="mp-logo" aria-hidden="true">
+            <svg viewBox="0 0 32 32">
+              <use href="#mp-mark" />
+            </svg>
+          </span>
+          <b>ModelPrism</b>
+          {locale === "zh-CN" && <span>棱镜</span>}
         </div>
 
         {uiMode === "expert" && (
@@ -121,11 +112,11 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {uiMode === "expert" && <span className="proto">PROTOCOL rgb100_v1</span>}
+          {uiMode === "expert" && <span className="proto">rgb100_v1</span>}
 
           <button
             type="button"
-            className="ibtn"
+            className="ibtn is-desk"
             onClick={onToggleLocale}
             aria-label={locale === "zh-CN" ? "Switch to English" : "切换为简体中文"}
             title={locale === "zh-CN" ? "Switch to English" : "切换为简体中文"}
@@ -135,10 +126,10 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             type="button"
-            className="ibtn"
+            className="ibtn is-desk"
             onClick={onQuickToggleTheme}
-            aria-label={locale === "zh-CN" ? "切换暗房与样张纸主题" : "Toggle Darkroom / Proof Paper theme"}
-            title={locale === "zh-CN" ? "切换暗房 / 样张纸" : "Toggle Darkroom / Proof Paper"}
+            aria-label={locale === "zh-CN" ? "切换深色与浅色主题" : "Toggle dark / light theme"}
+            title={locale === "zh-CN" ? "切换深色 / 浅色" : "Toggle dark / light"}
           >
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
               <circle cx="8" cy="8" r="6" />

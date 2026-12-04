@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import type { Locale } from "../../core/types.js";
+import React, { useMemo, useState } from "react";
+import type { Locale, PromptsBatteryData } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { AuditResultPayload, CompareResultPayload } from "../types.js";
 import type {
@@ -10,7 +10,11 @@ import type {
   SuspicionCheckStatus,
   SuspicionEvaluation,
 } from "../easy/types.js";
+import { safeCssHex } from "../utils/color.js";
+import { ColorDnaStrip } from "./ColorDnaStrip.js";
 import { MatchRanking } from "./MatchRanking.js";
+
+type Tone = "ok" | "warn" | "bad" | "info";
 
 function statusTone(status: EasyModelStatus): "ok" | "warn" | "bad" {
   switch (status) {
@@ -24,10 +28,81 @@ function statusTone(status: EasyModelStatus): "ok" | "warn" | "bad" {
   }
 }
 
-function checkTone(status: SuspicionCheckStatus): "ok" | "warn" | "bad" {
-  if (status === "clear" || status === "note") return "ok";
+/** 提示说明 is a scope note, not a pass: it must not borrow the ok tone. */
+function checkTone(status: SuspicionCheckStatus): Tone {
+  if (status === "clear") return "ok";
+  // 能力说明 and 无法判断 are both neutral: neither is a pass nor a finding.
+  if (status === "note" || status === "inconclusive") return "info";
   if (status === "signal") return "warn";
   return "bad";
+}
+
+/** worst first, for the cover index */
+const STATUS_SEVERITY: Record<EasyModelStatus, number> = {
+  mismatch_confirmed: 0,
+  mismatch_unattributed: 1,
+  suspected_anti_probe: 2,
+  failed: 3,
+  base_match_with_prompt_offset: 4,
+  blind_completed: 5,
+  verified_match: 6,
+};
+
+function primaryPayloadOf(outcome: EasyModelOutcome): AuditResultPayload | undefined {
+  const stdRep = outcome.standardResult?.report;
+  const stlRep = outcome.stealthResult?.report;
+  const hasLargeInj = [...(stdRep?.anomalies ?? []), ...(stlRep?.anomalies ?? [])].some(
+    (a) => a.code === "injected_system_prompt"
+  );
+  if (
+    outcome.status === "base_match_with_prompt_offset" ||
+    outcome.status === "suspected_anti_probe"
+  ) {
+    return outcome.stealthResult ?? outcome.standardResult;
+  }
+  return (
+    (!hasLargeInj && outcome.jointResult) ||
+    (hasLargeInj
+      ? outcome.stealthResult ?? outcome.standardResult
+      : outcome.standardResult ?? outcome.stealthResult)
+  );
+}
+
+function scoreOf(outcome: EasyModelOutcome): number | null {
+  const payload = primaryPayloadOf(outcome);
+  return payload ? payload.report.matchScore : null;
+}
+
+function splitModelId(id: string): { vendor: string; shortName: string } {
+  const parts = id.split("/");
+  return parts.length > 1
+    ? { vendor: parts[0], shortName: parts.slice(1).join("/") }
+    : { vendor: "", shortName: id };
+}
+
+function SignatureRow(props: {
+  label: string;
+  idText: string;
+  swatches: readonly string[];
+  tipText: string;
+}) {
+  if (props.swatches.length === 0) return null;
+  return (
+    <div className="sig-row">
+      <span className="sig-k">{props.label}</span>
+      <span className="sig" aria-hidden="true">
+        {props.swatches.map((hx) => (
+          <i
+            key={hx}
+            style={{ backgroundColor: safeCssHex(hx) }}
+            data-hex={hx}
+            data-tip={props.tipText}
+          />
+        ))}
+      </span>
+      <code className="sig-id">{props.idText}</code>
+    </div>
+  );
 }
 
 interface EasyReportViewProps {
@@ -43,6 +118,11 @@ interface EasyReportViewProps {
   compareOutcome: EasyCompareOutcome | null;
   evaluation: SuspicionEvaluation;
   strings: WebStrings;
+  prompts: PromptsBatteryData | null;
+  /** every model queued for this run; when absent the running ledger is not rendered */
+  plannedModelIds?: readonly string[];
+  /** estimated calls per planned model, used only by the running ledger */
+  plannedCallsById?: Readonly<Record<string, number>>;
   onAbort: () => void;
   onRetryModel: (modelId: string) => void;
   onInspectModel: (id: string) => void;
@@ -50,6 +130,7 @@ interface EasyReportViewProps {
   onOpenCompareInExpert: (payload: CompareResultPayload, round: "standard" | "stealth") => void;
   onExportJson: () => void;
   onRestart: () => void;
+  onBack?: () => void;
 }
 
 export const EasyReportView: React.FC<EasyReportViewProps> = ({
@@ -65,6 +146,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   compareOutcome,
   evaluation,
   strings,
+  prompts,
+  plannedModelIds,
+  plannedCallsById,
   onAbort,
   onRetryModel,
   onInspectModel,
@@ -72,8 +156,10 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   onOpenCompareInExpert,
   onExportJson,
   onRestart,
+  onBack,
 }) => {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [selectedCell, setSelectedCell] = useState<string | null>(null);
   const pct =
     progressTotal > 0 ? Math.min(100, Math.round((progressCurrent / progressTotal) * 100)) : 0;
 
@@ -81,20 +167,96 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const renderInlineEvidence = (payload: AuditResultPayload) => {
-    const claimedId = payload.targetModelId ?? payload.report.claimedModelResolved?.modelId ?? "";
+  const renderInlineEvidence = (outcome: EasyModelOutcome, payload: AuditResultPayload) => {
+    const claimedId = payload.report.claimedModelResolved?.modelId ?? payload.report.claimedModelInput;
+    const topCandidateId = payload.report.topCandidate?.modelId ?? "";
+    const claimedResolvedId =
+      payload.targetModelId ?? payload.report.claimedModelResolved?.modelId ?? "";
+    const isCandSameAsClaimed = Boolean(topCandidateId && topCandidateId === claimedResolvedId);
+    const tone = statusTone(outcome.status);
+    const isStealthRound = payload === outcome.stealthResult;
+
+    const claimedSwatches = payload.report.claimedModelResolved?.signatureSwatches ?? [];
+    const measuredSwatches = payload.report.queryStats.signatureSwatches ?? [];
+    const closestSwatches = payload.report.topCandidate?.signatureSwatches ?? [];
+    const hasSignatures =
+      claimedSwatches.length > 0 || measuredSwatches.length > 0 || closestSwatches.length > 0;
+
     return (
       <div className="easy-evidence-box">
+        {hasSignatures && (
+          <div className="sig-compare">
+            <SignatureRow
+              label={strings.easy.sigClaimed}
+              idText={claimedId}
+              swatches={claimedSwatches}
+              tipText={claimedId}
+            />
+            <SignatureRow
+              label={strings.easy.sigMeasured}
+              idText={strings.easy.sigThisRun}
+              swatches={measuredSwatches}
+              tipText={strings.easy.sigThisRun}
+            />
+            <SignatureRow
+              label={strings.easy.sigClosest}
+              idText={topCandidateId || "—"}
+              swatches={closestSwatches}
+              tipText={topCandidateId || "—"}
+            />
+            <p className="sig-verdict">
+              <span className={`badge ${tone}`}>{strings.easy.statusLabels[outcome.status]}</span>
+              {payload.report.reasoningProfileUsed && (
+                <span className="badge info">
+                  {payload.report.reasoningProfileUsed === "cot_low"
+                    ? locale === "zh-CN"
+                      ? `CoT 基线${payload.report.observedCotRate != null ? ` · 思考 ${Math.round(payload.report.observedCotRate * 100)}%` : ""}`
+                      : `CoT Baseline${payload.report.observedCotRate != null ? ` · ${Math.round(payload.report.observedCotRate * 100)}% CoT` : ""}`
+                    : locale === "zh-CN"
+                      ? `Standard 基线${payload.report.observedCotRate ? ` · 思考 ${Math.round(payload.report.observedCotRate * 100)}%` : ""}`
+                      : `Standard Baseline${payload.report.observedCotRate ? ` · ${Math.round(payload.report.observedCotRate * 100)}% CoT` : ""}`}
+                </span>
+              )}
+              {payload.report.headline}
+            </p>
+          </div>
+        )}
+
+        <ColorDnaStrip
+          variant="verify"
+          phase="done"
+          compact
+          collapsible
+          title={strings.results.dnaTitle}
+          subtitle={strings.results.dnaSubtitle}
+          refLabel={payload.targetModelId ?? payload.report.claimedModelInput}
+          candidateLabel={topCandidateId || "—"}
+          isCandidateSameAsClaimed={isCandSameAsClaimed}
+          referencePointsByCell={payload.referencePointsByCell}
+          queryPointsByCell={payload.queryPointsByCell}
+          candidatePointsByCell={payload.topCandidatePointsByCell}
+          liveSamples={payload.samples}
+          expectedSlotsPerCell={isStealthRound ? 2 : 3}
+          cellDistancesByCell={payload.cellDistancesByCell}
+          candidateDistancesByCell={payload.topCandidateCellDistancesByCell}
+          selectedCell={selectedCell}
+          onSelectCell={setSelectedCell}
+          prompts={prompts}
+          locale={locale}
+          strings={strings}
+        />
+
         <MatchRanking
+          variant="cards"
           candidates={payload.report.topCandidates}
-          verdict={payload.report.verdict}
-          claimedModelId={claimedId || payload.report.claimedModelInput}
-          attributionTentative={
-            payload.report.verdict !== "match" && payload.report.attributionConfirmed === false
-          }
-          attributionGate={payload.report.attributionGate}
-          libraryCount={libraryCount}
-          onInspectModel={onInspectModel}
+            verdict={payload.report.verdict}
+            claimedModelId={claimedId || payload.report.claimedModelInput}
+            attributionTentative={
+              payload.report.verdict !== "match" && payload.report.attributionConfirmed === false
+            }
+            attributionGate={payload.report.attributionGate}
+            libraryCount={libraryCount}
+            onInspectModel={onInspectModel}
           locale={locale}
           strings={strings}
         />
@@ -110,18 +272,22 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
     return (
       <div className="easy-model-card">
         <div className="easy-model-top">
-          <div>
+          <div className="easy-model-title">
             <b>{activePayload?.report.headline ?? (cmp.error || strings.common.loading)}</b>
           </div>
           <div className="easy-score-group">
             {stdPayload && (
-              <span className="easy-score-chip mono">
-                {strings.easy.scoreStandardLabel}: {stdPayload.report.similarityScore}/100
+              <span className="easy-score-chip">
+                <span className="k">{strings.easy.scoreStandardLabel}</span>
+                <span className="v">{stdPayload.report.similarityScore}</span>
+                <small>/100</small>
               </span>
             )}
             {stlPayload && (
-              <span className="easy-score-chip mono">
-                {strings.easy.scoreStealthLabel}: {stlPayload.report.similarityScore}/100
+              <span className="easy-score-chip">
+                <span className="k">{strings.easy.scoreStealthLabel}</span>
+                <span className="v">{stlPayload.report.similarityScore}</span>
+                <small>/100</small>
               </span>
             )}
           </div>
@@ -168,6 +334,167 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
       m.status === "mismatch_unattributed" ||
       m.status === "suspected_anti_probe"
   ).length;
+  const failedOutcomes = modelOutcomes.filter((m) => m.status === "failed" && m.error);
+
+  const sortedOutcomes = useMemo(
+    () =>
+      [...modelOutcomes].sort(
+        (a, b) => STATUS_SEVERITY[a.status] - STATUS_SEVERITY[b.status]
+      ),
+    [modelOutcomes]
+  );
+
+  const siteTone: Tone = useMemo(() => {
+    if (modelOutcomes.length === 0) return "info";
+    if (modelOutcomes.some((m) => statusTone(m.status) === "bad")) return "bad";
+    if (modelOutcomes.some((m) => statusTone(m.status) === "warn")) return "warn";
+    return "ok";
+  }, [modelOutcomes]);
+
+  const siteVerdict = useMemo(() => {
+    const n = modelOutcomes.length;
+    if (n === 0) return null;
+    const bad = modelOutcomes.filter((m) => statusTone(m.status) === "bad").length;
+    const warn = modelOutcomes.filter((m) => statusTone(m.status) === "warn").length;
+    if (siteTone === "bad") {
+      return {
+        badge: locale === "zh-CN" ? "发现不符或异常" : "Mismatch or anomaly found",
+        lede:
+          locale === "zh-CN"
+            ? `共检测 ${n} 个模型，其中 ${bad} 个与声称不符、存在异常或探测失败。`
+            : `${bad} of ${n} checked model(s) mismatched their claim, showed anomalies or failed to probe.`,
+        note:
+          locale === "zh-CN"
+            ? "建议先停用异常模型，并保留导出的体检记录与服务商沟通。"
+            : "Consider pausing the affected model(s) and keeping the exported report for your provider.",
+      };
+    }
+    if (siteTone === "warn") {
+      return {
+        badge: locale === "zh-CN" ? "存在迹象或盲测" : "Signals or blind screens",
+        lede:
+          locale === "zh-CN"
+            ? `共检测 ${n} 个模型，其中 ${warn} 个存在迹象或仅完成盲测。`
+            : `${warn} of ${n} checked model(s) showed signals or completed a blind screen only.`,
+        note:
+          locale === "zh-CN"
+            ? "建议加大采样或改用专业模式复核后再下结论。"
+            : "Re-check with deeper sampling or in Expert Mode before drawing conclusions.",
+      };
+    }
+    return {
+      badge: locale === "zh-CN" ? "全部验证一致" : "All models verified",
+      lede:
+        locale === "zh-CN"
+          ? `全部 ${n} 个模型的色彩指纹均与声称一致。`
+          : `Every model checked (${n}) matched its claimed color fingerprint.`,
+      note:
+        locale === "zh-CN"
+          ? "未发现替换迹象，可继续按当前配置使用。"
+          : "No substitution detected; the current configuration looks consistent.",
+    };
+  }, [modelOutcomes, siteTone, locale]);
+
+  /** Running ledger: every planned model with its live state (done / running / queued). */
+  const ledger = useMemo(() => {
+    if (!plannedModelIds || plannedModelIds.length === 0) return null;
+    const doneById = new Map(modelOutcomes.map((m) => [m.requestModelId, m]));
+    const inText = plannedModelIds
+      .filter((id) => !doneById.has(id) && progressText.includes(id))
+      .sort((a, b) => b.length - a.length);
+    const runningId = inText[0] ?? null;
+    const doneCalls = modelOutcomes.reduce((sum, m) => sum + m.plan.estimatedCalls, 0);
+    const activeTotal = runningId ? (plannedCallsById?.[runningId] ?? 0) : 0;
+    const activeCurrent = Math.max(
+      0,
+      Math.min(activeTotal > 0 ? activeTotal : 1, progressCurrent - doneCalls)
+    );
+    return plannedModelIds.map((id) => {
+      const outcome = doneById.get(id);
+      if (outcome) return { id, state: "done" as const, outcome };
+      if (id === runningId) {
+        return {
+          id,
+          state: "running" as const,
+          current: activeCurrent,
+          total: activeTotal,
+        };
+      }
+      return { id, state: "queued" as const };
+    });
+  }, [plannedModelIds, plannedCallsById, modelOutcomes, progressText, progressCurrent]);
+
+  const renderLedger = () => {
+    if (!ledger) return null;
+    return (
+      <div className="easy-ledger">
+        {ledger.map((row) => {
+          if (row.state === "done" && row.outcome) {
+            const tone = statusTone(row.outcome.status);
+            const score = scoreOf(row.outcome);
+            return (
+              <div key={row.id} className="easy-ledger-row is-done">
+                <span className={`lg-st vdot ${tone}`} aria-hidden="true" />
+                <span>
+                  <span className="id">{row.id}</span>
+                  <span className="lg-sub">{strings.easy.statusLabels[row.outcome.status]}</span>
+                </span>
+                <span className="lg-end">
+                  {score !== null && (
+                    <span className="easy-score-chip">
+                      <span className="v">{score}</span>
+                      <small>/100</small>
+                    </span>
+                  )}
+                </span>
+              </div>
+            );
+          }
+          if (row.state === "running") {
+            const width =
+              row.total > 0 ? Math.min(100, Math.round((row.current / row.total) * 100)) : 0;
+            return (
+              <div key={row.id} className="easy-ledger-row is-running">
+                <span className="lg-st is-live" aria-hidden="true" />
+                <span>
+                  <span className="id">{row.id}</span>
+                  <span className="lg-sub">{strings.probing.running}</span>
+                </span>
+                <span className="lg-end">
+                  <span className="prog-track lg-prog" aria-hidden="true">
+                    <span className="prog-fill" style={{ width: `${width}%` }} />
+                  </span>
+                  {row.total > 0 && (
+                    <span className="lg-n">
+                      {row.current} / {row.total}
+                    </span>
+                  )}
+                </span>
+              </div>
+            );
+          }
+          return (
+            <div key={row.id} className="easy-ledger-row is-queued">
+              <span className="lg-st" aria-hidden="true" />
+              <span>
+                <span className="id">{row.id}</span>
+              </span>
+              <span className="lg-end">
+                <span className="lg-wells" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const isEmpty = !running && modelOutcomes.length === 0 && !compareOutcome;
 
   return (
     <div className="easy-report">
@@ -185,220 +512,302 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           <div className="mono easy-progress-num">
             {progressCurrent} / {progressTotal} ({pct}%)
           </div>
+          {renderLedger()}
         </section>
       )}
 
-      {aborted && !running && (
-        <div className="easy-notice-warn" role="status">
-          {strings.easy.abortedNotice}
+      {aborted && !running && !isEmpty && (
+        <div className="notice-bar is-warn" role="status">
+          <span>{strings.easy.abortedNotice}</span>
         </div>
       )}
 
-      <section className="easy-panel">
-        <div className="easy-report-header">
-          <div>
-            <h2>{strings.easy.reportTitle}</h2>
-            {scenario !== "compare_two" && modelOutcomes.length > 0 && (
-              <div className="easy-summary-pills">
-                <span className="easy-pill is-ok">
-                  {strings.easy.statusLabels.verified_match}: {matchCount}
-                </span>
-                {promptOffsetCount > 0 && (
-                  <span className="easy-pill is-warn">
-                    {strings.easy.statusLabels.base_match_with_prompt_offset}: {promptOffsetCount}
-                  </span>
-                )}
-                {mismatchCount > 0 && (
-                  <span className="easy-pill is-bad">
-                    {locale === "zh-CN" ? "不符或异常" : "Mismatch / Issue"}: {mismatchCount}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
+      {!running && failedOutcomes.length > 0 && (
+        <div className="notice-bar is-error" role="alert">
+          <span>
+            <b>{strings.common.errorPrefix}</b>
+            {failedOutcomes[0].error}
+          </span>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => onRetryModel(failedOutcomes[0].requestModelId)}
+          >
+            {strings.easy.retryModelBtn}
+          </button>
+        </div>
+      )}
 
-          <div className="easy-report-btns">
-            {!running && (completedModels.length > 0 || compareOutcome) && (
-              <button type="button" className="btn" onClick={onExportJson}>
-                {strings.easy.exportSiteJsonBtn}
+      {isEmpty ? (
+        <section className="easy-panel">
+          <div className="empty">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m16.5 16.5 4 4" strokeLinecap="round" />
+            </svg>
+            <p>
+              {aborted
+                ? strings.easy.abortedEmptyNotice
+                : strings.easy.budgetSelectPrompt}
+            </p>
+            {onBack && (
+              <button type="button" className="btn" onClick={onBack}>
+                {strings.easy.navBack}
               </button>
             )}
-            <button type="button" className="btn primary" disabled={running} onClick={onRestart}>
-              {strings.easy.restartBtn}
-            </button>
           </div>
-        </div>
+        </section>
+      ) : (
+        <section className="easy-panel">
+          <div className="easy-report-header">
+            <div>
+              <h2>{strings.easy.reportTitle}</h2>
+            </div>
 
-        {evaluation.checklist.length > 0 && (
-          <div className="easy-subsec">
-            <h3>{strings.easy.checklistTitle}</h3>
-            <div className="easy-checklist">
-              {evaluation.checklist.map((item) => {
-                const isCheckingClear = running && item.status === "clear";
-                return (
-                  <div key={item.id} className="easy-check-item">
-                    <div className="easy-check-head">
-                      <b>{item.title}</b>
-                      <span
-                        className={
-                          isCheckingClear
-                            ? "easy-pill"
-                            : `easy-pill is-${checkTone(item.status)}`
-                        }
-                      >
-                        {isCheckingClear
-                          ? strings.easy.checkingClearLabel
-                          : strings.easy.checkStatusLabels[item.status]}
-                      </span>
-                    </div>
-                    <p>{item.summary}</p>
-                    {item.note && <div className="easy-caveat">{item.note}</div>}
-                  </div>
-                );
-              })}
+            <div className="easy-report-btns">
+              {!running && (completedModels.length > 0 || compareOutcome) && (
+                <button type="button" className="btn" onClick={onExportJson}>
+                  {strings.easy.exportSiteJsonBtn}
+                </button>
+              )}
+              <button type="button" className="btn primary" disabled={running} onClick={onRestart}>
+                {strings.easy.restartBtn}
+              </button>
             </div>
           </div>
-        )}
 
-        {evaluation.accessNotes.length > 0 && (
-          <div className="easy-subsec">
-            <h3>{strings.easy.accessNotesTitle}</h3>
-            <div className="easy-checklist">
-              {evaluation.accessNotes.map((note) => (
-                <div key={note.code} className="easy-check-item">
-                  <div className="easy-check-head">
-                    <b>{note.title}</b>
-                    <span className="mono easy-inline-hint">
-                      {note.affectedModels.join(", ")}
+          {scenario !== "compare_two" && siteVerdict && (
+            <section className={`easy-verdict is-${siteTone}`}>
+              <div>
+                <span className={`badge ${siteTone}`}>{siteVerdict.badge}</span>
+                <p className="easy-verdict-lede">{siteVerdict.lede}</p>
+                <p className="easy-verdict-note">{siteVerdict.note}</p>
+                <div className="easy-summary-pills">
+                  <span className="easy-pill is-ok">
+                    {strings.easy.statusLabels.verified_match}
+                    <span className="n">{matchCount}</span>
+                  </span>
+                  {promptOffsetCount > 0 && (
+                    <span className="easy-pill is-warn">
+                      {strings.easy.statusLabels.base_match_with_prompt_offset}
+                      <span className="n">{promptOffsetCount}</span>
                     </span>
-                  </div>
-                  <p>{note.detail}</p>
+                  )}
+                  {mismatchCount > 0 && (
+                    <span className="easy-pill is-bad">
+                      {locale === "zh-CN" ? "不符或异常" : "Mismatch / Issue"}
+                      <span className="n">{mismatchCount}</span>
+                    </span>
+                  )}
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
+              </div>
 
-        {scenario === "compare_two" && compareOutcome && (
-          <div className="easy-subsec">
-            <h3>{strings.tabs.compare}</h3>
-            {renderCompareCard(compareOutcome)}
-          </div>
-        )}
+              <ol className="cover-index" aria-label={strings.easy.coverIndexLabel}>
+                {sortedOutcomes.map((o, i) => {
+                  const { vendor, shortName } = splitModelId(o.requestModelId);
+                  const score = scoreOf(o);
+                  return (
+                    <li key={o.requestModelId}>
+                      <a href={`#easy-model-${o.requestModelId}`}>
+                        <span className="no">{String(i + 1).padStart(2, "0")}</span>
+                        <span className="id">
+                          {vendor && <span className="vp">{vendor}/</span>}
+                          {shortName}
+                        </span>
+                        <span className="hl">{o.headline}</span>
+                        <span className={`easy-pill is-${statusTone(o.status)}`}>
+                          {strings.easy.statusLabels[o.status]}
+                        </span>
+                        <span className="sc">
+                          {score ?? "—"}
+                          <small>/100</small>
+                        </span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          )}
 
-        {scenario !== "compare_two" && modelOutcomes.length > 0 && (
-          <div className="easy-subsec">
-            <h3>{strings.easy.modelsSectionTitle}</h3>
-            <div className="easy-models-stack">
-              {modelOutcomes.map((outcome) => {
-                const tone = statusTone(outcome.status);
-                const stdRep = outcome.standardResult?.report;
-                const stlRep = outcome.stealthResult?.report;
-                const hasLargeInj = [
-                  ...(stdRep?.anomalies ?? []),
-                  ...(stlRep?.anomalies ?? []),
-                ].some((a) => a.code === "injected_system_prompt");
-                const primaryPayload =
-                  outcome.status === "base_match_with_prompt_offset" ||
-                  outcome.status === "suspected_anti_probe"
-                    ? outcome.stealthResult ?? outcome.standardResult
-                    : (!hasLargeInj && outcome.jointResult) ||
-                      (hasLargeInj
-                        ? outcome.stealthResult ?? outcome.standardResult
-                        : outcome.standardResult ?? outcome.stealthResult);
-                const isExpanded = Boolean(expandedIds[outcome.requestModelId]);
-                return (
-                  <article key={outcome.requestModelId} className="easy-model-card">
-                    <div className="easy-model-top">
-                      <div className="easy-model-title">
-                        <span className={`vdot ${tone}`} />
-                        <b className="mono">{outcome.requestModelId}</b>
-                        <span className={`easy-pill is-${tone}`}>
-                          {strings.easy.statusLabels[outcome.status]}
+          {evaluation.checklist.length > 0 && (
+            <div className="easy-subsec">
+              <h3>{strings.easy.checklistTitle}</h3>
+              <div className="easy-checklist grid-2">
+                {evaluation.checklist.map((item) => {
+                  const isCheckingClear = running && item.status === "clear";
+                  const tone = checkTone(item.status);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`easy-check-item${tone === "info" ? " is-note" : ""}`}
+                    >
+                      <div className="easy-check-head">
+                        <b>{item.title}</b>
+                        <span className={isCheckingClear ? "easy-pill" : `easy-pill is-${tone}`}>
+                          {isCheckingClear
+                            ? strings.easy.checkingClearLabel
+                            : strings.easy.checkStatusLabels[item.status]}
                         </span>
                       </div>
-                      <div className="easy-score-group">
-                        {stdRep && (
-                          <span className="easy-score-chip mono">
-                            {strings.easy.scoreStandardLabel}: {stdRep.matchScore}/100
+                      <p>{item.summary}</p>
+                      {item.note && <div className="easy-caveat">{item.note}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {evaluation.accessNotes.length > 0 && (
+            <div className="easy-subsec">
+              <h3>{strings.easy.accessNotesTitle}</h3>
+              <div className="easy-checklist">
+                {evaluation.accessNotes.map((note) => (
+                  <div key={note.code} className="easy-check-item is-note">
+                    <div className="easy-check-head">
+                      <b>
+                        <i className="easy-note-ico" aria-hidden="true" />
+                        {note.title}
+                      </b>
+                      <span className="mono easy-inline-hint">
+                        {note.affectedModels.join(", ")}
+                      </span>
+                    </div>
+                    <p>{note.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {scenario === "compare_two" && compareOutcome && (
+            <div className="easy-subsec">
+              <h3>{strings.tabs.compare}</h3>
+              {renderCompareCard(compareOutcome)}
+            </div>
+          )}
+
+          {scenario !== "compare_two" && modelOutcomes.length > 0 && (
+            <div className="easy-subsec">
+              <h3>{strings.easy.modelsSectionTitle}</h3>
+              <div className="easy-models-stack">
+                {modelOutcomes.map((outcome) => {
+                  const tone = statusTone(outcome.status);
+                  const stdRep = outcome.standardResult?.report;
+                  const stlRep = outcome.stealthResult?.report;
+                  const primaryPayload = primaryPayloadOf(outcome);
+                  const isExpanded = Boolean(expandedIds[outcome.requestModelId]);
+                  const isFailed = outcome.status === "failed";
+                  return (
+                    <article
+                      key={outcome.requestModelId}
+                      id={`easy-model-${outcome.requestModelId}`}
+                      className={`easy-model-card${isExpanded ? " is-open" : ""}${
+                        isFailed ? " is-failed" : ""
+                      }`}
+                    >
+                      <div className="easy-model-top">
+                        <div className="easy-model-title">
+                          <span className={`vdot ${tone}`} aria-hidden="true" />
+                          <b className="mono">{outcome.requestModelId}</b>
+                          <span className={`easy-pill is-${tone}`}>
+                            {strings.easy.statusLabels[outcome.status]}
                           </span>
+                        </div>
+                        <div className="easy-score-group">
+                          {stdRep && (
+                            <span className="easy-score-chip">
+                              <span className="k">{strings.easy.scoreStandardLabel}</span>
+                              <span className="v">{stdRep.matchScore}</span>
+                              <small>/100</small>
+                            </span>
+                          )}
+                          {stlRep && (
+                            <span className="easy-score-chip">
+                              <span className="k">{strings.easy.scoreStealthLabel}</span>
+                              <span className="v">{stlRep.matchScore}</span>
+                              <small>/100</small>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="easy-model-headline">{outcome.headline}</div>
+                      <p className="easy-model-desc">{outcome.explanation}</p>
+
+                      <div className="easy-model-actions">
+                        {primaryPayload && (
+                          <button
+                            type="button"
+                            className="btn sm"
+                            onClick={() => toggleExpand(outcome.requestModelId)}
+                            aria-expanded={isExpanded}
+                          >
+                            {isExpanded
+                              ? strings.easy.collapseEvidenceBtn
+                              : strings.easy.expandEvidenceBtn}
+                          </button>
                         )}
-                        {stlRep && (
-                          <span className="easy-score-chip mono">
-                            {strings.easy.scoreStealthLabel}: {stlRep.matchScore}/100
-                          </span>
+
+                        {outcome.standardResult && outcome.stealthResult ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn sm"
+                              onClick={() => onOpenAuditInExpert(outcome, "standard")}
+                            >
+                              {strings.easy.openStandardInExpertBtn}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn sm"
+                              onClick={() => onOpenAuditInExpert(outcome, "stealth")}
+                            >
+                              {strings.easy.openStealthInExpertBtn}
+                            </button>
+                          </>
+                        ) : primaryPayload ? (
+                          <button
+                            type="button"
+                            className="btn sm"
+                            onClick={() =>
+                              onOpenAuditInExpert(
+                                outcome,
+                                outcome.stealthResult ? "stealth" : "standard"
+                              )
+                            }
+                          >
+                            {strings.easy.openInExpertBtn}
+                          </button>
+                        ) : null}
+
+                        {isFailed && !running && (
+                          <button
+                            type="button"
+                            className="btn sm"
+                            onClick={() => onRetryModel(outcome.requestModelId)}
+                          >
+                            {strings.easy.retryModelBtn}
+                          </button>
                         )}
                       </div>
-                    </div>
 
-                    <div className="easy-model-headline">{outcome.headline}</div>
-                    <p className="easy-model-desc">{outcome.explanation}</p>
-
-                    <div className="easy-model-actions">
-                      {primaryPayload && (
-                        <button
-                          type="button"
-                          className="btn sm"
-                          onClick={() => toggleExpand(outcome.requestModelId)}
-                          aria-expanded={isExpanded}
-                        >
-                          {isExpanded
-                            ? strings.easy.collapseEvidenceBtn
-                            : strings.easy.expandEvidenceBtn}
-                        </button>
-                      )}
-
-                      {outcome.standardResult && outcome.stealthResult ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn sm"
-                            onClick={() => onOpenAuditInExpert(outcome, "standard")}
-                          >
-                            {strings.easy.openStandardInExpertBtn}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn sm"
-                            onClick={() => onOpenAuditInExpert(outcome, "stealth")}
-                          >
-                            {strings.easy.openStealthInExpertBtn}
-                          </button>
-                        </>
-                      ) : primaryPayload ? (
-                        <button
-                          type="button"
-                          className="btn sm"
-                          onClick={() =>
-                            onOpenAuditInExpert(
-                              outcome,
-                              outcome.stealthResult ? "stealth" : "standard"
-                            )
-                          }
-                        >
-                          {strings.easy.openInExpertBtn}
-                        </button>
-                      ) : null}
-
-                      {outcome.status === "failed" && !running && (
-                        <button
-                          type="button"
-                          className="btn sm"
-                          onClick={() => onRetryModel(outcome.requestModelId)}
-                        >
-                          {strings.easy.retryModelBtn}
-                        </button>
-                      )}
-                    </div>
-
-                    {isExpanded && primaryPayload && renderInlineEvidence(primaryPayload)}
-                  </article>
-                );
-              })}
+                      {isExpanded && primaryPayload && renderInlineEvidence(outcome, primaryPayload)}
+                    </article>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
-      </section>
+          )}
+        </section>
+      )}
     </div>
   );
 };

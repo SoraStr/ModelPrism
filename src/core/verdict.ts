@@ -151,16 +151,9 @@ function evaluateAttributionGate(params: {
   };
 }
 
-function summarizeModelCells(
-  model: ReferenceModel,
-  mode: "standard" | "implicit" | "both"
+function summarizeCellMap(
+  sourceCells: Record<string, ReferenceCell>
 ): Record<string, CellSummary> {
-  const sourceCells: Record<string, ReferenceCell> =
-    mode === "both"
-      ? { ...model.cells, ...(model.implicitCells ?? {}) }
-      : mode === "implicit" && model.implicitCells && Object.keys(model.implicitCells).length > 0
-        ? model.implicitCells
-        : model.cells;
   const out: Record<string, CellSummary> = {};
   for (const [ck, cell] of Object.entries(sourceCells)) {
     const sum = summarizeReferenceCell(cell);
@@ -169,6 +162,57 @@ function summarizeModelCells(
     }
   }
   return out;
+}
+
+function summarizeModelCells(
+  model: ReferenceModel,
+  mode: "standard" | "implicit" | "both",
+  preferCotProfile = false,
+  queryCellKeys?: readonly string[],
+  baseMinRequired = 2
+): { cells: Record<string, CellSummary>; profile: "standard" | "cot_low" } {
+  if (preferCotProfile) {
+    const hasCotStd = Boolean(model.cotCells && Object.keys(model.cotCells).length > 0);
+    const hasCotImp = Boolean(
+      model.cotImplicitCells && Object.keys(model.cotImplicitCells).length > 0
+    );
+    const cotSource: Record<string, ReferenceCell> | null =
+      mode === "both" && (hasCotStd || hasCotImp)
+        ? {
+            ...(hasCotStd ? model.cotCells! : model.cells),
+            ...(hasCotImp ? model.cotImplicitCells! : model.implicitCells ?? {}),
+          }
+        : mode === "implicit" && hasCotImp
+          ? model.cotImplicitCells!
+          : mode === "standard" && hasCotStd
+            ? model.cotCells!
+            : null;
+    if (cotSource) {
+      const cotSummarized = summarizeCellMap(cotSource);
+      const cotCount = Object.keys(cotSummarized).length;
+      if (cotCount >= 2) {
+        if (!queryCellKeys || queryCellKeys.length === 0) {
+          return { cells: cotSummarized, profile: "cot_low" };
+        }
+        const minReq = Math.max(2, Math.min(baseMinRequired, Math.ceil(cotCount * 0.6)));
+        let shared = 0;
+        for (const ck of queryCellKeys) {
+          if (ck in cotSummarized) shared++;
+        }
+        if (shared >= minReq) {
+          return { cells: cotSummarized, profile: "cot_low" };
+        }
+      }
+    }
+  }
+
+  const sourceCells: Record<string, ReferenceCell> =
+    mode === "both"
+      ? { ...model.cells, ...(model.implicitCells ?? {}) }
+      : mode === "implicit" && model.implicitCells && Object.keys(model.implicitCells).length > 0
+        ? model.implicitCells
+        : model.cells;
+  return { cells: summarizeCellMap(sourceCells), profile: "standard" };
 }
 
 function extractQuerySwatches(queryCells: Record<string, CellSummary>): string[] {
@@ -373,16 +417,21 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const cellMode: "standard" | "implicit" | "both" =
     hasImplicit && hasStandard ? "both" : hasImplicit ? "implicit" : "standard";
   const isImplicit = cellMode === "implicit";
-  const queryHasReasoning = options.samples.some((s) =>
+  const sampleHasReasoning = (s: ProbeSample): boolean =>
     Boolean(
       s.parsed?.has_reasoning_trace ||
         s.explicit_reasoning ||
         (s.parsed?.reasoning_char_len ?? 0) > 0 ||
-        (s.usage?.reasoning_tokens ?? 0) > 0
-    )
-  );
+        (s.usage?.reasoning_tokens ?? 0) > 0 ||
+        (s.anthropic_telemetry?.has_thinking_block && s.usage?.reasoning_tokens == null)
+    );
+  const queryHasReasoning = options.samples.some(sampleHasReasoning);
 
   const validSamples = options.samples.filter((s) => s.parsed?.status === "valid");
+  const validWithReasoning = validSamples.filter(sampleHasReasoning).length;
+  const queryCotRate =
+    validSamples.length > 0 ? validWithReasoning / validSamples.length : 0;
+  const preferCotProfile = queryCotRate >= 0.4;
   const latencies = options.samples
     .map((s) => s.latency_ms)
     .filter((v): v is number => v != null && Number.isFinite(v));
@@ -465,7 +514,13 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const claimedDescriptor = claimedRef ?? { id: options.claimedModel };
 
   for (const model of library.models) {
-    const refCells = summarizeModelCells(model, cellMode);
+    const { cells: refCells, profile: reasoningProfile } = summarizeModelCells(
+      model,
+      cellMode,
+      preferCotProfile,
+      queryCellKeys,
+      baseMinRequired
+    );
     const refCellCount = Object.keys(refCells).length;
     if (refCellCount < 2) continue;
     const minRequiredForModel = Math.max(
@@ -494,6 +549,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       metrics: agg.metrics,
       sameFamilyAsClaimed: claimedRef ? model.family === claimedRef.family : false,
       sameModelVariantAsClaimed: isGptProVariantPair(claimedDescriptor, model),
+      reasoningProfile,
     });
   }
 
@@ -679,6 +735,17 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       ? attributionCompositeRatio(secondCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid)
       : Infinity;
 
+    const claimedRefCells = modelCellsCache.get(claimedRef.id);
+    const claimedSharedNs: number[] = [];
+    if (claimedRefCells) {
+      for (const ck of Object.keys(queryCells)) {
+        const rc = claimedRefCells[ck];
+        if (rc) claimedSharedNs.push(rc.n_valid);
+      }
+    }
+    const claimedRefMedianN = median(claimedSharedNs);
+    let usedSmallBaselineRescue = false;
+
     const suspiciousCeiling = tau * 1.35;
     const hasBetterOther =
       topCandidate !== null &&
@@ -768,6 +835,27 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           recommendStage2
         );
       }
+    } else if (
+      claimedRefMedianN !== null &&
+      claimedRefMedianN <= 3 &&
+      topCandidate !== null &&
+      topCandidate.modelId === claimedCandidate.modelId &&
+      claimedCandidate.metrics.hex_jsd <= 0.35 &&
+      dClaimed <= tau * 1.6
+    ) {
+      verdict = "suspicious";
+      usedSmallBaselineRescue = true;
+      recommendStage2 = thresh.stageUsed === "stage1";
+      attributionConfirmed = false;
+      headline = dict.verdictHeadlines.suspicious(claimedRef.id, claimedRef.id);
+      summary = dict.verdictSummaries.suspiciousSmallBaselineTop1(
+        claimedRef.id,
+        dClaimed,
+        tau,
+        claimedCandidate.metrics.hex_jsd,
+        claimedRefMedianN,
+        recommendStage2
+      );
     } else {
       verdict = "mismatch";
       const otherTop = topCandidate !== null && topCandidate.modelId !== claimedCandidate.modelId;
@@ -895,17 +983,17 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       }
     }
 
-    const claimedRefCells = modelCellsCache.get(claimedRef.id);
-    const claimedSharedNs: number[] = [];
-    if (claimedRefCells) {
-      for (const ck of Object.keys(queryCells)) {
-        const rc = claimedRefCells[ck];
-        if (rc) claimedSharedNs.push(rc.n_valid);
-      }
-    }
-    const claimedRefMedianN = median(claimedSharedNs);
     if (isImplicit && verdict !== "match" && claimedRefMedianN !== null && claimedRefMedianN <= 3) {
       summary += dict.verdictSummaries.stealthSmallBaselineHint(claimedRef.id, claimedRefMedianN);
+    } else if (
+      !isImplicit &&
+      !usedSmallBaselineRescue &&
+      verdict !== "match" &&
+      claimedRefMedianN !== null &&
+      claimedRefMedianN <= 3 &&
+      topCandidate?.modelId === claimedCandidate.modelId
+    ) {
+      summary += dict.verdictSummaries.standardSmallBaselineHint(claimedRef.id, claimedRefMedianN);
     }
   }
 
@@ -926,6 +1014,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     attributionMetric: "energy_hybrid",
     attributionConfirmed,
     attributionGate,
+    reasoningProfileUsed: preferCotProfile ? "cot_low" : "standard",
+    observedCotRate: Number(queryCotRate.toFixed(4)),
     stageUsed: thresh.stageUsed,
     thresholdUsed: {
       protocol: thresh.protocol,

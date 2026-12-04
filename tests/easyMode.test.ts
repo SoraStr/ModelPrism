@@ -15,12 +15,13 @@ import {
   MAX_EASY_BATCH_MODELS,
   buildEasyAuditPlan,
   buildEasyComparePlan,
+  buildEasySiteExportPayload,
   evaluateSuspicionChecklist,
   synthesizeModelOutcome,
 } from "../src/web/easy/planBuilder.js";
-import type { EasyModelPlan } from "../src/web/easy/types.js";
+import type { EasyModelOutcome, EasyModelPlan } from "../src/web/easy/types.js";
 import { getWebStrings } from "../src/web/i18n/webI18n.js";
-import type { AuditResultPayload, LibraryModelSummary } from "../src/web/types.js";
+import type { AuditResultPayload, CompareResultPayload, LibraryModelSummary } from "../src/web/types.js";
 import {
   handleWorkerApiRequest,
   resetFallbackRateLimiterForTests,
@@ -144,13 +145,13 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(zhStrings.settings.aboutAuthor).toBe("工具及论文作者: Kirarin (kirarin@kirarin.dev)");
     expect(zhStrings.settings.aboutDoi).toBe("影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930");
     expect(zhStrings.settings.aboutLicense).toBe("本工具采用 MIT 协议。");
-    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.0.0");
+    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.2.1");
 
     expect(enStrings.settings.aboutTitle).toBe("About HuePrint");
     expect(enStrings.settings.aboutAuthor).toBe("Tool & Paper Author: Kirarin (kirarin@kirarin.dev)");
     expect(enStrings.settings.aboutDoi).toBe("HuePrint Preprint DOI: 10.5281/zenodo.24340930");
     expect(enStrings.settings.aboutLicense).toBe("Licensed under the MIT License.");
-    expect(enStrings.settings.aboutVersion).toBe("Version: v1.0.0");
+    expect(enStrings.settings.aboutVersion).toBe("Version: v1.2.1");
 
     // Required Easy Mode user promises
     expect(zhStrings.easy.demoEntryLabel).toContain("看个乐呵");
@@ -459,6 +460,118 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     );
     expect(tokenVarEval.accessNotes.some((n) => n.code === "input_token_variance")).toBe(true);
   });
+  it("reports inconclusive instead of a false all-clear when no evidence was collected", () => {
+    const plan: EasyModelPlan = {
+      requestModelId: "gpt-6.1-sol",
+      claimedModelId: "openai/gpt-6.1-sol",
+      blindOnly: false,
+      hasImplicitCanary: true,
+      primaryPreset: "quick",
+      includeStealth: false,
+      autoStage2: true,
+      estimatedCalls: 30,
+    };
+    const failedOutcome = synthesizeModelOutcome({
+      plan,
+      error: "HTTP 401: unauthorized",
+      locale: "zh-CN",
+    });
+    expect(failedOutcome.status).toBe("failed");
+
+    // Every probe failed: no item may claim "未发现异常".
+    const allFailed = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: [
+        "cheap_swap",
+        "mixed_routing",
+        "prompt_injection",
+        "cache_replay",
+        "billing_overhead",
+        "unsure",
+      ],
+      modelOutcomes: [failedOutcome],
+      locale: "zh-CN",
+    });
+    expect(allFailed.checklist).toHaveLength(6);
+    for (const item of allFailed.checklist) {
+      expect(item.status).toBe("inconclusive");
+      expect(item.summary).toContain("无法判断");
+      expect(item.note).toBeUndefined();
+    }
+
+    const allFailedEn = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["cheap_swap", "unsure"],
+      modelOutcomes: [failedOutcome],
+      locale: "en-US",
+    });
+    for (const item of allFailedEn.checklist) {
+      expect(item.status).toBe("inconclusive");
+      expect(item.summary).toContain("cannot be judged");
+    }
+
+    // A run still in progress keeps the pending wording.
+    const runningEmpty = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["cheap_swap"],
+      modelOutcomes: [],
+      locale: "zh-CN",
+      running: true,
+    });
+    expect(runningEmpty.checklist[0].status).toBe("clear");
+
+    // Blind-only run: weight items cannot be judged, sample-based items still can.
+    const blindOutcome: EasyModelOutcome = {
+      requestModelId: "custom/unlisted-model",
+      plan: {
+        ...plan,
+        requestModelId: "custom/unlisted-model",
+        claimedModelId: null,
+        blindOnly: true,
+      },
+      status: "blind_completed",
+      headline: "盲测完成",
+      explanation: "盲测完成。",
+    };
+    const blindEval = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["cheap_swap", "unsure", "mixed_routing", "cache_replay"],
+      modelOutcomes: [blindOutcome],
+      locale: "zh-CN",
+    });
+    expect(blindEval.checklist.find((c) => c.id === "cheap_swap")?.status).toBe("inconclusive");
+    expect(blindEval.checklist.find((c) => c.id === "unsure")?.status).toBe("inconclusive");
+    expect(blindEval.checklist.find((c) => c.id === "mixed_routing")?.status).toBe("clear");
+    expect(blindEval.checklist.find((c) => c.id === "cache_replay")?.status).toBe("clear");
+
+    // Compare: no comparison result at all.
+    const comparePlan = buildEasyComparePlan({ suspicions: ["stealth_evasion", "silent_drift"] });
+    const cmpNoData = evaluateSuspicionChecklist({
+      scenario: "compare_two",
+      suspicions: ["different_weights", "silent_drift", "stealth_evasion"],
+      modelOutcomes: [],
+      compareOutcome: { plan: comparePlan, error: "HTTP 401: unauthorized" },
+      locale: "zh-CN",
+    });
+    for (const item of cmpNoData.checklist) {
+      expect(item.status).toBe("inconclusive");
+      expect(item.summary).toContain("无法判断");
+    }
+
+    // Compare: the Stealth round failed, so the cross-context check cannot be judged.
+    const stdOnly = {
+      report: { verdict: "match", headline: "两端一致", summary: "色彩分布一致。", anomalies: [] },
+    } as unknown as CompareResultPayload;
+    const cmpOneRound = evaluateSuspicionChecklist({
+      scenario: "compare_two",
+      suspicions: ["different_weights", "stealth_evasion"],
+      modelOutcomes: [],
+      compareOutcome: { plan: comparePlan, standardResult: stdOnly, error: "HTTP 500" },
+      locale: "zh-CN",
+    });
+    expect(cmpOneRound.checklist.find((c) => c.id === "different_weights")?.status).toBe("clear");
+    expect(cmpOneRound.checklist.find((c) => c.id === "stealth_evasion")?.status).toBe("inconclusive");
+  });
 
   it("normalizes /models URLs, filters non-chat models, ranks library capabilities, and integrates with Worker relay", async () => {
     expect(buildModelsCandidateUrls("https://relay.example.com")).toEqual([
@@ -541,5 +654,113 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(upstreamRequests[0].headers.get("x-api-key")).toBe("sk-ant-test-key-123456");
     expect(upstreamRequests[0].headers.get("anthropic-version")).toBe("2023-06-01");
     expect(discRes.entries.map((e) => e.id)).toEqual(["claude-sonnet-5"]);
+  });
+
+  it("exports full Easy Mode JSON including raw samples, usage, point clouds, and joint results", () => {
+    const plan: EasyModelPlan = {
+      requestModelId: "claude-fable-5-2",
+      claimedModelId: "anthropic/claude-fable-5.2",
+      blindOnly: false,
+      hasImplicitCanary: true,
+      primaryPreset: "standard",
+      includeStealth: true,
+      autoStage2: true,
+      estimatedCalls: 92,
+    };
+    const fakeSample = {
+      trial_key: "claude-fable-5-2|hex_favorite|en|r1",
+      task_id: "hex_favorite",
+      format: "hex" as const,
+      lang: "en",
+      temperature: 1.0,
+      rep: 1,
+      raw_text: "#4A6FA5",
+      explicit_reasoning: "Picking a calm blue.",
+      usage: { input_tokens: 92, output_tokens: 45, reasoning_tokens: 38, cached_tokens: 0 },
+      parsed: {
+        parser_version: "3.0" as const,
+        visible_text: "#4A6FA5",
+        has_reasoning_trace: true,
+        reasoning_char_len: 20,
+        first_think_word: "picking",
+        status: "valid" as const,
+        rgb: [74, 111, 165] as [number, number, number],
+        voxel_bin_8: "2_3_5",
+        canonical_hex: "#4A6FA5",
+        syntax: {
+          has_hash: true,
+          letter_case: "upper" as const,
+          is_websafe_pair: false,
+          strict_single_token_format: true,
+        },
+      },
+    };
+    const stdPayload: AuditResultPayload = {
+      report: {
+        locale: "zh-CN",
+        verdict: "mismatch",
+        matchScore: 42,
+        headline: "Mismatch",
+        summary: "Mismatch summary",
+        claimedModelInput: "anthropic/claude-fable-5.2",
+        claimedModelResolved: null,
+        topCandidate: null,
+        topCandidates: [],
+        sameFamilyDowngrade: false,
+        recommendStage2: false,
+        stageUsed: "stage2",
+        thresholdUsed: { protocol: "B6v6", metric: "u_reg_clipped", tauMid: 0.059 },
+        permutationPValue: 0.001,
+        queryStats: {
+          totalResponses: 1,
+          validResponses: 1,
+          validityRate: 1,
+          activeCells: 1,
+          medianHexEntropyBits: 0,
+          medianVoxelEntropyBits: 0,
+          medianLatencyMs: 1200,
+          signatureSwatches: ["#4A6FA5"],
+          reportedModels: ["claude-fable-5-2"],
+        },
+        anomalies: [],
+      },
+      samples: [fakeSample],
+      referencePointsByCell: { "hex_favorite|en": [[29, 44, 65]] },
+      queryPointsByCell: { "hex_favorite|en": [[29, 44, 65]] },
+      cellDistancesByCell: { "hex_favorite|en": 0.12 },
+      targetModelId: "anthropic/claude-fable-5.2",
+      usageSummary: { inputTokens: 92, outputTokens: 45, reasoningTokens: 38 },
+    };
+    const outcome: EasyModelOutcome = {
+      requestModelId: "claude-fable-5-2",
+      plan,
+      status: "mismatch_unattributed",
+      headline: "Mismatch",
+      explanation: "Mismatch explanation",
+      standardResult: stdPayload,
+      stealthResult: stdPayload,
+      jointResult: stdPayload,
+    };
+
+    const exported = buildEasySiteExportPayload({
+      scenario: "third_party_relay",
+      suspicions: ["unsure"],
+      evaluation: { checklist: [], accessNotes: [] },
+      modelOutcomes: [outcome],
+      exportedAt: "2026-12-05T00:00:00.000Z",
+    });
+
+    expect(exported.exportedAt).toBe("2026-12-05T00:00:00.000Z");
+    expect(exported.outcomes).toHaveLength(1);
+    const item = exported.outcomes[0];
+    expect(item.plan).toEqual(plan);
+    expect(item.standardReport).toEqual(stdPayload.report);
+    expect(item.stealthReport).toEqual(stdPayload.report);
+    expect(item.jointReport).toEqual(stdPayload.report);
+    expect(item.standardResult?.samples).toEqual([fakeSample]);
+    expect(item.standardResult?.usageSummary).toEqual(stdPayload.usageSummary);
+    expect(item.standardResult?.queryPointsByCell).toEqual(stdPayload.queryPointsByCell);
+    expect(item.stealthResult?.samples).toEqual([fakeSample]);
+    expect(item.jointResult?.samples).toEqual([fakeSample]);
   });
 });

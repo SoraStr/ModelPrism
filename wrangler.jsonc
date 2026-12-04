@@ -1,6 +1,6 @@
 {
   // Cloudflare Workers Paid configuration for HuePrint Public WebUI
-  "name": "hueprint-web",
+  "name": "modelprism",
   "main": "worker/index.ts",
   "compatibility_date": "2025-09-01",
 

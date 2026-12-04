@@ -144,7 +144,7 @@ export function formatCellLabel(
 
   const langMap: Record<string, string> =
     locale === "zh-CN"
-      ? { en: "英", zh: "中", ru: "俄", ar: "阿" }
+      ? { en: "英文", zh: "中文", ru: "俄语", ar: "阿拉伯语" }
       : { en: "EN", zh: "ZH", ru: "RU", ar: "AR" };
 
   return {

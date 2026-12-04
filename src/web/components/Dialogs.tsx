@@ -11,6 +11,8 @@ import type {
 } from "../../core/types.js";
 import { runEnrollStream } from "../api.js";
 import type { WebStrings } from "../i18n/webI18n.js";
+import { APP_VERSION, RELEASE_NOTES, type ReleaseChangeKind } from "../releaseNotes.js";
+import { Select } from "./Select.js";
 import type {
   ColorbarPreference,
   DensityPreference,
@@ -27,8 +29,10 @@ interface NativeModalProps {
   onClose: () => void;
   title: string;
   narrow?: boolean;
+  className?: string;
   dismissible?: boolean;
   closeLabel: string;
+  closeTitle?: string;
   children: React.ReactNode;
 }
 
@@ -37,8 +41,10 @@ export const NativeModal: React.FC<NativeModalProps> = ({
   onClose,
   title,
   narrow = false,
+  className,
   dismissible = true,
   closeLabel,
+  closeTitle,
   children,
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -84,7 +90,7 @@ export const NativeModal: React.FC<NativeModalProps> = ({
   return (
     <dialog
       ref={dialogRef}
-      className={`app-dialog ${narrow ? "is-narrow" : ""}`.trim()}
+      className={`app-dialog ${narrow ? "is-narrow" : ""} ${className ?? ""}`.trim()}
       aria-labelledby={titleId}
       onClose={handleClose}
       onPointerDown={(e) => {
@@ -107,6 +113,7 @@ export const NativeModal: React.FC<NativeModalProps> = ({
           type="button"
           className="ibtn"
           aria-label={closeLabel}
+          title={closeTitle}
           onClick={() => {
             dialogRef.current?.close();
           }}
@@ -138,6 +145,7 @@ interface SettingsDialogProps {
   onColorbarPrefChange: (next: ColorbarPreference) => void;
   customBaselineCount: number;
   onClearCustomBaselines: () => void;
+  onOpenWhatsNew?: () => void;
   strings: WebStrings;
 }
 
@@ -160,6 +168,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onColorbarPrefChange,
   customBaselineCount,
   onClearCustomBaselines,
+  onOpenWhatsNew,
   strings,
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
@@ -185,11 +194,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const systemSchemeSuffix =
     locale === "zh-CN"
       ? systemDark
-        ? "（暗房）"
-        : "（样张纸）"
+        ? "（深色）"
+        : "（浅色）"
       : systemDark
-        ? " (Darkroom)"
-        : " (Paper)";
+        ? " (Dark)"
+        : " (Light)";
 
   return (
     <NativeModal
@@ -200,22 +209,29 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       closeLabel={strings.common.close}
     >
       <div className="dlg-sec">
-        <div className="dlg-row">
+        <div className="dlg-row is-stack">
           <div className="lbl">{strings.settings.appearanceLabel}</div>
-          <div className="seg" role="group" aria-label={strings.settings.appearanceLabel}>
-            {(["system", "dark", "light"] as ThemePreference[]).map((opt) => (
+          <div className="seg is-theme" role="group" aria-label={strings.settings.appearanceLabel}>
+            {(["system", "light", "dark"] as ThemePreference[]).map((opt) => (
               <button
                 key={opt}
                 type="button"
+                className={`theme-opt is-${opt}`}
                 aria-pressed={theme === opt}
                 onClick={() => onThemeChange(opt)}
-                style={{ padding: "0 10px" }}
               >
-                {opt === "system"
-                  ? `${strings.settings.appearanceSystem}${systemSchemeSuffix}`
-                  : opt === "light"
-                    ? strings.settings.appearanceLight
-                    : strings.settings.appearanceDark}
+                <span className="thumb" aria-hidden="true">
+                  <i className="t-bar" />
+                  <i className="t-dot" />
+                  <i className="t-line" />
+                </span>
+                <span className="t-label">
+                  {opt === "system"
+                    ? `${strings.settings.appearanceSystem}${systemSchemeSuffix}`
+                    : opt === "light"
+                      ? strings.settings.appearanceLight
+                      : strings.settings.appearanceDark}
+                </span>
               </button>
             ))}
           </div>
@@ -228,7 +244,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               type="button"
               aria-pressed={locale === "zh-CN"}
               onClick={() => onLocaleChange("zh-CN")}
-              style={{ padding: "0 12px" }}
             >
               简体中文
             </button>
@@ -236,7 +251,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               type="button"
               aria-pressed={locale === "en-US"}
               onClick={() => onLocaleChange("en-US")}
-              style={{ padding: "0 12px" }}
             >
               English
             </button>
@@ -244,67 +258,67 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         </div>
 
         <div className="dlg-row">
-          <div className="lbl">{locale === "zh-CN" ? "色值标签" : "Hex Labels"}</div>
-          <div className="seg" role="group" aria-label="Hex labels">
+          <div className="lbl">
+            {strings.settings.labelsLabel}
+            <small>{strings.settings.labelsHint}</small>
+          </div>
+          <div className="seg" role="group" aria-label={strings.settings.labelsLabel}>
             <button
               type="button"
               aria-pressed={labelsPref === "hover"}
               onClick={() => onLabelsPrefChange("hover")}
-              style={{ padding: "0 10px" }}
             >
-              {locale === "zh-CN" ? "悬停显示" : "Hover"}
+              {strings.settings.labelsHover}
             </button>
             <button
               type="button"
               aria-pressed={labelsPref === "always"}
               onClick={() => onLabelsPrefChange("always")}
-              style={{ padding: "0 10px" }}
             >
-              {locale === "zh-CN" ? "始终显示" : "Always"}
+              {strings.settings.labelsAlways}
             </button>
           </div>
         </div>
 
         <div className="dlg-row">
-          <div className="lbl">{locale === "zh-CN" ? "行距密度" : "Row Density"}</div>
-          <div className="seg" role="group" aria-label="Row density">
+          <div className="lbl">{strings.settings.densityLabel}</div>
+          <div className="seg" role="group" aria-label={strings.settings.densityLabel}>
             <button
               type="button"
               aria-pressed={densityPref === "comfy"}
               onClick={() => onDensityPrefChange("comfy")}
-              style={{ padding: "0 10px" }}
             >
-              {locale === "zh-CN" ? "舒适" : "Comfy"}
+              {strings.settings.densityComfy}
             </button>
             <button
               type="button"
               aria-pressed={densityPref === "compact"}
               onClick={() => onDensityPrefChange("compact")}
-              style={{ padding: "0 10px" }}
             >
-              {locale === "zh-CN" ? "紧凑" : "Compact"}
+              {strings.settings.densityCompact}
             </button>
           </div>
         </div>
 
         <div className="dlg-row">
-          <div className="lbl">{locale === "zh-CN" ? "顶部印刷色条" : "Press Color Bar"}</div>
-          <div className="seg" role="group" aria-label="Press color bar">
+          <div className="lbl">
+            {strings.settings.colorbarLabel}
+            <small>{strings.settings.colorbarHint}</small>
+          </div>
+          <div className="seg" role="group" aria-label={strings.settings.colorbarLabel}>
             <button
               type="button"
               aria-pressed={colorbarPref === "on"}
               onClick={() => onColorbarPrefChange("on")}
-              style={{ padding: "0 12px" }}
             >
-              {locale === "zh-CN" ? "开" : "On"}
+              {strings.settings.colorbarOn}
             </button>
             <button
               type="button"
               aria-pressed={colorbarPref === "off"}
               onClick={() => onColorbarPrefChange("off")}
-              style={{ padding: "0 12px" }}
             >
-              {locale === "zh-CN" ? "关" : "Off"}
+              {strings.settings.colorbarOff}
             </button>
           </div>
         </div>
@@ -323,7 +337,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               type="button"
               aria-pressed={transport === "relay"}
               onClick={() => onTransportChange("relay")}
-              style={{ padding: "0 10px" }}
             >
               {strings.check.transportRelay}
             </button>
@@ -331,7 +344,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               type="button"
               aria-pressed={transport === "direct"}
               onClick={() => onTransportChange("direct")}
-              style={{ padding: "0 10px" }}
             >
               {strings.check.transportDirect}
             </button>
@@ -347,6 +359,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             type="number"
             min={1}
             max={12}
+            inputMode="numeric"
             value={concurrency}
             onChange={(e) => {
               const v = Number(e.target.value);
@@ -355,41 +368,25 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               }
             }}
             className="in mono"
-            style={{ width: "78px" }}
           />
         </div>
       </div>
 
       {/* Public Edition Privacy & Local Custom Baselines */}
       <div className="dlg-sec">
-        <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
-          {strings.settings.privacyTitle}
-        </div>
-        <p style={{ margin: "0 0 10px", fontSize: "12.5px", color: "var(--ink-2)" }}>
-          {strings.settings.privacyDesc}
-        </p>
+        <div className="dlg-h">{strings.settings.privacyTitle}</div>
+        <p className="dlg-note">{strings.settings.privacyDesc}</p>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "10px",
-            flexWrap: "wrap",
-            padding: "8px 0",
-            borderTop: "1px solid var(--line-2)",
-          }}
-        >
-          <span className="mono" style={{ fontSize: "12px", color: "var(--ink-2)" }}>
+        <div className="dlg-inline-row">
+          <span className="mono">
             {strings.settings.customBaselinesLabel(customBaselineCount)}
           </span>
           {customBaselineCount > 0 &&
             (confirmClear ? (
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <div className="dlg-confirm">
                 <button
                   type="button"
-                  className="btn danger"
-                  style={{ height: "28px", padding: "0 10px", fontSize: "12px" }}
+                  className="btn danger sm"
                   onClick={() => {
                     setConfirmClear(false);
                     onClearCustomBaselines();
@@ -399,8 +396,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="btn"
-                  style={{ height: "28px", padding: "0 10px", fontSize: "12px" }}
+                  className="btn sm"
                   onClick={() => setConfirmClear(false)}
                 >
                   {strings.library.inspectorDeleteCancel}
@@ -409,8 +405,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             ) : (
               <button
                 type="button"
-                className="btn danger"
-                style={{ height: "28px", padding: "0 10px", fontSize: "12px" }}
+                className="btn danger sm"
                 onClick={() => setConfirmClear(true)}
               >
                 {strings.settings.clearBaselinesBtn}
@@ -418,38 +413,45 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             ))}
         </div>
 
-        <p style={{ margin: "8px 0 4px", fontSize: "12px", color: "var(--ink-3)" }}>
-          {strings.settings.cliHint}
-        </p>
-        <code
-          className="mono"
-          style={{
-            display: "block",
-            fontSize: "11.5px",
-            padding: "6px 10px",
-            border: "1px solid var(--line-2)",
-            borderRadius: "var(--r)",
-            color: "var(--ink-2)",
-            wordBreak: "break-all",
-          }}
-        >
-          npx --allow-git=all github:SoraStr/HuePrintTool
-        </code>
+        <p className="dlg-note is-sub">{strings.settings.cliHint}</p>
+        <code className="mono dlg-code">npx --allow-git=all github:SoraStr/HuePrintTool</code>
       </div>
 
       <div className="dlg-sec">
-        <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
-          {strings.settings.aboutTitle}
-        </div>
-        <div style={{ display: "grid", gap: "3px", fontSize: "12.5px", color: "var(--ink-2)" }}>
-          <div>{strings.settings.aboutAuthor}</div>
-          <div>{strings.settings.aboutDoi}</div>
-          <div>{strings.settings.aboutLicense}</div>
-          <div className="mono" style={{ fontSize: "11.5px", color: "var(--ink-3)", marginTop: "2px" }}>
-            {strings.settings.aboutVersion}
+        <div className="dlg-about">
+          <div className="dlg-about-mp">
+            <div className="dlg-about-brand">
+              <span className="mp-logo" aria-hidden="true">
+                <svg viewBox="0 0 32 32">
+                  <use href="#mp-mark" />
+                </svg>
+              </span>
+              <b>{strings.settings.aboutProductName}</b>
+            </div>
+            <span>{strings.brandSubtitle}</span>
+            <span>{strings.settings.aboutOriginRepo}</span>
+            <span>{strings.settings.aboutCredit}</span>
+          </div>
+          <div className="dlg-about-hp">
+            <div className="dlg-h">{strings.settings.aboutTitle}</div>
+            <div>{strings.settings.aboutAuthor}</div>
+            <div>{strings.settings.aboutDoi}</div>
+            <div>{strings.settings.aboutLicense}</div>
+            <div className="dlg-about-ver-row">
+              <span className="mono">{strings.settings.aboutVersion}</span>
+              {onOpenWhatsNew && (
+                <button
+                  type="button"
+                  className="fl-link"
+                  onClick={onOpenWhatsNew}
+                >
+                  {locale === "zh-CN" ? "查看更新日志" : "Release notes"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "16px" }}>
+        <div className="dlg-actions">
           <button type="button" className="btn primary" onClick={onClose}>
             {strings.settings.closeBtn}
           </button>
@@ -528,50 +530,56 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
       open={Boolean(model) || loading}
       onClose={onClose}
       title={model ? model.id : strings.library.inspectorTitle}
+      className="is-inspector"
       closeLabel={strings.common.close}
     >
       {loading && !model ? (
-        <p className="idle-note" style={{ margin: 0 }}>
-          {strings.common.loading}
-        </p>
+        <p className="idle-note insp-note">{strings.common.loading}</p>
       ) : model ? (
         <div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "12px",
-              paddingBottom: "14px",
-              borderBottom: "1px solid var(--line-2)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
-              <span className="sig" aria-hidden="true">
-                {model.signatureSwatches.map((hx, idx) => (
-                  <i
-                    key={`${hx}-${idx}`}
-                    style={{ backgroundColor: safeCssHex(hx), width: "16px", height: "26px" }}
-                    data-hex={hx}
-                    data-tip={model.id}
-                  />
-                ))}
-              </span>
-              <span className="mono" style={{ fontSize: "12px", color: "var(--ink-2)" }}>
-                {model.vendor}  ◆  {model.family}  ◆  {Object.keys(displayCells).length}{" "}
-                {strings.library.cellsUnit}
-                {hasStealth ? "  ◇ Stealth" : ""}
-              </span>
+          <div className="insp-head">
+            <div className="insp-id">
+              <div className="insp-sw">
+                <span className="sig" aria-hidden="true">
+                  {model.signatureSwatches.map((hx, idx) => (
+                    <i
+                      key={`${hx}-${idx}`}
+                      style={{ backgroundColor: safeCssHex(hx) }}
+                      data-hex={hx}
+                      data-tip={model.id}
+                    />
+                  ))}
+                </span>
+                <span className="insp-cap">{strings.library.inspectorSwatches}</span>
+              </div>
+
+              <p className="insp-meta">
+                <span>{model.vendor}</span>
+                <span>{model.family}</span>
+                <span>
+                  {Object.keys(displayCells).length} {strings.library.cellsUnit}
+                </span>
+                {hasStealth && (
+                  <span className="badge">
+                    <span className="imp">◇</span>
+                    {strings.library.inspectorStealthTab}
+                  </span>
+                )}
+                {model.isCustom && (
+                  <span className="badge">
+                    <span className="imp">◆</span>
+                    {strings.library.customBadge}
+                  </span>
+                )}
+              </p>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <div className="insp-actions">
               {hasStandard && hasStealth && (
                 <div className="seg" role="group" aria-label={strings.library.inspectorProbes}>
                   <button
                     type="button"
                     aria-pressed={cellMode === "standard"}
-                    style={{ padding: "0 10px" }}
                     onClick={() => {
                       setCellMode("standard");
                       setSelectedCell(null);
@@ -582,7 +590,6 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
                   <button
                     type="button"
                     aria-pressed={cellMode === "stealth"}
-                    style={{ padding: "0 10px" }}
                     onClick={() => {
                       setCellMode("stealth");
                       setSelectedCell(null);
@@ -640,31 +647,37 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
             </div>
           </div>
 
-          <RgbCubeCanvas
-            referencePointsByCell={pointsByCell}
-            refLabel={model.id}
-            selectedCell={selectedCell}
-            onSelectCell={setSelectedCell}
-            prompts={prompts}
-            locale={locale}
-            theme={theme}
-            strings={strings}
-            compact
-          />
+          {Object.keys(displayCells).length === 0 ? (
+            <p className="idle-note insp-note">{strings.results.noSamples}</p>
+          ) : (
+            <>
+              <RgbCubeCanvas
+                referencePointsByCell={pointsByCell}
+                refLabel={model.id}
+                selectedCell={selectedCell}
+                onSelectCell={setSelectedCell}
+                prompts={prompts}
+                locale={locale}
+                theme={theme}
+                strings={strings}
+                compact
+              />
 
-          <ColorDnaStrip
-            variant="single"
-            phase="done"
-            title={strings.library.inspectorProbes}
-            subtitle=""
-            refLabel={model.id}
-            referencePointsByCell={pointsByCell}
-            selectedCell={selectedCell}
-            onSelectCell={setSelectedCell}
-            prompts={prompts}
-            locale={locale}
-            strings={strings}
-          />
+              <ColorDnaStrip
+                variant="single"
+                phase="done"
+                title={strings.library.inspectorProbes}
+                subtitle=""
+                refLabel={model.id}
+                referencePointsByCell={pointsByCell}
+                selectedCell={selectedCell}
+                onSelectCell={setSelectedCell}
+                prompts={prompts}
+                locale={locale}
+                strings={strings}
+              />
+            </>
+          )}
         </div>
       ) : null}
     </NativeModal>
@@ -716,6 +729,12 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
   const [total, setTotal] = useState(60);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const runSeqRef = useRef(0);
+
+  // acquisition strip: the cells right after the recovered ones are in flight
+  const inflight = running
+    ? Math.min(concurrency, Math.max(0, Math.min(120, total) - samples.length))
+    : 0;
 
   const handleClose = () => {
     if (running) {
@@ -739,8 +758,10 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
       preset === "quick" ? 30 : preset === "standard" ? 60 : preset === "deep" ? 120 : 32
     );
     setRunning(true);
+    abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const seq = ++runSeqRef.current;
 
     try {
       await runEnrollStream(
@@ -775,11 +796,13 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
         controller.signal
       );
     } catch (err) {
+      if (runSeqRef.current !== seq) return;
       if ((err as Error).name !== "AbortError") {
         setError((err as Error).message);
       }
     } finally {
-      setRunning(false);
+      // A superseded run must not clear the flag of the run that replaced it.
+      if (runSeqRef.current === seq) setRunning(false);
     }
   };
 
@@ -791,10 +814,9 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
       narrow
       dismissible={!running}
       closeLabel={strings.common.close}
+      closeTitle={running ? strings.check.stopBtn : undefined}
     >
-      <p style={{ marginTop: 0, fontSize: "12.5px", color: "var(--ink-2)" }}>
-        {strings.library.enrollDesc}
-      </p>
+      <p className="dlg-note">{strings.library.enrollDesc}</p>
 
       <form onSubmit={handleSubmit} noValidate>
         <div className="fl">
@@ -817,7 +839,7 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           </button>
         </div>
 
-        <label className="fl" htmlFor="enroll-url">
+        <label className={`fl${urlInvalid ? " is-bad" : ""}`} htmlFor="enroll-url">
           <span>{strings.check.baseUrlLabel}</span>
         </label>
         <input
@@ -827,6 +849,7 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           className="in mono"
           value={baseUrl}
           aria-invalid={urlInvalid || undefined}
+          aria-describedby={urlInvalid ? "enroll-url-err" : undefined}
           onBlur={(e) => setUrlInvalid(!e.currentTarget.validity.valid)}
           onInvalid={(e) => setUrlInvalid(!e.currentTarget.validity.valid)}
           onInput={(e) => {
@@ -835,6 +858,11 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           }}
           placeholder={strings.check.baseUrlPlaceholder}
         />
+        {urlInvalid && (
+          <p className="fl-err" id="enroll-url-err">
+            {strings.check.validationUrl}
+          </p>
+        )}
 
         <label className="fl" htmlFor="enroll-key">
           <span>{strings.check.apiKeyLabel}</span>
@@ -864,7 +892,7 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           </button>
         </div>
 
-        <label className="fl" htmlFor="enroll-model">
+        <label className={`fl${modelInvalid ? " is-bad" : ""}`} htmlFor="enroll-model">
           <span>{strings.check.modelLabel}</span>
         </label>
         <input
@@ -874,6 +902,7 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           className="in mono"
           value={model}
           aria-invalid={modelInvalid || undefined}
+          aria-describedby={modelInvalid ? "enroll-model-err" : undefined}
           onBlur={(e) => setModelInvalid(!e.currentTarget.validity.valid)}
           onInvalid={(e) => setModelInvalid(!e.currentTarget.validity.valid)}
           onInput={(e) => {
@@ -884,8 +913,13 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           }}
           placeholder={strings.check.modelPlaceholder}
         />
+        {modelInvalid && (
+          <p className="fl-err" id="enroll-model-err">
+            {strings.check.validationModel}
+          </p>
+        )}
 
-        <label className="fl" htmlFor="enroll-id">
+        <label className={`fl${idInvalid ? " is-bad" : ""}`} htmlFor="enroll-id">
           <span>{strings.library.enrollIdLabel}</span>
         </label>
         <input
@@ -895,6 +929,7 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           className="in mono"
           value={id}
           aria-invalid={idInvalid || undefined}
+          aria-describedby={idInvalid ? "enroll-id-err" : undefined}
           onBlur={(e) => setIdInvalid(!e.currentTarget.validity.valid)}
           onInvalid={(e) => setIdInvalid(!e.currentTarget.validity.valid)}
           onInput={(e) => {
@@ -904,8 +939,13 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
           }}
           placeholder="my-team/private-model-v1"
         />
+        {idInvalid && (
+          <p className="fl-err" id="enroll-id-err">
+            {strings.library.enrollIdInvalid}
+          </p>
+        )}
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+        <div className="enroll-grid">
           <div>
             <label className="fl" htmlFor="enroll-display">
               <span>{strings.library.enrollDisplayNameLabel}</span>
@@ -933,42 +973,59 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
               placeholder="custom"
             />
           </div>
+
+          <div>
+            <label className="fl" htmlFor="enroll-family">
+              <span>{strings.library.enrollFamilyLabel}</span>
+            </label>
+            <input
+              id="enroll-family"
+              type="text"
+              className="in"
+              value={family}
+              onChange={(e) => setFamily(e.target.value)}
+              placeholder="custom"
+            />
+          </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+        <div className="enroll-grid is-two">
           <div>
             <label className="fl" htmlFor="enroll-mode">
               <span>{strings.check.modeLabel}</span>
             </label>
-            <select
+            <Select
               id="enroll-mode"
-              className="in"
               value={preset}
-              onChange={(e) => setPreset(e.target.value as ProbePreset)}
-            >
-              <option value="quick">{strings.check.modes.quick}</option>
-              <option value="standard">{strings.check.modes.standard}</option>
-              <option value="deep">{strings.check.modes.deep}</option>
-              <option value="stealth">{strings.check.modes.stealth}</option>
-            </select>
+              ariaLabel={strings.check.modeLabel}
+              onChange={(v) => setPreset(v as ProbePreset)}
+              options={[
+                { value: "quick", label: strings.check.modes.quick },
+                { value: "standard", label: strings.check.modes.standard },
+                { value: "deep", label: strings.check.modes.deep },
+                { value: "stealth", label: strings.check.modes.stealth },
+              ]}
+              searchLabel={strings.common.selectSearchPlaceholder}
+              emptyLabel={strings.common.selectNoMatch}
+            />
           </div>
 
           <div>
             <label className="fl" htmlFor="enroll-protocol">
               <span>{strings.check.protocolLabel}</span>
             </label>
-            <select
+            <Select
               id="enroll-protocol"
-              className="in"
               value={protocol}
-              onChange={(e) => setProtocol(e.target.value as ApiProtocol)}
-            >
-              {SELECTABLE_PROTOCOLS.map((p) => (
-                <option key={p} value={p}>
-                  {formatProtocolLabel(p, locale)}
-                </option>
-              ))}
-            </select>
+              ariaLabel={strings.check.protocolLabel}
+              onChange={(v) => setProtocol(v as ApiProtocol)}
+              options={SELECTABLE_PROTOCOLS.map((p) => ({
+                value: p,
+                label: formatProtocolLabel(p, locale),
+              }))}
+              searchLabel={strings.common.selectSearchPlaceholder}
+              emptyLabel={strings.common.selectNoMatch}
+            />
           </div>
         </div>
 
@@ -990,7 +1047,7 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
         )}
 
         {error && (
-          <div className="notice-bar is-error" style={{ marginTop: "14px", marginBottom: 0 }} role="alert">
+          <div className="notice-bar is-error enroll-error" role="alert">
             <span>
               {strings.common.errorPrefix}
               {error}
@@ -999,8 +1056,8 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
         )}
 
         {(running || samples.length > 0) && (
-          <div style={{ marginTop: "16px" }}>
-            <div className="fl" style={{ marginTop: 0 }}>
+          <div className="enroll-prog">
+            <div className="fl">
               <span>{strings.probing.progressLabel}</span>
               <span className="mono">
                 {samples.length}/{total}
@@ -1009,7 +1066,13 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
             <div className="ticks">
               {Array.from({ length: Math.min(120, total) }).map((_, idx) => {
                 const s = samples[idx];
-                if (!s) return <i key={idx} />;
+                if (!s) {
+                  return idx < samples.length + inflight ? (
+                    <i key={idx} className="acq-c fly" />
+                  ) : (
+                    <i key={idx} />
+                  );
+                }
                 const hx =
                   s.parsed?.status === "valid" && s.parsed.rgb
                     ? s.parsed.canonical_hex ?? rgb255ToHex(s.parsed.rgb)
@@ -1021,27 +1084,149 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
                 );
               })}
             </div>
+            <div className="acq-legend">
+              <span>
+                <i className="on" />
+                {strings.probing.acqRecovered}
+              </span>
+              <span>
+                <i className="bad" />
+                {strings.probing.acqInvalid}
+              </span>
+              <span>
+                <i className="fly" />
+                {strings.probing.acqInFlight}
+              </span>
+              <span>
+                <i />
+                {strings.probing.acqPending}
+              </span>
+            </div>
           </div>
         )}
 
-        <div style={{ marginTop: "18px" }}>
+        <div className="enroll-actions">
+          {/* Distinct keys on purpose: without them React reuses one DOM node and
+              patches its type from "button" to "submit" the moment the run ends, so the
+              click that stopped the run still submits the form and starts a new one. */}
           {running ? (
             <button
+              key="stop"
               type="button"
               className="btn-run is-stop"
-              style={{ marginTop: 0 }}
               onClick={() => abortRef.current?.abort()}
             >
               <span>{strings.check.stopBtn}</span>
               <span>ESC</span>
             </button>
           ) : (
-            <button type="submit" className="btn-run" style={{ marginTop: 0 }}>
+            <button key="run" type="submit" className="btn-run">
               <span>{strings.library.enrollSubmitBtn}</span>
               <span>↵</span>
             </button>
           )}
         </div>
+      </form>
+    </NativeModal>
+  );
+};
+
+interface WhatsNewDialogProps {
+  open: boolean;
+  onClose: () => void;
+  locale: Locale;
+  strings: WebStrings;
+}
+
+const CHANGE_KIND_LABEL: Record<ReleaseChangeKind, Record<Locale, string>> = {
+  new: { "zh-CN": "新增", "en-US": "NEW" },
+  fix: { "zh-CN": "修复", "en-US": "FIX" },
+  improve: { "zh-CN": "优化", "en-US": "IMPROVED" },
+};
+
+export const WhatsNewDialog: React.FC<WhatsNewDialogProps> = ({
+  open,
+  onClose,
+  locale,
+  strings,
+}) => {
+  const [latest, ...earlier] = RELEASE_NOTES;
+  const title =
+    locale === "zh-CN"
+      ? `版本更新 · v${latest?.version ?? APP_VERSION}`
+      : `What's New · v${latest?.version ?? APP_VERSION}`;
+
+  return (
+    <NativeModal
+      open={open}
+      onClose={onClose}
+      title={title}
+      className="is-whatsnew"
+      closeLabel={strings.common.close}
+      closeTitle={locale === "zh-CN" ? "关闭 (Esc)" : "Close (Esc)"}
+    >
+      {latest && (
+        <div className="wn-latest">
+          <div className="wn-meta">
+            <span className="wn-ver mono">v{latest.version}</span>
+            <span className="wn-date mono">{latest.date}</span>
+          </div>
+          <p className="wn-headline">{latest.headline[locale]}</p>
+
+          <ul className="wn-list">
+            {latest.items.map((item, idx) => (
+              <li key={idx} className="wn-item">
+                <span className={`wn-tag is-${item.kind}`}>
+                  {CHANGE_KIND_LABEL[item.kind][locale]}
+                </span>
+                <div className="wn-copy">
+                  <b>{item.title[locale]}</b>
+                  <p>{item.detail[locale]}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {earlier.length > 0 && (
+        <details className="wn-history">
+          <summary>
+            {locale === "zh-CN"
+              ? `查看历史版本（${earlier.map((e) => `v${e.version}`).join(" / ")}）`
+              : `Earlier releases (${earlier.map((e) => `v${e.version}`).join(" / ")})`}
+          </summary>
+          <div className="wn-history-body">
+            {earlier.map((rel) => (
+              <section key={rel.version} className="wn-past">
+                <div className="wn-meta">
+                  <span className="wn-ver mono">v{rel.version}</span>
+                  <span className="wn-date mono">{rel.date}</span>
+                </div>
+                <p className="wn-past-head">{rel.headline[locale]}</p>
+                <ul className="wn-list is-compact">
+                  {rel.items.map((item, idx) => (
+                    <li key={idx} className="wn-item">
+                      <span className={`wn-tag is-${item.kind}`}>
+                        {CHANGE_KIND_LABEL[item.kind][locale]}
+                      </span>
+                      <div className="wn-copy">
+                        <b>{item.title[locale]}</b>
+                        <p>{item.detail[locale]}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </details>
+      )}
+
+      <form method="dialog" className="dlg-actions">
+        <button type="submit" className="btn primary" autoFocus>
+          {locale === "zh-CN" ? "知道了" : "Got it"}
+        </button>
       </form>
     </NativeModal>
   );

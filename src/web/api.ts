@@ -6,6 +6,7 @@ import {
   collectProbes,
   compareEndpoints,
   computeCellDistance,
+  crossVerifyThinkingSignature,
   groupSamplesByCell,
   isValidProbePreset,
   loadDemoScenarios,
@@ -23,12 +24,14 @@ import {
   type ModelBinding,
   VALID_PROBE_PRESETS,
   verifyEndpoint,
+  verifyEndpointThinkingSignature,
 } from "../core/index.js";
 import type {
   ApiProtocol,
   CollectorProgress,
   CollectorTarget,
   CompareReport,
+  CrossSignatureCheckResult,
   Locale,
   ProbePreset,
   ProbeSample,
@@ -36,6 +39,7 @@ import type {
   ReferenceCell,
   ReferenceLibraryData,
   ReferenceModel,
+  ThinkingSignatureCheckResult,
   ThresholdsData,
   TransportMode,
   VerificationReport,
@@ -84,8 +88,9 @@ export function getActiveProbeFetch(): typeof fetch {
 }
 
 function summarizeLibraryModel(model: ReferenceModel): LibraryModelSummary {
-  const { cells, implicitCells, ...rest } = model;
+  const { cells, implicitCells, cotCells, cotImplicitCells, ...rest } = model;
   const implicitCellCount = implicitCells ? Object.keys(implicitCells).length : 0;
+  const cotCellCount = cotCells ? Object.keys(cotCells).length : 0;
   let totalPoints = 0;
   for (const c of Object.values(cells)) {
     totalPoints += c.rgb.length;
@@ -95,10 +100,22 @@ function summarizeLibraryModel(model: ReferenceModel): LibraryModelSummary {
       totalPoints += c.rgb.length;
     }
   }
+  if (cotCells) {
+    for (const c of Object.values(cotCells)) {
+      totalPoints += c.rgb.length;
+    }
+  }
+  if (cotImplicitCells) {
+    for (const c of Object.values(cotImplicitCells)) {
+      totalPoints += c.rgb.length;
+    }
+  }
   return {
     ...rest,
     hasImplicitCanary: implicitCellCount > 0,
     implicitCellCount,
+    hasCotProfile: cotCellCount > 0,
+    cotCellCount,
     totalPoints,
   };
 }
@@ -120,8 +137,27 @@ async function getMergedBrowserLibrary(): Promise<{
 
 function getModelSourceCells(
   model: ReferenceModel,
-  cellMode: "standard" | "implicit" | "both"
+  cellMode: "standard" | "implicit" | "both",
+  preferCotProfile = false
 ): Record<string, ReferenceCell> {
+  if (preferCotProfile) {
+    const hasCotStd = Boolean(model.cotCells && Object.keys(model.cotCells).length > 0);
+    const hasCotImp = Boolean(
+      model.cotImplicitCells && Object.keys(model.cotImplicitCells).length > 0
+    );
+    if (cellMode === "both" && (hasCotStd || hasCotImp)) {
+      return {
+        ...(hasCotStd ? model.cotCells! : model.cells),
+        ...(hasCotImp ? model.cotImplicitCells! : model.implicitCells ?? {}),
+      };
+    }
+    if (cellMode === "implicit" && hasCotImp) {
+      return model.cotImplicitCells!;
+    }
+    if (cellMode === "standard" && hasCotStd) {
+      return model.cotCells!;
+    }
+  }
   if (cellMode === "both") {
     return {
       ...model.cells,
@@ -168,7 +204,8 @@ function computeBrowserModelBinding(
 function buildSharedPointsForModel(
   model: ReferenceModel | undefined,
   queryCells: Record<string, ReturnType<typeof groupSamplesByCell>[string]>,
-  cellMode: "standard" | "implicit" | "both"
+  cellMode: "standard" | "implicit" | "both",
+  preferCotProfile = false
 ): {
   sharedKeys: string[];
   refPointsByCell: PointCloudMap;
@@ -177,7 +214,7 @@ function buildSharedPointsForModel(
   const refPointsByCell: PointCloudMap = {};
   const cellDistancesByCell: Record<string, number> = {};
   if (!model) return { sharedKeys: [], refPointsByCell, cellDistancesByCell };
-  const sourceCells = getModelSourceCells(model, cellMode);
+  const sourceCells = getModelSourceCells(model, cellMode, preferCotProfile);
   const sharedKeys = Object.keys(queryCells)
     .filter((ck) => ck in sourceCells && queryCells[ck].n_valid > 0)
     .sort();
@@ -222,10 +259,16 @@ function buildVerificationPointClouds(
     ? library.models.find((m) => m.id === targetModelId)
     : undefined;
 
+  const preferCotForTarget =
+    (report.claimedModelResolved?.reasoningProfile ??
+      report.topCandidate?.reasoningProfile ??
+      report.reasoningProfileUsed) === "cot_low";
+
   const { sharedKeys, refPointsByCell, cellDistancesByCell } = buildSharedPointsForModel(
     targetModel,
     queryCells,
-    cellMode
+    cellMode,
+    preferCotForTarget
   );
 
   const queryPointsByCell: PointCloudMap = {};
@@ -235,7 +278,9 @@ function buildVerificationPointClouds(
   let topCandidateCellDistancesByCell: Record<string, number> | undefined;
   if (report.topCandidate && report.topCandidate.modelId !== targetModelId) {
     const topModel = library.models.find((m) => m.id === report.topCandidate!.modelId);
-    const topRes = buildSharedPointsForModel(topModel, queryCells, cellMode);
+    const preferCotForTop =
+      (report.topCandidate.reasoningProfile ?? report.reasoningProfileUsed) === "cot_low";
+    const topRes = buildSharedPointsForModel(topModel, queryCells, cellMode, preferCotForTop);
     topCandidatePointsByCell = topRes.refPointsByCell;
     topCandidateCellDistancesByCell = topRes.cellDistancesByCell;
     for (const ck of topRes.sharedKeys) {
@@ -319,6 +364,7 @@ function resolveBrowserTarget(
     model?: string;
     protocol?: ApiProtocol;
     accountId?: string;
+    foldSystemIntoUser?: boolean;
   },
   transport: TransportMode
 ): CollectorTarget {
@@ -348,6 +394,7 @@ function resolveBrowserTarget(
     model,
     protocol: protocolRaw,
     accountId,
+    ...(raw.foldSystemIntoUser ? { foldSystemIntoUser: true } : {}),
   };
 }
 
@@ -566,6 +613,7 @@ export async function runAuditStream(
     concurrency?: number;
     previousSamples?: ProbeSample[];
     transport?: TransportMode;
+    foldSystemIntoUser?: boolean;
   },
   callbacks: SseCallbacks<AuditResultPayload>,
   signal?: AbortSignal
@@ -1023,4 +1071,54 @@ export async function reanalyzeCompare(body: {
     thresholds,
   });
   return { report };
+}
+
+export async function runThinkingSignatureCheck(
+  body: {
+    baseUrl?: string;
+    apiKey?: string;
+    model: string;
+    protocol?: ApiProtocol;
+    accountId?: string;
+    transport?: TransportMode;
+  },
+  signal?: AbortSignal
+): Promise<ThinkingSignatureCheckResult> {
+  const transport: TransportMode = body.transport ?? "relay";
+  const target = resolveBrowserTarget(body, transport);
+  return verifyEndpointThinkingSignature(target, {
+    transport,
+    customFetch: customProbeFetch,
+    signal,
+  });
+}
+
+export async function runCrossSignatureCheck(
+  body: {
+    source: {
+      baseUrl?: string;
+      apiKey?: string;
+      model: string;
+      protocol?: ApiProtocol;
+      accountId?: string;
+    };
+    verifier: {
+      baseUrl?: string;
+      apiKey?: string;
+      model: string;
+      protocol?: ApiProtocol;
+      accountId?: string;
+    };
+    transport?: TransportMode;
+  },
+  signal?: AbortSignal
+): Promise<CrossSignatureCheckResult> {
+  const transport: TransportMode = body.transport ?? "relay";
+  const sourceTarget = resolveBrowserTarget(body.source, transport);
+  const verifierTarget = resolveBrowserTarget(body.verifier, transport);
+  return crossVerifyThinkingSignature(sourceTarget, verifierTarget, {
+    transport,
+    customFetch: customProbeFetch,
+    signal,
+  });
 }

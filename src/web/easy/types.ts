@@ -80,7 +80,7 @@ export interface EasyCompareOutcome {
   error?: string;
 }
 
-export type SuspicionCheckStatus = "clear" | "signal" | "confirmed" | "note";
+export type SuspicionCheckStatus = "clear" | "signal" | "confirmed" | "note" | "inconclusive";
 
 export interface SuspicionCheckItem {
   id: EasySingleSuspicion | EasyCompareSuspicion;
@@ -96,7 +96,11 @@ export interface NeutralAccessNote {
     | "injected_system_prompt"
     | "input_token_variance"
     | "reported_model_mismatch"
-    | "cross_gateway_surface_drift";
+    | "cross_gateway_surface_drift"
+    | "probe_interception_pong"
+    | "non_canonical_anthropic_id"
+    | "forged_thinking_signature"
+    | "thinking_signature_size_anomaly";
   title: string;
   detail: string;
   affectedModels: string[];

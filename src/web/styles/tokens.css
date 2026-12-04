@@ -1,144 +1,635 @@
 /* ==========================================================================
-   影色舞 HuePrint — Darkroom Proof (暗房校样) Design Tokens
-   Rule #1: UI chrome is strictly achromatic (chroma = 0).
-   The only chroma on screen belongs to model data + 3 verdict inks (ok/warn/bad),
-   used exclusively on stamps, ruler pins, and probe distance bars.
+   ModelPrism 棱镜 — "Spectral Glass" design tokens  (final v2, 2026-12)
+   Powered by the HuePrint (影色舞) colour-fingerprint method.
+
+   This file replaces src/web/styles/tokens.css wholesale. It is the only
+   place colours, radii, type and motion are defined; every other stylesheet
+   consumes these names.
+
+   THE FOUR RULES THIS FILE ENFORCES
+   1. Two families of colour, never mixed.
+        BRAND  = the continuous spectrum (logo, hero art, progress fill, the
+                 eyebrow dot) + ONE interactive accent, "Refraction Blue".
+                 Brand is ALWAYS a smooth gradient or a solid accent fill.
+        SIGNAL = measured model swatches (data) + exactly three verdict tones
+                 (ok / warn / bad) + a hue-less info tone.
+                 Data is ALWAYS flat, discrete chips with a 1 px neutral edge.
+      A gradient is never data; a chip is never brand.
+   2. Every surface that can hold a swatch (--panel, --raised, --sunken,
+      --data, --chrome, --tip-bg) is chroma 0 in both themes. No gradient,
+      glow, tint, filter or blend mode ever sits behind or under a swatch.
+   3. NO TRANSLUCENCY OVER CONTENT. There is no backdrop-filter anywhere in
+      the system: the sticky header, the dialogs and the loupe are opaque, so
+      a measured colour can never be seen through a filter. The "glass"
+      character comes from layered soft shadows, hairline edges and the
+      spectrum motif, not from blur. (--overlay / --overlay-strong survive
+      as opaque aliases for compatibility.)
+   4. Non-text boundaries are contrast-checked. --line is the CONTROL border
+      and clears WCAG 1.4.11 (3:1) against --panel, --bg and --sunken in both
+      themes; --line-2 is the decorative hairline and is exempt.
+
+   THEME MECHANISM (all four paths work, no JS change required)
+   a. default                     -> light
+   b. prefers-color-scheme: dark  -> dark, unless an explicit light override
+   c. <html data-theme="dark|light">               (Settings / screenshot tool)
+   d. <meta name="color-scheme" content="dark|light">  (theme-init.js + syncThemeMeta)
+   Precedence: data-theme > meta > system > light default.
+
+   CANVAS-CRITICAL TOKENS
+   RgbCubeCanvas reads --line, --ink and --ink-3 with getComputedStyle and
+   paints them on a <canvas>. Those three are LITERAL HEX in every block of
+   this file, including forced-colors (never var(), never color-mix()).
+
+   MEASURED CONTRAST (sRGB relative luminance, WCAG 2.x, computed from the hex
+   values below; "panel" = --panel, "bg" = --bg, "sunken" = --sunken)
+   light  --line  #86868b : 3.62:1 panel | 3.33:1 bg | 3.26:1 sunken
+   dark   --line  #6e6e73 : 3.47:1 panel | 3.88:1 bg | 3.69:1 sunken
+   light  --ink   #19191c : 17.54:1 panel
+   light  --ink-2 #55555a :  7.45:1 panel
+   light  --ink-3 #6e6e74 :  5.07:1 panel | 4.66:1 bg | 4.56:1 sunken
+   dark   --ink   #f3f3f5 : 15.87:1 panel
+   dark   --ink-2 #bababe :  9.05:1 panel
+   dark   --ink-3 #919197 :  5.61:1 panel
+   light  white on --accent #3757df : 5.84:1      dark: 4.89:1
    ========================================================================== */
 
+/* -------------------------------------------------------------------------
+   1. Theme-independent scales
+   ------------------------------------------------------------------------- */
 :root {
-  color-scheme: light dark;
-
-  --f-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, -apple-system, sans-serif;
-  --f-mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  /* --- Type families ------------------------------------------------------
+     Latin + numerals: Inter Variable. CJK: system faces, PingFang SC first.
+     Mono: JetBrains Mono Variable. Both are self-hosted through
+     @fontsource-variable and imported in src/web/main.tsx. */
+  --f-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC",
+    "Source Han Sans SC", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo,
+    Consolas, "PingFang SC", "Microsoft YaHei", monospace;
   --font-sans: var(--f-sans);
   --font-mono: var(--f-mono);
 
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --rail: 340px;
-  --band: 30px;
-  --rowpad: 11px;
-  --r: 2px;
+  /* --- Type scale ---------------------------------------------------------
+     CJK reads larger than Latin at the same px, so body stays 15px and
+     headings use weight 600 (PingFang Semibold), never 700+. */
+  --fs-display: 64px;   --lh-display: 1;     --fw-display: 600;  /* score numeral   */
+  --fs-hero: 40px;      --lh-hero: 1.18;     --fw-hero: 650;     /* Easy landing H1 */
+  --fs-h1: 26px;        --lh-h1: 1.3;        --fw-h1: 600;       /* verdict headline, page titles */
+  --fs-h2: 20px;        --lh-h2: 1.35;       --fw-h2: 600;       /* section titles  */
+  --fs-h3: 16px;        --lh-h3: 1.45;       --fw-h3: 600;       /* card titles     */
+  --fs-body: 15px;      --lh-body: 1.65;     --fw-body: 400;
+  --fs-body-sm: 14px;   --lh-body-sm: 1.6;
+  --fs-small: 13px;     --lh-small: 1.5;
+  --fs-micro: 12px;     --lh-micro: 1.4;     --fw-micro: 500;    /* labels, never uppercase CJK */
+  --fs-mono: 13px;      --lh-mono: 1.45;     --fw-mono: 450;
+  --fs-mono-sm: 11.5px;
+  --tracking-display: -0.045em;
+  --tracking-tight: -0.02em;
+  --tracking-micro: 0.02em;
 
-  /* Light default ("样张纸" Proof Paper — subtle warm achromatic stock) */
-  --bg: oklch(0.955 0.002 85);
-  --panel: oklch(0.985 0.001 85);
-  --raise: oklch(0.93 0.002 85);
-  --line: oklch(0.76 0.002 85);
-  --line-2: oklch(0.875 0.002 85);
-  --ink: oklch(0.19 0 0);
-  --ink-2: oklch(0.41 0 0);
-  --ink-3: oklch(0.53 0 0);
-  --ink-inv: oklch(0.98 0 0);
-  --hatch: oklch(0.84 0 0);
+  /* --- Spacing (4-pt grid) ---------------------------------------------- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-7: 28px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+  --s-16: 64px;
 
-  /* Verdict 3-inks (stamps, pins, distance bars ONLY — never surface fills) */
-  --ok: oklch(0.52 0.13 150);
-  --warn: oklch(0.58 0.13 70);
-  --bad: oklch(0.54 0.19 28);
+  /* --- Radii --------------------------------------------------------------
+     Chrome is 12 / 16 / 22 + pill. DATA is deliberately square-ish so a
+     colour chip can never be mistaken for a control:
+     --r-chip 3 (measured slot, signature cell), --r-band 4 (reference band). */
+  --r-chip: 3px;
+  --r-band: 4px;
+  --r-xs: 6px;
+  --r-sm: 9px;
+  --r: 12px;        /* inputs, list rows, callouts */
+  --r-lg: 16px;     /* tiles, inner cards, notices */
+  --r-xl: 22px;     /* panels, dialogs, major cards */
+  --r-pill: 999px;  /* buttons, segmented controls, badges, stamps */
 
-  --backdrop-scrim: rgba(0, 0, 0, 0.44);
-  --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.32);
+  /* --- Layout ------------------------------------------------------------- */
+  --header-h: 64px;
+  --rail: 360px;
+  --page-max: 1180px;
+  --gutter: 24px;
+  --ctl-h: 44px;
+  --ctl-h-sm: 34px;
+  --band: 28px;        /* DNA band + slot height */
+  --rowpad: 12px;      /* DNA / table row vertical padding */
+  --slot-gap: 3px;
+  --swatch-gap: 1px;
+  --ruler-h: 62px;
+  --bar-h: 6px;        /* top measured-colour bar */
 
-  accent-color: var(--ink);
+  /* --- Motion -------------------------------------------------------------- */
+  --dur-1: 120ms;   /* press, hover colour */
+  --dur-2: 200ms;   /* toggles, segmented thumb */
+  --dur-3: 320ms;   /* cards, reveal, dialog */
+  --dur-4: 640ms;   /* score count-up, ruler pin, colour-bar cells */
+  --ease-out: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.5, 1);   /* switch thumb, check pop only */
+  --ease: var(--ease-out);                            /* legacy alias */
+
+  /* --- Brand spectrum: the dispersed-light motif ---------------------------
+     Seven stops at matched OKLCH lightness so the gradient never bands.
+     Allowed in exactly four places: the logo, the Easy hero art, the hero
+     eyebrow dot, and the progress fill. Never next to a swatch. */
+  --spec-1: oklch(0.68 0.22 12);    /* rose   */
+  --spec-2: oklch(0.76 0.17 52);    /* amber  */
+  --spec-3: oklch(0.88 0.165 96);   /* yellow */
+  --spec-4: oklch(0.78 0.17 152);   /* green  */
+  --spec-5: oklch(0.76 0.13 218);   /* cyan   */
+  --spec-6: oklch(0.6 0.2 266);     /* blue   */
+  --spec-7: oklch(0.58 0.23 300);   /* violet */
+  --spectrum: linear-gradient(90deg, var(--spec-1), var(--spec-2) 18%, var(--spec-3) 34%,
+    var(--spec-4) 52%, var(--spec-5) 68%, var(--spec-6) 84%, var(--spec-7));
+  --spectrum-v: linear-gradient(180deg, var(--spec-1), var(--spec-2) 18%, var(--spec-3) 34%,
+    var(--spec-4) 52%, var(--spec-5) 68%, var(--spec-6) 84%, var(--spec-7));
+  --spectrum-diag: linear-gradient(135deg, var(--spec-1), var(--spec-2) 20%, var(--spec-3) 36%,
+    var(--spec-4) 54%, var(--spec-5) 70%, var(--spec-6) 86%, var(--spec-7));
+  --spectrum-conic: conic-gradient(from 200deg, var(--spec-1), var(--spec-2), var(--spec-3),
+    var(--spec-4), var(--spec-5), var(--spec-6), var(--spec-7), var(--spec-1));
+
+  /* --- App-icon / favicon tile: identical in both themes ------------------- */
+  --logo-tile: #16171c;
+
+  /* --- Icon masks ----------------------------------------------------------
+     VERDICT icons (icon + label, never colour alone): circle-check,
+     triangle-bang, octagon-cross, circle-i.
+     ZONE glyphs (solid shapes that survive a monochrome display and fit in
+     10 px beside a distance value): circle = 吻合 / ok, triangle = 微偏 /
+     warn, square = 偏离 / bad. */
+  --ico-ok: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cpath d='M4.7 8.3l2.2 2.2 4.4-4.7' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='7.25' mask='url(%23m)'/%3E%3C/svg%3E");
+  --ico-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cpath d='M8 5.7v3.5' stroke='%23000' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='11.7' r='1.05'/%3E%3C/mask%3E%3Cpath d='M6.55 1.95a1.66 1.66 0 0 1 2.9 0l5.7 10.1a1.66 1.66 0 0 1-1.45 2.47H2.3A1.66 1.66 0 0 1 .85 12.05z' mask='url(%23m)'/%3E%3C/svg%3E");
+  --ico-bad: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cpath d='M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6' stroke='%23000' stroke-width='1.8' stroke-linecap='round'/%3E%3C/mask%3E%3Cpath d='M5.2.9h5.6l4.3 4.3v5.6l-4.3 4.3H5.2L.9 10.8V5.2z' stroke='%23000' stroke-width='.8' stroke-linejoin='round' mask='url(%23m)'/%3E%3C/svg%3E");
+  --ico-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Ccircle cx='8' cy='4.9' r='1.05' fill='%23000'/%3E%3Cpath d='M8 7.3v4.4' stroke='%23000' stroke-width='1.8' stroke-linecap='round'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='7.25' mask='url(%23m)'/%3E%3C/svg%3E");
+  --ico-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 6.2 8 9.7l3.5-3.5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ico-diamond: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.8 14.2 8 8 14.2 1.8 8z' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ico-play: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 3.4v9.2l7.4-4.6z' fill='%23000'/%3E%3C/svg%3E");
+  --ico-offline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.2 2.2l11.6 11.6' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='M3.2 6.6a9 9 0 0 1 9.6 0M5.4 9.2a5.4 5.4 0 0 1 5.2 0' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='12.3' r='1.2'/%3E%3C/svg%3E");
+  --ico-diamond-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.8 14.2 8 8 14.2 1.8 8z'/%3E%3C/svg%3E");
+  --ico-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.2' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E");
+  --glyph-ok: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3C/svg%3E");
+  --glyph-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.2 14.6 13.6H1.4z'/%3E%3C/svg%3E");
+  --glyph-bad: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2.6' y='2.6' width='10.8' height='10.8' rx='1.4'/%3E%3C/svg%3E");
+
+  accent-color: var(--accent);
 }
 
-:root[data-density="compact"] {
-  --band: 22px;
-  --rowpad: 7px;
+/* -------------------------------------------------------------------------
+   2. Light theme (default) — "Clear Glass"
+   ------------------------------------------------------------------------- */
+:root,
+:root[data-theme="light"],
+:root:not([data-theme="dark"]):has(> head > meta[name="color-scheme"][content="light"]),
+:root:not([data-theme="dark"]):has(meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+
+  /* Surfaces — every one that can hold a swatch is chroma 0 */
+  --bg: #f5f5f8;              /* page canvas, the only cool cast, never under data */
+  --bg-deep: #f0f0f3;         /* footer / outer zones */
+  --panel: #ffffff;           /* cards, the data surface */
+  --raised: #f9f9f9;          /* hover / selected row inside a panel */
+  --sunken: #f3f3f3;          /* tracks, wells, segmented track */
+  --data: var(--panel);       /* the only surface a swatch may sit on */
+  --chrome: #ffffff;          /* sticky header: OPAQUE, no blur */
+  --tip-bg: #ffffff;          /* loupe: OPAQUE, carries a data chip */
+  --scrim: oklch(0.2 0.01 286 / 0.56);   /* flat dim, no backdrop-filter */
+  --overlay: var(--chrome);              /* legacy alias, now opaque */
+  --overlay-strong: var(--panel);        /* legacy alias, now opaque */
+
+  /* Lines */
+  --line: #86868b;            /* CONTROL border, 3.62:1 on panel. Literal for the canvas. */
+  --line-2: #e9e9eb;          /* hairline divider (decorative, exempt) */
+  --line-hair: var(--line-2); /* same thing, clearer name at call sites */
+  --line-strong: #6b6b70;     /* hovered / pressed control border, 5.30:1 on panel */
+
+  /* Ink */
+  --ink: #19191c;             /* 17.54:1 on panel. Literal for the canvas. */
+  --ink-2: #55555a;           /* 7.45:1 */
+  --ink-3: #6e6e74;           /* 5.07:1 on panel, 4.66:1 on bg. Literal for the canvas. */
+  --ink-4: #9e9ea3;           /* disabled / non-text only (exempt from 1.4.3) */
+  --placeholder: var(--ink-3);/* placeholder text must clear 4.5:1, so it uses ink-3 */
+  --ink-inv: #fcfcfd;
+
+  /* Brand accent — "Refraction Blue" 折射蓝 (the most-refracted wavelength).
+     Hue 268 is far from the three verdict hues (152 / 66 / 25), so a blue
+     element can never be read as a verdict. */
+  --accent: #3757df;          /* primary fill; white label 5.84:1 */
+  --accent-hover: #2c48cb;
+  --accent-press: #243cae;
+  --accent-ink: #ffffff;
+  --accent-text: #304ccc;     /* accent-coloured text and links, 6.93:1 on panel */
+  --accent-soft: #ebf1ff;     /* selected wash (chrome only, never under data) */
+  --accent-line: #9db2f5;
+  --focus-color: #3757df;
+  --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgb(55 87 223 / 0.5);
+
+  /* Verdict + info tones: base (marks, bars, icons) / text (AA) / soft (badge
+     fill) / line (badge edge). Every use pairs the tone with an icon or a
+     word, so nothing depends on colour alone. */
+  --ok: #0c994f;              /* marks, bars, icons: 3.4:1 on panel */
+  --ok-text: #006e35;         /* 6.4:1 on panel, 5.8:1 on ok-soft */
+  --ok-soft: #e2fae7;
+  --ok-line: #aae1b7;
+  --warn: #d58000;            /* 3.04:1 on panel: the lightest mark, still >= 3:1 */
+  --warn-text: #995600;       /* 5.7:1 on panel, 5.1:1 on warn-soft */
+  --warn-soft: #fff2d3;
+  --warn-line: #f9cc87;
+  --bad: #e0383b;
+  --bad-text: #b51e26;        /* 6.6:1 on panel, 5.8:1 on bad-soft */
+  --bad-soft: #ffeceb;
+  --bad-line: #fbbbba;
+  --info: #55555a;            /* info is deliberately hue-less: ink + icon */
+  --info-text: #4a4a4f;
+  --info-soft: #f3f3f3;
+  --info-line: #d2d2d6;
+
+  /* Data presentation */
+  --swatch-ring: inset 0 0 0 1px rgb(0 0 0 / 0.08);   /* edge only, never tints the chip */
+  --hatch: #e6e6e6;                                /* empty / waiting slot hatching */
+
+  /* Elevation (light: hairline + soft drop) */
+  --shadow-0: 0 0 0 1px rgb(20 20 30 / 0.06);
+  --shadow-1: 0 0 0 1px rgb(20 20 30 / 0.05), 0 1px 2px rgb(20 20 30 / 0.05),
+    0 2px 6px -2px rgb(20 20 30 / 0.05);
+  --shadow-2: 0 0 0 1px rgb(20 20 30 / 0.05), 0 2px 4px rgb(20 20 30 / 0.04),
+    0 12px 32px -12px rgb(20 20 30 / 0.14);
+  --shadow-3: 0 0 0 1px rgb(20 20 30 / 0.06), 0 6px 16px -4px rgb(20 20 30 / 0.1),
+    0 24px 56px -20px rgb(20 20 30 / 0.24);
+  --shadow-float: 0 0 0 1px rgb(20 20 30 / 0.07), 0 12px 32px -8px rgb(20 20 30 / 0.16),
+    0 40px 100px -24px rgb(20 20 30 / 0.32);
+  --shadow-accent: 0 1px 2px rgb(40 60 160 / 0.3), 0 6px 16px -6px rgb(55 87 223 / 0.55);
+
+  /* Aurora: page-background zone only (Easy hero). Never near a data card. */
+  --aurora-1: oklch(0.86 0.1 300 / 0.36);
+  --aurora-2: oklch(0.9 0.09 215 / 0.34);
+  --aurora-3: oklch(0.93 0.08 60 / 0.3);
+
+  /* Brand art: logo facet + hero prism (chrome only, never near data) */
+  --logo-facet-1: #474a54;    /* graphite glass facet, top-left */
+  --logo-facet-2: #15161b;    /* bottom-right */
+  --logo-seam: rgb(255 255 255 / 0.5);
+  --prism-a: rgb(255 255 255 / 0.96);
+  --prism-b: rgb(236 236 240 / 0.9);
+  --prism-c: rgb(248 248 250 / 0.92);
+  --prism-facet-o: 0.34;
+  --prism-edge: rgb(40 40 50 / 0.16);
+  --prism-hi: #ffffff;
+  --prism-shadow: rgb(20 20 30 / 0.16);
+  --beam-core: #ffffff;
+  --beam-halo: rgb(120 120 135 / 0.38);
 }
 
+/* -------------------------------------------------------------------------
+   3. Dark theme — "Obsidian Glass"
+   Written twice on purpose: once inside prefers-color-scheme (system), once
+   as the explicit override (data-theme / meta). Same token names.
+   ------------------------------------------------------------------------- */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: oklch(0.165 0 0);
-    --panel: oklch(0.195 0 0);
-    --raise: oklch(0.235 0 0);
-    --line: oklch(0.34 0 0);
-    --line-2: oklch(0.255 0 0);
-    --ink: oklch(0.95 0 0);
-    --ink-2: oklch(0.74 0 0);
-    --ink-3: oklch(0.58 0 0);
-    --ink-inv: oklch(0.16 0 0);
-    --hatch: oklch(0.29 0 0);
-
-    --ok: oklch(0.80 0.14 150);
-    --warn: oklch(0.84 0.13 85);
-    --bad: oklch(0.70 0.18 30);
-
-    --backdrop-scrim: rgba(0, 0, 0, 0.68);
-    --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.62);
+  :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])):not(:has(meta[name="color-scheme"][content="light"])) {
+    color-scheme: dark;
+    --bg: #0a0a0b;
+    --bg-deep: #070708;
+    --panel: #191919;
+    --raised: #222222;
+    --sunken: #121212;
+    --data: var(--panel);
+    --chrome: #191919;
+    --tip-bg: #2c2c2e;
+    --scrim: oklch(0.05 0.005 286 / 0.6);
+    --overlay: var(--chrome);
+    --overlay-strong: var(--panel);
+    --line: #6e6e73;          /* 3.47:1 on panel. Literal for the canvas. */
+    --line-2: #2a2a2c;
+    --line-hair: var(--line-2);
+    --line-strong: #8e8e93;
+    --ink: #f3f3f5;            /* 15.87:1 on panel. Literal for the canvas. */
+    --ink-2: #bababe;
+    --ink-3: #919197;          /* 5.61:1 on panel. Literal for the canvas. */
+    --ink-4: #6f6f73;
+    --placeholder: var(--ink-3);
+    --ink-inv: #1c1c1e;
+    --accent: #4366e8;         /* white label 4.89:1 */
+    --accent-hover: #5778ee;
+    --accent-press: #3757df;
+    --accent-ink: #ffffff;
+    --accent-text: #9cb8ff;    /* 8.94:1 on panel */
+    --accent-soft: #1d2848;
+    --accent-line: #4a5f9e;
+    --focus-color: #8fb0ff;
+    --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgb(143 176 255 / 0.55);
+    --ok: #4ac777;
+    --ok-text: #7fe0a2;
+    --ok-soft: #14261c;
+    --ok-line: #2c5a3f;
+    --warn: #f9b73f;
+    --warn-text: #f7c86a;
+    --warn-soft: #2a2214;
+    --warn-line: #6b5324;
+    --bad: #f75d59;
+    --bad-text: #ff9c98;
+    --bad-soft: #2b1717;
+    --bad-line: #6e2f2e;
+    --info: #bababe;
+    --info-text: #c8c8cc;
+    --info-soft: #242426;
+    --info-line: #3b3b3e;
+    --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+    --hatch: #2e2e2e;
+    --shadow-0: 0 0 0 1px rgb(255 255 255 / 0.06);
+    --shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 0 0 1px rgb(255 255 255 / 0.06),
+      0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
+      0 16px 40px -16px rgb(0 0 0 / 0.7);
+    --shadow-3: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08),
+      0 28px 60px -20px rgb(0 0 0 / 0.8);
+    --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
+      0 48px 120px -30px rgb(0 0 0 / 0.9);
+    --shadow-accent: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 20px -8px rgb(67 102 232 / 0.6);
+    --aurora-1: oklch(0.42 0.15 295 / 0.3);
+    --aurora-2: oklch(0.45 0.11 220 / 0.24);
+    --aurora-3: oklch(0.45 0.1 50 / 0.16);
+    --logo-facet-1: #ffffff;
+    --logo-facet-2: #b6bac5;
+    --logo-seam: rgb(255 255 255 / 0);
+    --prism-a: rgb(74 74 78 / 0.92);
+    --prism-b: rgb(40 40 43 / 0.9);
+    --prism-c: rgb(50 50 54 / 0.9);
+    --prism-facet-o: 0.42;
+    --prism-edge: rgb(255 255 255 / 0.2);
+    --prism-hi: rgb(255 255 255 / 0.55);
+    --prism-shadow: rgb(0 0 0 / 0.7);
+    --beam-core: #ffffff;
+    --beam-halo: rgb(255 255 255 / 0.42);
   }
 }
 
-/* Explicit override via <meta name="color-scheme"> per modern-web-guidance `dark-mode-toggle` */
-:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+:root[data-theme="dark"],
+:root:not([data-theme="light"]):has(> head > meta[name="color-scheme"][content="dark"]),
+:root:not([data-theme="light"]):has(meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --bg: oklch(0.165 0 0);
-  --panel: oklch(0.195 0 0);
-  --raise: oklch(0.235 0 0);
-  --line: oklch(0.34 0 0);
-  --line-2: oklch(0.255 0 0);
-  --ink: oklch(0.95 0 0);
-  --ink-2: oklch(0.74 0 0);
-  --ink-3: oklch(0.58 0 0);
-  --ink-inv: oklch(0.16 0 0);
-  --hatch: oklch(0.29 0 0);
-
-  --ok: oklch(0.80 0.14 150);
-  --warn: oklch(0.84 0.13 85);
-  --bad: oklch(0.70 0.18 30);
-
-  --backdrop-scrim: rgba(0, 0, 0, 0.68);
-  --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.62);
+  --bg: #0a0a0b;
+  --bg-deep: #070708;
+  --panel: #191919;
+  --raised: #222222;
+  --sunken: #121212;
+  --data: var(--panel);
+  --chrome: #191919;
+  --tip-bg: #2c2c2e;
+  --scrim: oklch(0.05 0.005 286 / 0.6);
+  --overlay: var(--chrome);
+  --overlay-strong: var(--panel);
+  --line: #6e6e73;
+  --line-2: #2a2a2c;
+  --line-hair: var(--line-2);
+  --line-strong: #8e8e93;
+  --ink: #f3f3f5;
+  --ink-2: #bababe;
+  --ink-3: #919197;
+  --ink-4: #6f6f73;
+  --placeholder: var(--ink-3);
+  --ink-inv: #1c1c1e;
+  --accent: #4366e8;
+  --accent-hover: #5778ee;
+  --accent-press: #3757df;
+  --accent-ink: #ffffff;
+  --accent-text: #9cb8ff;
+  --accent-soft: #1d2848;
+  --accent-line: #4a5f9e;
+  --focus-color: #8fb0ff;
+  --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgb(143 176 255 / 0.55);
+  --ok: #4ac777;
+  --ok-text: #7fe0a2;
+  --ok-soft: #14261c;
+  --ok-line: #2c5a3f;
+  --warn: #f9b73f;
+  --warn-text: #f7c86a;
+  --warn-soft: #2a2214;
+  --warn-line: #6b5324;
+  --bad: #f75d59;
+  --bad-text: #ff9c98;
+  --bad-soft: #2b1717;
+  --bad-line: #6e2f2e;
+  --info: #bababe;
+  --info-text: #c8c8cc;
+  --info-soft: #242426;
+  --info-line: #3b3b3e;
+  --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  --hatch: #2e2e2e;
+  --shadow-0: 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 0 0 1px rgb(255 255 255 / 0.06),
+    0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
+    0 16px 40px -16px rgb(0 0 0 / 0.7);
+  --shadow-3: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08),
+    0 28px 60px -20px rgb(0 0 0 / 0.8);
+  --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
+    0 48px 120px -30px rgb(0 0 0 / 0.9);
+  --shadow-accent: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 20px -8px rgb(67 102 232 / 0.6);
+  --aurora-1: oklch(0.42 0.15 295 / 0.3);
+  --aurora-2: oklch(0.45 0.11 220 / 0.24);
+  --aurora-3: oklch(0.45 0.1 50 / 0.16);
+  --logo-facet-1: #ffffff;
+  --logo-facet-2: #b6bac5;
+  --logo-seam: rgb(255 255 255 / 0);
+  --prism-a: rgb(74 74 78 / 0.92);
+  --prism-b: rgb(40 40 43 / 0.9);
+  --prism-c: rgb(50 50 54 / 0.9);
+  --prism-facet-o: 0.42;
+  --prism-edge: rgb(255 255 255 / 0.2);
+  --prism-hi: rgb(255 255 255 / 0.55);
+  --prism-shadow: rgb(0 0 0 / 0.7);
+  --beam-core: #ffffff;
+  --beam-halo: rgb(255 255 255 / 0.42);
 }
 
-:root:has(> head > meta[name="color-scheme"][content="light"]) {
-  color-scheme: light;
-  --bg: oklch(0.955 0.002 85);
-  --panel: oklch(0.985 0.001 85);
-  --raise: oklch(0.93 0.002 85);
-  --line: oklch(0.76 0.002 85);
-  --line-2: oklch(0.875 0.002 85);
-  --ink: oklch(0.19 0 0);
-  --ink-2: oklch(0.41 0 0);
-  --ink-3: oklch(0.53 0 0);
-  --ink-inv: oklch(0.98 0 0);
-  --hatch: oklch(0.84 0 0);
-
-  --ok: oklch(0.52 0.13 150);
-  --warn: oklch(0.58 0.13 70);
-  --bad: oklch(0.54 0.19 28);
-
-  --backdrop-scrim: rgba(0, 0, 0, 0.44);
-  --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.32);
-}
-
-/* Semantic compatibility aliases (all strictly zero-chroma) */
+/* -------------------------------------------------------------------------
+   4. Legacy aliases (names the current CSS and inline styles already use)
+   ------------------------------------------------------------------------- */
 :root {
+  --raise: var(--raised);
+  --backdrop-scrim: var(--scrim);
+  --ring: var(--focus-ring);
+  --glass: var(--chrome);        /* legacy name, now an OPAQUE surface */
+  --bg-2: var(--bg-deep);
+  --accent-2: var(--accent-hover);
+  --aurora-a: var(--aurora-1);
+  --aurora-b: var(--aurora-2);
+  --aurora-c: var(--aurora-3);
   --bg-window: var(--bg);
   --bg-card: var(--panel);
-  --bg-secondary: var(--raise);
-  --bg-tertiary: var(--line-2);
+  --bg-secondary: var(--raised);
+  --bg-tertiary: var(--sunken);
   --bg-input: var(--panel);
   --border-hairline: var(--line-2);
   --border-strong: var(--line);
   --text-primary: var(--ink);
   --text-secondary: var(--ink-2);
   --text-tertiary: var(--ink-3);
+  /* --bg --panel --line --line-2 --ink --ink-2 --ink-3 --ink-inv --hatch
+     --ok --warn --bad --r --rail --band --rowpad --ease --f-sans --f-mono
+     --shadow-float are defined above under their own names. */
 }
 
+/* -------------------------------------------------------------------------
+   5. Density: compact  (html[data-density="compact"], written by Settings)
+   ------------------------------------------------------------------------- */
+:root[data-density="compact"] {
+  --fs-body: 14px;
+  --fs-body-sm: 13px;
+  --fs-display: 54px;
+  --ctl-h: 38px;
+  --ctl-h-sm: 30px;
+  --band: 20px;
+  --rowpad: 6px;
+  --slot-gap: 2px;
+  --gutter: 16px;
+  --ruler-h: 54px;
+  --s-6: 20px;
+  --s-8: 26px;
+}
+
+/* -------------------------------------------------------------------------
+   6. Increased contrast (macOS "Increase contrast", Windows HC off)
+   Control edges and hairlines move up; tertiary ink moves up one step.
+   ------------------------------------------------------------------------- */
+@media (prefers-contrast: more) {
+  :root {
+    --line: #6b6b70;          /* 5.30:1 on panel */
+    --line-2: #c6c6ca;
+    --line-strong: #55555a;
+    --ink-3: #55555a;
+    --ink-4: #6e6e74;
+    --swatch-ring: inset 0 0 0 1px rgb(0 0 0 / 0.35);
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --line: #8e8e93;
+    --line-2: #4b4c4f;
+    --line-strong: #b4b4b9;
+    --ink-3: #b4b4b9;
+    --ink-4: #919197;
+    --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.32);
+  }
+}
+@media (prefers-contrast: more) {
+  :root[data-theme="dark"],
+  :root:not([data-theme="light"]):has(> head > meta[name="color-scheme"][content="dark"]) {
+    --line: #8e8e93;
+    --line-2: #4b4c4f;
+    --line-strong: #b4b4b9;
+    --ink-3: #b4b4b9;
+    --ink-4: #919197;
+    --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.32);
+  }
+}
+
+/* -------------------------------------------------------------------------
+   7. Reduced motion: keep state changes, drop travel and ALL looping motion
+   (base.css also sets animation-iteration-count: 1 !important)
+   ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 1ms;
+    --dur-2: 1ms;
+    --dur-3: 1ms;
+    --dur-4: 1ms;
+    --ease-spring: linear;
+  }
+}
+
+/* -------------------------------------------------------------------------
+   8. Windows forced colors
+   Chrome maps to system colours; data keeps its measured colour through
+   forced-color-adjust: none in base.css. box-shadow is dropped by the UA in
+   this mode, so every control that draws its edge as an inset ring must also
+   carry a real border: base.css / primitives.css reserve a 1 px transparent
+   border on those controls and the forced-colors blocks in each file set it
+   to CanvasText. --line / --ink / --ink-3 deliberately stay LITERAL HEX here
+   so RgbCubeCanvas keeps painting; CSS borders are forced to CanvasText by
+   the user agent anyway.
+   ------------------------------------------------------------------------- */
 @media (forced-colors: active) {
   :root {
     --bg: Canvas;
+    --bg-deep: Canvas;
     --panel: Canvas;
-    --raise: Canvas;
-    --line: CanvasText;
+    --raised: Canvas;
+    --sunken: Canvas;
+    --data: Canvas;
+    --chrome: Canvas;
+    --tip-bg: Canvas;
+    --scrim: transparent;
+    --overlay: Canvas;
+    --overlay-strong: Canvas;
+
+    --line: #86868b;           /* canvas only; CSS borders are UA-forced */
     --line-2: GrayText;
-    --ink: CanvasText;
+    --line-hair: GrayText;
+    --line-strong: CanvasText;
+
+    --ink: #19191c;            /* canvas only */
     --ink-2: CanvasText;
-    --ink-3: GrayText;
+    --ink-3: #6e6e74;          /* canvas only */
+    --ink-4: GrayText;
+    --placeholder: GrayText;
     --ink-inv: Canvas;
-    --ok: Highlight;
-    --warn: Highlight;
+
+    --accent: Highlight;
+    --accent-hover: Highlight;
+    --accent-press: Highlight;
+    --accent-ink: HighlightText;
+    --accent-text: LinkText;
+    --accent-soft: Canvas;
+    --accent-line: Highlight;
+    --focus-color: Highlight;
+    --focus-ring: 0 0 0 2px Highlight;
+
+    --ok: CanvasText;
+    --ok-text: CanvasText;
+    --ok-soft: Canvas;
+    --ok-line: CanvasText;
+    --warn: CanvasText;
+    --warn-text: CanvasText;
+    --warn-soft: Canvas;
+    --warn-line: CanvasText;
     --bad: Mark;
+    --bad-text: CanvasText;
+    --bad-soft: Canvas;
+    --bad-line: CanvasText;
+    --info: CanvasText;
+    --info-text: CanvasText;
+    --info-soft: Canvas;
+    --info-line: GrayText;
+
+    --swatch-ring: inset 0 0 0 1px CanvasText;
+    --hatch: GrayText;
+    --shadow-0: none;
+    --shadow-1: none;
+    --shadow-2: none;
+    --shadow-3: none;
+    --shadow-float: none;
+    --shadow-accent: none;
+    --aurora-1: transparent;
+    --aurora-2: transparent;
+    --aurora-3: transparent;
+    --logo-facet-1: CanvasText;
+    --logo-facet-2: CanvasText;
+    --logo-seam: Canvas;
+    --prism-a: Canvas;
+    --prism-b: Canvas;
+    --prism-c: Canvas;
+    --prism-edge: CanvasText;
+    --beam-core: CanvasText;
+    --beam-halo: transparent;
   }
 }

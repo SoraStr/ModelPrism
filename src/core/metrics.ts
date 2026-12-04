@@ -913,6 +913,22 @@ function detectResponseIdFormatSplit(samples: readonly ProbeSample[]): string | 
   return null;
 }
 
+function isPingPongStub(s: ProbeSample): boolean {
+  const rid = typeof s.response_id === "string" ? s.response_id.trim() : "";
+  if (/^msg_ping/i.test(rid)) return true;
+  const raw = (s.raw_text ?? "").trim();
+  if (
+    /^pong$/i.test(raw) &&
+    (s.usage?.input_tokens ?? 999) <= 2 &&
+    (s.usage?.output_tokens ?? 999) <= 2
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const CANONICAL_ANTHROPIC_MSG01_RE = /^msg_01[1-9A-HJ-NP-Za-km-z]{22}$/;
+
 export function detectQueryAnomalies(
   samples: readonly ProbeSample[],
   options: {
@@ -935,6 +951,20 @@ export function detectQueryAnomalies(
 
   const t1Samples = samples.filter((s) => Math.abs((s.temperature ?? 1.0) - 1.0) < 1e-4);
   const t0Samples = samples.filter((s) => Math.abs((s.temperature ?? 1.0) - 0.0) < 1e-4);
+
+  const pingPongCount = samples.filter(isPingPongStub).length;
+  if (pingPongCount > 0) {
+    const share = pingPongCount / samples.length;
+    const pct = `${(share * 100).toFixed(1)}%`;
+    anomalies.push({
+      code: "probe_interception_pong",
+      severity: share >= 0.3 ? "critical" : "warning",
+      title: dict.anomalies.probe_interception_pong.title,
+      detail: dict.anomalies.probe_interception_pong.detail(pingPongCount, pct),
+      count: pingPongCount,
+      share,
+    });
+  }
 
   const validCount = samples.filter((s) => s.parsed?.status === "valid").length;
   const validityRate = validCount / samples.length;
@@ -983,6 +1013,7 @@ export function detectQueryAnomalies(
         (s.usage?.output_tokens ?? 0) > 35 &&
         !s.parsed?.has_reasoning_trace &&
         !s.explicit_reasoning &&
+        !s.anthropic_telemetry?.has_thinking_block &&
         (s.usage?.reasoning_tokens ?? 0) === 0
     ).length;
     if (highOverheadCount > 0) {
@@ -1008,13 +1039,14 @@ export function detectQueryAnomalies(
   const hasElevatedNativeInput = /(?:^|[\/-])pro(?:$|-)|grok-4\.[5-9]/i.test(modelHint);
   const withInput = samples.filter(
     (s) =>
+      !isPingPongStub(s) &&
       typeof s.usage?.input_tokens === "number" &&
       Number.isFinite(s.usage.input_tokens) &&
       s.usage.input_tokens > 0
   );
 
   if (!isMultiAgentModel && withInput.length >= 4) {
-    const injectCutoff = hasElevatedNativeInput ? 2400 : 600;
+    const injectCutoff = hasElevatedNativeInput ? 2400 : 240;
     const injectedSamples = withInput.filter((s) => (s.usage?.input_tokens ?? 0) >= injectCutoff);
     if (injectedSamples.length >= Math.max(2, Math.ceil(withInput.length * 0.1))) {
       const medInjected = Math.round(median(injectedSamples.map((s) => s.usage!.input_tokens!)) ?? 0);
@@ -1238,6 +1270,83 @@ export function detectQueryAnomalies(
         detail: dict.anomalies.reported_model_mismatch.detail(options.claimedModel, mismatched),
       });
     }
+  }
+
+  // Anthropic msg_01 Base58 compliance check (exclude msg_ping / Bedrock msg_bdrk_)
+  const msg01Ids = samples
+    .filter((s) => !isPingPongStub(s))
+    .map((s) => (typeof s.response_id === "string" ? s.response_id.trim() : ""))
+    .filter((rid) => /^msg_01/i.test(rid));
+  if (msg01Ids.length >= 6) {
+    const nonCanon = msg01Ids.filter((rid) => !CANONICAL_ANTHROPIC_MSG01_RE.test(rid));
+    if (nonCanon.length >= 2 && nonCanon.length / msg01Ids.length >= 0.15) {
+      const badCharSet = new Set<string>();
+      for (const rid of nonCanon) {
+        const tail = rid.slice(6);
+        for (const ch of tail) {
+          if ("0OIl".includes(ch)) badCharSet.add(ch);
+        }
+      }
+      const share = nonCanon.length / msg01Ids.length;
+      const pct = `${(share * 100).toFixed(1)}%`;
+      anomalies.push({
+        code: "non_canonical_anthropic_id",
+        severity: "warning",
+        title: dict.anomalies.non_canonical_anthropic_id.title,
+        detail: dict.anomalies.non_canonical_anthropic_id.detail(
+          nonCanon.length,
+          msg01Ids.length,
+          pct,
+          Array.from(badCharSet).sort()
+        ),
+        count: nonCanon.length,
+        share,
+      });
+    }
+  }
+
+  // Forged UUID thinking signature screen
+  const forgedUuidSigs = samples.filter(
+    (s) => s.anthropic_telemetry?.thinking_signature_kind === "fake_uuid"
+  );
+  if (forgedUuidSigs.length > 0) {
+    const share = forgedUuidSigs.length / samples.length;
+    const pct = `${(share * 100).toFixed(1)}%`;
+    anomalies.push({
+      code: "forged_thinking_signature",
+      severity: "critical",
+      title: dict.anomalies.forged_thinking_signature.title,
+      detail: dict.anomalies.forged_thinking_signature.detail(forgedUuidSigs.length, pct),
+      count: forgedUuidSigs.length,
+      share,
+    });
+  }
+
+  // Oversized encrypted thinking signature while reporting 0 billed thinking_tokens
+  const oversizedZeroThink = samples.filter(
+    (s) =>
+      s.anthropic_telemetry?.has_thinking_block === true &&
+      s.anthropic_telemetry.thinking_signature_len >= 1600 &&
+      (s.usage?.reasoning_tokens ?? 0) === 0
+  );
+  if (oversizedZeroThink.length >= Math.max(3, Math.ceil(samples.length * 0.1))) {
+    const medBytes =
+      median(oversizedZeroThink.map((s) => Math.round((s.anthropic_telemetry!.thinking_signature_len * 3) / 4))) ??
+      0;
+    const share = oversizedZeroThink.length / samples.length;
+    const pct = `${(share * 100).toFixed(1)}%`;
+    anomalies.push({
+      code: "thinking_signature_size_anomaly",
+      severity: "warning",
+      title: dict.anomalies.thinking_signature_size_anomaly.title,
+      detail: dict.anomalies.thinking_signature_size_anomaly.detail(
+        oversizedZeroThink.length,
+        pct,
+        (medBytes / 1024).toFixed(1)
+      ),
+      count: oversizedZeroThink.length,
+      share,
+    });
   }
 
   // Cross-gateway surface drift: low core energy yet elevated hex_jsd

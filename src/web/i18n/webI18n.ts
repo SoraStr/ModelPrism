@@ -1,4 +1,5 @@
-import type { Locale } from "../../core/types.js";
+import type { Locale, ProbePreset } from "../../core/types.js";
+import { APP_VERSION } from "../releaseNotes.js";
 
 export interface WebStrings {
   brandSubtitle: string;
@@ -80,6 +81,10 @@ export interface WebStrings {
     estTokens: string;
     expandSwatches: string;
     collapseSwatches: string;
+    acqRecovered: string;
+    acqInvalid: string;
+    acqInFlight: string;
+    acqPending: string;
   };
   results: {
     matchScoreLabel: string;
@@ -151,6 +156,10 @@ export interface WebStrings {
       status: string;
     };
     noSamples: string;
+    belowTau: string;
+    nearTau: string;
+    aboveTau: string;
+    partialWarn: (valid: number, total: number) => string;
   };
   compare: {
     heroTitle: string;
@@ -166,6 +175,8 @@ export interface WebStrings {
     dnaSubtitle: string;
     cubeSubtitle: string;
     permLabel: string;
+    samplingTitle: string;
+    deepTitle: string;
   };
   library: {
     heroTitle: (countLabel: string) => string;
@@ -201,6 +212,10 @@ export interface WebStrings {
     enrollVendorLabel: string;
     enrollFamilyLabel: string;
     enrollSubmitBtn: string;
+    legendSwatches: string;
+    legendCounts: string;
+    resetFilters: string;
+    enrollIdInvalid: string;
   };
   settings: {
     appearanceLabel: string;
@@ -221,9 +236,32 @@ export interface WebStrings {
     aboutDoi: string;
     aboutLicense: string;
     aboutVersion: string;
+    aboutOriginRepo: string;
+    aboutCredit: string;
     closeBtn: string;
+    aboutProductName: string;
+    labelsLabel: string;
+    labelsHint: string;
+    labelsHover: string;
+    labelsAlways: string;
+    densityLabel: string;
+    densityComfy: string;
+    densityCompact: string;
+    colorbarLabel: string;
+    colorbarHint: string;
+    colorbarOn: string;
+    colorbarOff: string;
   };
   easy: {
+    hero: {
+      eyebrow: string;
+      // [0] plain, [1] spectrum-underlined, [2] tail (may be "")
+      title: readonly [string, string, string];
+      sub: string;
+      factKey: string;
+      factLocal: string;
+      factLibrary: (countLabel: string) => string;
+    };
     steps: {
       target: string;
       suspicions: string;
@@ -286,6 +324,15 @@ export interface WebStrings {
     compareSideBTitle: string;
     compareFetchDropdown: string;
     compareSameModelHint: string;
+    presetLabels: Record<ProbePreset, string>;
+    compareBudgetSummary: (rounds: string, calls: number) => string;
+    compareNeedUrl: string;
+    compareStartBlocked: (
+      needAUrl: boolean,
+      needAModel: boolean,
+      needBUrl: boolean
+    ) => string;
+    emptyFieldTag: string;
     step4Title: string;
     runningQueueProgress: (current: number, total: number, modelId: string, roundLabel: string) => string;
     runningCompareProgress: (roundLabel: string) => string;
@@ -293,6 +340,7 @@ export interface WebStrings {
     roundStealthLabel: string;
     abortBtn: string;
     abortedNotice: string;
+    abortedEmptyNotice: string;
     reportTitle: string;
     checklistTitle: string;
     accessNotesTitle: string;
@@ -322,18 +370,27 @@ export interface WebStrings {
       signal: string;
       confirmed: string;
       note: string;
+      inconclusive: string;
     };
+    coverIndexLabel: string;
+    sigClaimed: string;
+    sigMeasured: string;
+    sigClosest: string;
+    sigThisRun: string;
   };
   common: {
     close: string;
     loading: string;
     errorPrefix: string;
+    selectSearchPlaceholder: string;
+    selectNoMatch: string;
     aborted: string;
+    colophon: string;
   };
 }
 
 const ZH_CN: WebStrings = {
-  brandSubtitle: "基于色彩偏好的模型一致性检测工具",
+  brandSubtitle: "改良自影色舞 HuePrint 色彩指纹方法的模型验真工具",
   uiMode: {
     switcherLabel: "界面模式",
     easy: "简易模式",
@@ -413,6 +470,10 @@ const ZH_CN: WebStrings = {
     estTokens: "Token 用量",
     expandSwatches: "展开色块明细",
     collapseSwatches: "收起色块",
+    acqRecovered: "已回收",
+    acqInvalid: "无效",
+    acqInFlight: "发送中",
+    acqPending: "排队中",
   },
   results: {
     matchScoreLabel: "匹配度",
@@ -487,6 +548,10 @@ const ZH_CN: WebStrings = {
       status: "状态",
     },
     noSamples: "暂无样本数据",
+    belowTau: "低于阈值 τ",
+    nearTau: "接近阈值 τ",
+    aboveTau: "高于阈值 τ",
+    partialWarn: (valid, total) => `有效回答 ${valid} / ${total}，低于 80%，建议深度复核`,
   },
   compare: {
     heroTitle: "双接口对照",
@@ -502,6 +567,8 @@ const ZH_CN: WebStrings = {
     dnaSubtitle: "按探针对比两个接口的颜色分布（基于能量距离判定）",
     cubeSubtitle: "叠加对比接口 A（◎ 圆点）与接口 B（◆ 菱形）在 RGB100 空间的重合度",
     permLabel: "双端置换检验 p 值",
+    samplingTitle: "采样设置",
+    deepTitle: "深度检视",
   },
   library: {
     heroTitle: (countLabel) => `参考指纹库（${countLabel} 模型）`,
@@ -537,12 +604,16 @@ const ZH_CN: WebStrings = {
     enrollVendorLabel: "厂商 / 分类",
     enrollFamilyLabel: "模型家族",
     enrollSubmitBtn: "开始采样并保存",
+    legendSwatches: "6 个色块是该模型的签名色",
+    legendCounts: "单元数 / 样本点数",
+    resetFilters: "清除筛选",
+    enrollIdInvalid: "请填写基准 ID",
   },
   settings: {
     appearanceLabel: "外观主题",
     appearanceSystem: "跟随系统",
-    appearanceLight: "样张纸",
-    appearanceDark: "暗房",
+    appearanceLight: "浅色",
+    appearanceDark: "深色",
     languageLabel: "界面语言",
     concurrencyLabel: "默认并发请求数",
     concurrencyHint: "同时发送的探针请求数（1–12，推荐 6）",
@@ -557,10 +628,32 @@ const ZH_CN: WebStrings = {
     aboutAuthor: "工具及论文作者: Kirarin (kirarin@kirarin.dev)",
     aboutDoi: "影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930",
     aboutLicense: "本工具采用 MIT 协议。",
-    aboutVersion: "当前版本: v1.0.0",
+    aboutVersion: `当前版本: v${APP_VERSION}`,
+    aboutOriginRepo: "原仓库：SoraStr/HuePrintWeb",
+    aboutCredit: "ModelTrace 制作组在此感谢该方法原作者 Kirarin。",
     closeBtn: "完成",
+    aboutProductName: "棱镜 ModelPrism",
+    labelsLabel: "色值标签",
+    labelsHint: "色块下方的 #RRGGBB 文字",
+    labelsHover: "悬停显示",
+    labelsAlways: "始终显示",
+    densityLabel: "信息密度",
+    densityComfy: "舒适",
+    densityCompact: "紧凑",
+    colorbarLabel: "顶部色条",
+    colorbarHint: "页面顶端显示本次实测颜色",
+    colorbarOn: "开",
+    colorbarOff: "关",
   },
   easy: {
+    hero: {
+      eyebrow: "改良自影色舞 HuePrint 色彩指纹方法",
+      title: ["你所用的模型是它", "「自己」", "吗？"],
+      sub: "棱镜向接口发送几十道“你最喜欢什么颜色”的小问题，把回答折射成色彩光谱，再与内置的模型指纹逐一比对。偷换、降级、混流，一照便知。",
+      factKey: "API Key 只留在本页内存",
+      factLocal: "比对计算全在浏览器本地",
+      factLibrary: (countLabel) => `${countLabel} 个模型的色彩指纹`,
+    },
     steps: {
       target: "你想检测什么",
       suspicions: "哪些地方可疑",
@@ -586,7 +679,7 @@ const ZH_CN: WebStrings = {
       },
     },
     demoEntryLabel: "没有 Key？直接回放离线演示案例（看个乐呵）",
-    demoEntryHint: "使用本地内置留出集回放真实检测效果，不发送网络请求。",
+    demoEntryHint: "使用本地内置的示例数据回放真实检测效果，不发送网络请求。",
     step2Title: "你认为它有哪些地方可疑？",
     step2Subtitle: "可多选你感受到的异常现象，系统会按需自动编排常规或双轮隐蔽对比方案。",
     step2CompareSubtitle: "可多选对比疑点，决定两侧接口的探测深度与是否交叉隐蔽核验。",
@@ -654,12 +747,33 @@ const ZH_CN: WebStrings = {
     tierBlind: "未收录 / 仅盲测",
     stealthSkippedBadge: "该模型暂无隐蔽基线，将跳过隐蔽轮并联动注入遥测",
     budgetSummary: (models, calls) => `已选 ${models} 个模型，预计共发送 ${calls} 次探测请求`,
-    budgetSelectPrompt: "请先从左侧列表勾选或手动添加至少 1 个模型。",
+    budgetSelectPrompt: "请先从列表中勾选或手动添加至少 1 个模型。",
     startCheckBtn: "开始检测",
     compareSideATitle: "接口 A（参照方）",
     compareSideBTitle: "接口 B（待比对方）",
     compareFetchDropdown: "从拉取清单选择",
     compareSameModelHint: "若接口 B 模型留空，将自动沿用接口 A 的模型名称。",
+    presetLabels: {
+      quick: "快速",
+      standard: "标准",
+      deep: "深度",
+      stealth: "隐蔽",
+      stage2: "复核",
+      stealth_stage2: "隐蔽复核",
+      standard_stage2: "标准复核",
+      deep_stage2: "深度复核",
+    },
+    compareBudgetSummary: (rounds, calls) => `${rounds}，预计共发送 ${calls} 次探测请求`,
+    compareNeedUrl: "请先填写接口地址，再拉取模型列表。",
+    compareStartBlocked: (needAUrl, needAModel, needBUrl) => {
+      const missing = [
+        needAUrl && "接口 A 地址",
+        needAModel && "接口 A 模型",
+        needBUrl && "接口 B 地址",
+      ].filter(Boolean);
+      return `开始检测前还需填写：${missing.join("、")}。`;
+    },
+    emptyFieldTag: "未填写",
     step4Title: "站点巡检与体检报告",
     runningQueueProgress: (current, total, modelId, roundLabel) =>
       `正在检测第 ${current} / ${total} 个模型：${modelId}（${roundLabel}）`,
@@ -668,15 +782,16 @@ const ZH_CN: WebStrings = {
     roundStealthLabel: "隐蔽探针轮",
     abortBtn: "停止剩余检测",
     abortedNotice: "已手动停止剩余队列，以下保留已完成的模型体检结果。",
+    abortedEmptyNotice: "已手动停止，本次尚未完成任何模型。可返回上一步重新开始检测。",
     reportTitle: "站点体检总单",
     checklistTitle: "你的疑点核验清单",
     accessNotesTitle: "接入特征与客观提示",
     modelsSectionTitle: "逐模型明细结果",
     expandEvidenceBtn: "显示 TOP-5",
     collapseEvidenceBtn: "收起 TOP-5",
-    openInExpertBtn: "在专业暗房中深度查看",
-    openStandardInExpertBtn: "暗房查看常规轮",
-    openStealthInExpertBtn: "暗房查看隐蔽轮",
+    openInExpertBtn: "在专业模式中深度查看",
+    openStandardInExpertBtn: "专业模式查看常规轮",
+    openStealthInExpertBtn: "专业模式查看隐蔽轮",
     retryModelBtn: "重试此模型",
     exportSiteJsonBtn: "导出完整体检 JSON",
     restartBtn: "重新配置检测",
@@ -697,18 +812,27 @@ const ZH_CN: WebStrings = {
       signal: "存在迹象",
       confirmed: "实锤检出",
       note: "能力说明",
+      inconclusive: "无法判断",
     },
+    coverIndexLabel: "逐模型结果索引",
+    sigClaimed: "声称基线",
+    sigMeasured: "本次实测",
+    sigClosest: "最近候选",
+    sigThisRun: "本次运行",
   },
   common: {
     close: "关闭",
     loading: "加载中…",
     errorPrefix: "请求出错：",
+    selectSearchPlaceholder: "搜索选项…",
+    selectNoMatch: "没有匹配的选项",
     aborted: "已手动停止当前检测。",
+    colophon: "棱镜 ModelPrism 是影色舞 HuePrint 色彩指纹方法的第三方公开部署版，开源 MIT 协议。",
   },
 };
 
 const EN_US: WebStrings = {
-  brandSubtitle: "Color-Preference Model Consistency Detection Tool",
+  brandSubtitle: "Model verification tool improved from the HuePrint color fingerprint method",
   uiMode: {
     switcherLabel: "Mode",
     easy: "Easy",
@@ -791,6 +915,10 @@ const EN_US: WebStrings = {
     estTokens: "Tokens",
     expandSwatches: "Show swatches",
     collapseSwatches: "Collapse swatches",
+    acqRecovered: "Recovered",
+    acqInvalid: "Invalid",
+    acqInFlight: "Sending",
+    acqPending: "Queued",
   },
   results: {
     matchScoreLabel: "Match Score",
@@ -867,6 +995,11 @@ const EN_US: WebStrings = {
       status: "Status",
     },
     noSamples: "No samples recorded yet",
+    belowTau: "Below τ",
+    nearTau: "Near τ",
+    aboveTau: "Above τ",
+    partialWarn: (valid, total) =>
+      `Only ${valid} of ${total} responses parsed — below 80%, a deeper re-check is recommended`,
   },
   compare: {
     heroTitle: "Endpoint Comparison",
@@ -883,6 +1016,8 @@ const EN_US: WebStrings = {
     dnaSubtitle: "Compare probe color distributions between both endpoints (regularized energy distance)",
     cubeSubtitle: "Overlaid RGB100 point clouds for Endpoint A (◎ circles) and Endpoint B (◆ diamonds)",
     permLabel: "Two-sample permutation p-value",
+    samplingTitle: "Sampling Setup",
+    deepTitle: "Deep Inspection",
   },
   library: {
     heroTitle: (countLabel) => `Fingerprint Library (${countLabel} Models)`,
@@ -920,12 +1055,16 @@ const EN_US: WebStrings = {
     enrollVendorLabel: "Vendor",
     enrollFamilyLabel: "Model Family",
     enrollSubmitBtn: "Sample & Save Baseline",
+    legendSwatches: "6 swatches are the model's signature colors",
+    legendCounts: "cells / sample points",
+    resetFilters: "Clear filters",
+    enrollIdInvalid: "Enter a baseline ID",
   },
   settings: {
     appearanceLabel: "Appearance",
     appearanceSystem: "System",
-    appearanceLight: "Proof Paper",
-    appearanceDark: "Darkroom",
+    appearanceLight: "Light",
+    appearanceDark: "Dark",
     languageLabel: "Language",
     concurrencyLabel: "Default Concurrency",
     concurrencyHint: "Parallel probe calls (1–12, recommended 6)",
@@ -940,10 +1079,32 @@ const EN_US: WebStrings = {
     aboutAuthor: "Tool & Paper Author: Kirarin (kirarin@kirarin.dev)",
     aboutDoi: "HuePrint Preprint DOI: 10.5281/zenodo.24340930",
     aboutLicense: "Licensed under the MIT License.",
-    aboutVersion: "Version: v1.0.0",
+    aboutVersion: `Version: v${APP_VERSION}`,
+    aboutOriginRepo: "Original repo: SoraStr/HuePrintWeb",
+    aboutCredit: "The ModelTrace team thanks Kirarin, the original author of this method.",
     closeBtn: "Done",
+    aboutProductName: "ModelPrism",
+    labelsLabel: "Hex Labels",
+    labelsHint: "The #RRGGBB text under swatches",
+    labelsHover: "Hover",
+    labelsAlways: "Always",
+    densityLabel: "Information Density",
+    densityComfy: "Comfy",
+    densityCompact: "Compact",
+    colorbarLabel: "Top Color Bar",
+    colorbarHint: "Show this run's measured colors at the top of the page",
+    colorbarOn: "On",
+    colorbarOff: "Off",
   },
   easy: {
+    hero: {
+      eyebrow: "Improved from the HuePrint color fingerprint method",
+      title: ["Is the model you're using really", "“itself”", "?"],
+      sub: "ModelPrism sends the endpoint dozens of tiny “what's your favorite color?” probes, refracts the answers into a color spectrum and compares it with the built-in model fingerprints. Swaps, downgrades and mixed routing show up at a glance.",
+      factKey: "Your API key stays on this page only",
+      factLocal: "All comparison runs locally in your browser",
+      factLibrary: (countLabel) => `Color fingerprints of ${countLabel} models`,
+    },
     steps: {
       target: "Target",
       suspicions: "Suspicions",
@@ -953,7 +1114,7 @@ const EN_US: WebStrings = {
     navBack: "Back",
     navNext: "Continue",
     step1Title: "What would you like to check?",
-    step1Subtitle: "Pick your endpoint type or goal so HuePrint selects sensible connection and probe defaults.",
+    step1Subtitle: "Pick your endpoint type or goal so ModelPrism selects sensible connection and probe defaults.",
     scenarios: {
       third_party_relay: {
         title: "Third-Party Relay / Aggregator API",
@@ -969,9 +1130,9 @@ const EN_US: WebStrings = {
       },
     },
     demoEntryLabel: "No API key? Replay offline demo cases (just for fun)",
-    demoEntryHint: "Replays built-in held-out test cohorts locally with zero external API calls.",
+    demoEntryHint: "Replays built-in example data locally with zero external API calls.",
     step2Title: "What feels suspicious about this endpoint?",
-    step2Subtitle: "Select all that apply so HuePrint plans standard and Stealth cross-checks automatically.",
+    step2Subtitle: "Select all that apply so ModelPrism plans standard and Stealth cross-checks automatically.",
     step2CompareSubtitle: "Select the concerns behind your A/B comparison to pick depth and Stealth pairing.",
     step2MinOneHint: "Select at least one suspicion or check goal to continue.",
     singleSuspicions: {
@@ -1043,6 +1204,27 @@ const EN_US: WebStrings = {
     compareSideBTitle: "Endpoint B (Candidate)",
     compareFetchDropdown: "Pick from fetched list",
     compareSameModelHint: "If Endpoint B model is left empty, it mirrors Endpoint A's model ID.",
+    presetLabels: {
+      quick: "Quick",
+      standard: "Standard",
+      deep: "Deep",
+      stealth: "Stealth",
+      stage2: "Stage-2",
+      stealth_stage2: "Stealth Stage-2",
+      standard_stage2: "Standard Stage-2",
+      deep_stage2: "Deep Stage-2",
+    },
+    compareBudgetSummary: (rounds, calls) => `${rounds}, ~${calls} total calls planned`,
+    compareNeedUrl: "Enter the endpoint URL first to fetch its model list.",
+    compareStartBlocked: (needAUrl, needAModel, needBUrl) => {
+      const missing = [
+        needAUrl && "Endpoint A URL",
+        needAModel && "Endpoint A model",
+        needBUrl && "Endpoint B URL",
+      ].filter(Boolean);
+      return `Fill in before starting: ${missing.join(", ")}.`;
+    },
+    emptyFieldTag: "Not set",
     step4Title: "Site Sweep & Health Report",
     runningQueueProgress: (current, total, modelId, roundLabel) =>
       `Probing model ${current} / ${total}: ${modelId} (${roundLabel})`,
@@ -1051,15 +1233,16 @@ const EN_US: WebStrings = {
     roundStealthLabel: "Stealth Sweep",
     abortBtn: "Stop Remaining Checks",
     abortedNotice: "Remaining queue stopped by user. Completed model results are preserved below.",
+    abortedEmptyNotice: "Stopped by user before any model finished. Go back one step to start again.",
     reportTitle: "Site Health Summary",
     checklistTitle: "Your Suspicion Checklist",
     accessNotesTitle: "Observed Access Characteristics",
     modelsSectionTitle: "Per-Model Findings",
     expandEvidenceBtn: "Show TOP-5",
     collapseEvidenceBtn: "Hide TOP-5",
-    openInExpertBtn: "Inspect in Darkroom",
-    openStandardInExpertBtn: "Open Standard in Darkroom",
-    openStealthInExpertBtn: "Open Stealth in Darkroom",
+    openInExpertBtn: "Inspect in Expert Mode",
+    openStandardInExpertBtn: "Open Standard in Expert Mode",
+    openStealthInExpertBtn: "Open Stealth in Expert Mode",
     retryModelBtn: "Retry Model",
     exportSiteJsonBtn: "Export Full Report JSON",
     restartBtn: "New Check",
@@ -1080,13 +1263,23 @@ const EN_US: WebStrings = {
       signal: "Signal Noted",
       confirmed: "Confirmed",
       note: "Scope Note",
+      inconclusive: "Inconclusive",
     },
+    coverIndexLabel: "Per-model result index",
+    sigClaimed: "Claimed baseline",
+    sigMeasured: "Measured",
+    sigClosest: "Nearest candidate",
+    sigThisRun: "this run",
   },
   common: {
     close: "Close",
     loading: "Loading…",
     errorPrefix: "Error: ",
+    selectSearchPlaceholder: "Search options…",
+    selectNoMatch: "No matching options",
     aborted: "Detection stopped by user.",
+    colophon:
+      "ModelPrism is a third-party public deployment of the HuePrint color fingerprint method. Open source, MIT License.",
   },
 };
 

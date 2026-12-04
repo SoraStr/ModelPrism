@@ -258,6 +258,12 @@ export function mergeCustomBaselines(
           implicitCells: prev.implicitCells,
         };
       }
+      if (!nextModel.cotCells && prev.cotCells) {
+        nextModel = { ...nextModel, cotCells: prev.cotCells };
+      }
+      if (!nextModel.cotImplicitCells && prev.cotImplicitCells) {
+        nextModel = { ...nextModel, cotImplicitCells: prev.cotImplicitCells };
+      }
     }
     byId.set(key, nextModel);
   }

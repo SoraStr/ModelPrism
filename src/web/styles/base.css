@@ -1,0 +1,109 @@
+/* ModelPrism 棱镜 — "Spectral Glass" base layer.
+   Reset, base elements, focus, selection, scrollbars, the data-swatch exemption
+   for Windows forced colors, and the blanket reduced-motion rule.
+   Tokens come from tokens.css; nothing here is screen-specific. */
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+html,
+body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
+
+body {
+  font: var(--fw-body) var(--fs-body) / var(--lh-body) var(--f-sans);
+  -webkit-font-smoothing: antialiased;
+  text-wrap: pretty;
+  transition: background-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+
+h1, h2, h3, h4 { text-wrap: balance; margin: 0; }
+p { margin: 0; }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+
+code, .mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* inline model IDs inside prose (renderMidifiedText) */
+code.mid { font-size: 0.92em; letter-spacing: -0.01em; color: var(--ink); }
+
+::placeholder { color: var(--placeholder); opacity: 1; }
+::selection { background: var(--accent-soft); color: var(--ink); }
+
+:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
+
+[hidden] { display: none !important; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* --- Data swatches keep their true measured colour in Windows forced colors --- */
+.colorbar i, .band i, .slot.on, .sig i, .chip .c, .tip i, .swatch-data,
+.cube-pt, .acq-c.on, .thumb-c { forced-color-adjust: none; }
+
+/* probe-log swatch: a flat chip with an edge ring only (never a border tint) */
+.swatch-inline i {
+  width: 14px;
+  height: 14px;
+  display: inline-block;
+  border-radius: var(--r-chip);
+  box-shadow: var(--swatch-ring);
+  forced-color-adjust: none;
+}
+
+/* --- Every control that draws its edge as an inset ring reserves a real 1px
+       border, so Windows forced colors (which drop box-shadow) still shows a
+       boundary without a layout shift. --- */
+.btn, .in, .seg, .chips button, .chip-btn, .mode, .easy-card, .easy-step-btn,
+.switch, .pill-filter, .badge, .easy-pill, .stamp, .proto, .notice-bar,
+.app-dialog, .dlg-cli, .stepper, .thumb, .lm, .rk-cards .rk, .easy-model-row,
+.easy-discovery-box, .easy-budget, .easy-check-item, .easy-model-card, .empty {
+  border: 1px solid transparent;
+}
+
+@media (forced-colors: active) {
+  .btn, .in, .seg, .chips button, .chip-btn, .mode, .easy-card, .easy-step-btn,
+  .switch, .pill-filter, .badge, .easy-pill, .stamp, .proto, .notice-bar,
+  .app-dialog, .dlg-cli, .stepper, .thumb, .lm, .rk-cards .rk, .easy-model-row,
+  .easy-discovery-box, .easy-budget, .easy-check-item, .easy-model-card, .empty {
+    border-color: CanvasText;
+  }
+  .seg button[aria-pressed="true"],
+  .nav button[aria-current="page"],
+  .mode-switch button[aria-pressed="true"],
+  .chips button[aria-pressed="true"],
+  .pill-filter[aria-pressed="true"],
+  .demo[aria-pressed="true"],
+  .easy-card.is-selected,
+  .mode:has(input:checked),
+  .switch:checked {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .band, .sig, .slot.on, .tip i, .colorbar i { outline: 1px solid CanvasText; }
+  .ruler .z { border: 1px solid GrayText; }
+  .ruler .pin, .rk .sc::after, .dist .bar i { forced-color-adjust: none; background: CanvasText; }
+  :focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

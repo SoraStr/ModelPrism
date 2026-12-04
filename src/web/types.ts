@@ -28,6 +28,8 @@ export interface LibraryModelSummary {
   cellCount: number;
   hasImplicitCanary?: boolean;
   implicitCellCount?: number;
+  hasCotProfile?: boolean;
+  cotCellCount?: number;
   totalPoints?: number;
   isCustom?: boolean;
 }

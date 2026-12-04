@@ -1,0 +1,547 @@
+/* ModelPrism 棱镜 — Easy Mode, "Spectral Glass".
+   Owned by the Easy engineer. Tokens only; raw hex appears nowhere here.
+   Shared primitives (.btn .in .seg .easy-pill .badge .vdot .prog-track .notice-bar
+   .empty .chip-btn) live in primitives.css — this file only adds Easy layout and
+   the scoped variants Easy needs. */
+
+@keyframes mp-easy-pulse {
+  50% { box-shadow: 0 0 0 6px transparent; }
+}
+
+/* ==========================================================================
+   C1 — Page frame and hero
+   ========================================================================== */
+.easy-wrap { max-width: var(--page-max); margin: 0 auto; padding: 28px 24px 80px; }
+
+.easy-hero {
+  position: relative; isolation: isolate; display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr); align-items: center; gap: 28px;
+  padding: 30px 8px 26px;
+}
+.easy-hero::before {            /* aurora: page-background zone only, stops above the wizard card */
+  content: ""; position: absolute; z-index: -1; inset: -64px -120px 0 40%; pointer-events: none;
+  background:
+    radial-gradient(closest-side, var(--aurora-1), transparent) 70% 0 / 60% 70% no-repeat,
+    radial-gradient(closest-side, var(--aurora-2), transparent) 100% 10% / 55% 60% no-repeat,
+    radial-gradient(closest-side, var(--aurora-3), transparent) 40% 30% / 50% 55% no-repeat;
+}
+.easy-eyebrow {
+  display: inline-flex; align-items: center; gap: 8px; height: 28px; margin: 0;
+  padding: 0 12px 0 10px; border-radius: var(--r-pill);
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2);
+  font-size: 12.5px; color: var(--ink-2);
+}
+.spec-dot {                     /* brand glyph: a smooth spectrum, never a chip */
+  width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--spectrum-conic);
+}
+.easy-hero h1 {
+  margin-top: 20px; font-size: var(--fs-hero); line-height: var(--lh-hero);
+  font-weight: var(--fw-hero); letter-spacing: -0.01em;
+}
+/* Headline emphasis lives on the brackets, not on the word: they are bold, and
+   in zh-CN they also carry the two ends of the brand spectrum (the 5th and last
+   spectrum place). English quotes stay bold in the ink colour.
+   CJK system faces stop at Semibold, so font-weight alone cannot thicken 「」
+   (650 / 700 / 800 / 900 render identically); the stroke supplies the missing
+   weight and scales with the font size. */
+.spec-mark { font-weight: 800; }
+:lang(zh-CN) .spec-mark { -webkit-text-stroke: 0.04em currentColor; }
+:lang(zh-CN) .spec-mark--open { color: var(--spec-1); }
+:lang(zh-CN) .spec-mark--close { color: var(--spec-7); }
+.easy-hero-sub { margin-top: 14px; max-width: 36em; font-size: 16px; line-height: 1.7; color: var(--ink-2); }
+.easy-hero-facts {
+  display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 20px 0 0; padding: 0;
+  list-style: none; font-size: 13.5px; color: var(--ink-2);
+}
+.easy-hero-facts li { display: inline-flex; align-items: center; gap: 7px; }
+.easy-hero-facts li::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); flex: none;
+}
+
+.easy-hero-art { position: relative; height: 224px; min-width: 0; }
+.easy-hero-art svg.prism-art { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.art-cap {
+  position: absolute; bottom: 18px; display: flex; flex-direction: column; gap: 2px;
+  font-size: 12px; line-height: 1.35; color: var(--ink-3); white-space: nowrap;
+}
+.art-cap b { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.art-cap.l { left: 0; }
+.art-cap.r { right: 0; text-align: right; align-items: flex-end; }
+
+/* ==========================================================================
+   C2 — Stepper
+   ========================================================================== */
+.easy-stepper {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 20px;
+}
+.easy-step-btn {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px; min-width: 0;
+  border: 1px solid transparent; border-radius: var(--r-pill); background: var(--panel);
+  color: var(--ink-3); font-size: 13.5px; text-align: left;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+}
+.easy-step-btn:disabled { cursor: default; }
+.easy-step-btn.is-done { color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+.easy-step-btn.is-done:hover { background: var(--raised); color: var(--ink); }
+.easy-step-btn.is-current {
+  background: var(--accent-soft); color: var(--accent-text); font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px var(--accent-line);
+}
+.easy-step-btn:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
+.easy-step-num {
+  width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%;
+  font: 600 11.5px/1 var(--f-sans); font-variant-numeric: tabular-nums; color: var(--ink-3);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.easy-step-btn.is-current .easy-step-num {
+  background: var(--accent); color: var(--accent-ink); box-shadow: none;
+}
+.easy-step-btn.is-done .easy-step-num { background: var(--ink-3); color: var(--panel); box-shadow: none; }
+.easy-step-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ==========================================================================
+   C3 — Panel, scenario cards, demo entry, primary action
+   ========================================================================== */
+.easy-panel {
+  background: var(--panel); border-radius: var(--r-xl); box-shadow: var(--shadow-1); padding: 28px;
+}
+.easy-head { margin-bottom: 22px; }
+.easy-head h2 {
+  margin: 0 0 6px; font-size: var(--fs-h2); line-height: var(--lh-h2);
+  font-weight: var(--fw-h2); letter-spacing: -0.01em;
+}
+.easy-head p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.easy-grid { display: grid; gap: 12px; }
+.easy-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.easy-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.easy-card {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  min-width: 0; padding: 18px; text-align: left;
+  border: 1px solid transparent; border-radius: var(--r-lg); background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+}
+.easy-card:hover { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.easy-card.is-selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.easy-card:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
+.easy-card b { font-size: 15px; font-weight: 600; color: var(--ink); }
+.easy-card p { margin: 0; font-size: 13px; color: var(--ink-2); line-height: 1.55; }
+.easy-card-top { width: 100%; display: flex; align-items: center; justify-content: space-between; }
+.easy-card-idx { font: 600 11px/1 var(--f-mono); letter-spacing: 0.04em; color: var(--ink-3); }
+.easy-radio {
+  width: 18px; height: 18px; flex: none; position: relative; border-radius: 50%;
+  border: 1.5px solid var(--line);
+}
+.easy-card.is-selected .easy-radio { border-color: var(--accent); }
+.easy-card.is-selected .easy-radio::after {
+  content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent);
+}
+.easy-checkbox {
+  width: 18px; height: 18px; flex: none; display: grid; place-items: center;
+  border: 1.5px solid var(--line); border-radius: 6px;
+  font: 700 11px/1 var(--f-sans); color: transparent;
+}
+.easy-card.is-selected .easy-checkbox {
+  background: var(--accent); border-color: var(--accent); color: var(--accent-ink);
+}
+
+.easy-actions {
+  margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line-2);
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+}
+.easy-demo-area { flex: 1; min-width: 0; }
+.easy-link-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 0;
+  border: 0; background: none; color: var(--accent-text); font-size: 13px; text-align: left;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.easy-link-btn::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+  -webkit-mask: var(--ico-play) center / contain no-repeat; mask: var(--ico-play) center / contain no-repeat;
+}
+.easy-link-btn:hover { color: var(--accent-hover); }
+.easy-demo-tray { margin-top: 10px; padding: 14px; border-radius: var(--r-lg); background: var(--sunken); }
+.easy-hint { margin: 0 0 8px; font-size: 12.5px; color: var(--ink-3); }
+.easy-pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ==========================================================================
+   C4 — Step 2 suspicion cards
+   ========================================================================== */
+.easy-caveat {
+  width: 100%; margin-top: 4px; padding: 8px 10px;
+  border-left: 2px solid var(--line-strong); background: var(--raised);
+  border-radius: 0 var(--r) var(--r) 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.5;
+}
+.easy-warn-text { margin: 12px 0 0; font-size: 13px; color: var(--warn-text); }
+
+/* ==========================================================================
+   C5 — Step 3 endpoint, model discovery, budget
+   ========================================================================== */
+.easy-form-row {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+  gap: 14px; margin-bottom: 16px;
+}
+.easy-form-row .seg { width: auto; }
+.easy-form-row .seg button { flex: none; padding: 0 14px; }
+.easy-label {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin: 0 0 6px; font-size: 12.5px; font-weight: 500; color: var(--ink-2);
+}
+.easy-inline-hint { font-size: 11.5px; font-weight: 400; color: var(--ink-3); overflow-wrap: anywhere; }
+.easy-creds-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
+.easy-fetch-col { display: flex; align-items: flex-end; }
+.easy-fetch-col .btn { height: var(--ctl-h); }
+.easy-fetch-err { margin: 4px 0 0; font: 400 var(--fs-mono-sm)/1.5 var(--f-mono); color: var(--ink-2); overflow-wrap: anywhere; }
+
+.easy-discovery-box {
+  margin-top: 16px; border: 1px solid transparent; border-radius: var(--r-lg);
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden;
+}
+.easy-discovery-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 10px 12px; border-bottom: 1px solid var(--line-2);
+}
+.easy-discovery-bar input[type="search"] { flex: 1; min-width: 180px; }
+.easy-check-inline {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px;
+  color: var(--ink-2); cursor: pointer;
+}
+.easy-count-pill {
+  font: 600 11.5px/1 var(--f-mono); color: var(--ink-2); padding: 5px 9px;
+  border-radius: var(--r-pill); box-shadow: inset 0 0 0 1px var(--line-2); white-space: nowrap;
+}
+.easy-model-list { max-height: 320px; overflow-y: auto; scrollbar-width: thin; }
+.easy-model-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  border: 1px solid transparent; border-bottom: 1px solid var(--line-2);
+  cursor: pointer; font-size: 13px;
+}
+.easy-model-row:last-child { border-bottom: 0; }
+.easy-model-row:hover { background: var(--raised); }
+.easy-model-row.is-selected { background: var(--accent-soft); }
+.easy-model-row.is-disabled { opacity: 0.55; cursor: not-allowed; }
+/* the native checkbox in a model row (B5 rules, scoped to Easy) */
+.easy-model-row input[type="checkbox"] {
+  appearance: none; width: 16px; height: 16px; margin: 0; flex: none;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--panel);
+  display: inline-grid; place-items: center; cursor: pointer;
+}
+.easy-model-row input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+.easy-model-row input[type="checkbox"]:checked::after {
+  content: ""; width: 12px; height: 12px; background: var(--accent-ink);
+  -webkit-mask: var(--ico-ok) center / contain no-repeat; mask: var(--ico-ok) center / contain no-repeat;
+}
+.easy-model-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
+.easy-model-id { font-size: 12.5px; color: var(--ink); word-break: break-all; }
+.easy-model-bound { font-size: 11.5px; color: var(--ink-3); }
+.easy-tier-badge {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex: none;
+  padding: 3px 8px 3px 6px; border-radius: var(--r-pill);
+  font-size: 11.5px; font-weight: 500; white-space: nowrap; color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.easy-tier-badge i {
+  width: 10px; height: 10px; flex: none; background: currentColor;
+  -webkit-mask: var(--ico-circle) center / contain no-repeat; mask: var(--ico-circle) center / contain no-repeat;
+}
+.easy-tier-badge.is-library_stealth { color: var(--ok-text); box-shadow: inset 0 0 0 1px var(--ok-line); }
+.easy-tier-badge.is-library_stealth i {
+  -webkit-mask-image: var(--ico-diamond-fill); mask-image: var(--ico-diamond-fill);
+}
+.easy-tier-badge.is-library_standard i {
+  -webkit-mask-image: var(--ico-diamond); mask-image: var(--ico-diamond);
+}
+.easy-manual-box { margin-top: 16px; }
+.easy-manual-row { display: flex; gap: 8px; }
+.easy-manual-row input { flex: 1; }
+.easy-fallback-pills { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.easy-deep-toggle { margin-top: 14px; padding: 10px 12px; border-radius: var(--r-lg); background: var(--sunken); }
+.easy-deep-toggle span { display: flex; flex-direction: column; }
+.easy-deep-toggle small { font-size: 11.5px; color: var(--ink-3); }
+.easy-budget {
+  margin-top: 18px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--r-lg);
+  background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); font-size: 13px;
+}
+.easy-budget b { font-weight: 600; }
+.easy-budget-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.easy-budget-tag {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: var(--r-pill);
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2);
+  font-size: 11.5px; color: var(--ink-2); overflow-wrap: anywhere;
+}
+.easy-compare-box {
+  padding: 16px; border-radius: var(--r-lg); background: var(--sunken);
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+}
+.easy-compare-box h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.easy-compare-box .easy-label { margin-bottom: 0; }
+.easy-cmp-model-row { display: flex; align-items: flex-end; gap: 8px; }
+.easy-cmp-model-row > div { flex: 1; min-width: 0; }
+/* the fetch button shares the input's height so the two line up */
+.easy-cmp-model-row .btn { flex: none; height: var(--ctl-h); }
+/* "not filled in" tag: text, not colour alone, so a placeholder never reads as a value */
+.easy-req-tag {
+  flex: none; padding: 2px 8px; border-radius: var(--r-pill);
+  background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line);
+  font-size: 11px; font-weight: 500; line-height: 1.4; color: var(--warn-text);
+}
+.easy-start-hint { margin: 12px 0 0; }
+
+/* ==========================================================================
+   C6 — Step 4 progress card, running ledger, states
+   ========================================================================== */
+.easy-report { display: flex; flex-direction: column; gap: 16px; }
+.easy-report .notice-bar { margin-bottom: 0; }
+.easy-progress-card {
+  padding: 18px 20px; border-radius: var(--r-xl); background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+.easy-progress-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 12px; font-size: 13.5px;
+}
+.easy-progress-head b { font-weight: 600; overflow-wrap: anywhere; }
+.easy-progress-num { margin-top: 8px; font-size: 12px; color: var(--ink-3); }
+
+.easy-ledger {
+  display: grid; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-2);
+}
+.easy-ledger-row {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px;
+  align-items: center; font-size: 13px;
+}
+.easy-ledger-row .id {
+  display: block; font: 500 12.5px var(--f-mono); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.easy-ledger-row .lg-sub { display: block; font-size: 11.5px; color: var(--ink-3); }
+.easy-ledger-row.is-running .id { color: var(--ink); }
+.easy-ledger-row.is-queued { color: var(--ink-3); }
+.easy-ledger-row .lg-st { width: 10px; height: 10px; justify-self: center; background: var(--ink-3); }
+/* queued must not read as the solid "bad" square glyph: a hollow ring */
+.easy-ledger-row.is-queued .lg-st {
+  background: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line);
+}
+.easy-ledger-row .lg-st.ok { background: var(--ok); }
+.easy-ledger-row .lg-st.warn { background: var(--warn); }
+.easy-ledger-row .lg-st.bad { background: var(--bad); }
+.easy-ledger-row .lg-st.is-live {      /* running dot: survives with animation: none */
+  width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent);
+  animation: mp-easy-pulse 1.6s var(--ease-in-out) infinite;
+}
+.easy-ledger-row .lg-end { display: inline-flex; align-items: center; gap: 8px; }
+.easy-ledger-row .lg-prog { width: 96px; height: 6px; }
+/* the ledger's per-model bar is a neutral progress cue, not the brand spectrum */
+.easy-ledger-row .prog-fill { background: var(--ink-3); background-size: auto; }
+.easy-ledger-row .prog-fill::after { content: none; }
+.easy-ledger-row .lg-n { font: 500 11.5px/1 var(--f-mono); color: var(--ink-3); white-space: nowrap; }
+.easy-ledger-row .lg-wells { display: inline-flex; gap: 2px; }
+.easy-ledger-row .lg-wells i {
+  width: 14px; height: 6px; border-radius: var(--r-chip);
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+/* ==========================================================================
+   C7 — The report
+   ========================================================================== */
+.easy-report-header {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line-2);
+}
+.easy-report-header h2 {
+  margin: 0 0 10px; font-size: var(--fs-h2); line-height: var(--lh-h2);
+  font-weight: var(--fw-h2); letter-spacing: -0.01em;
+}
+.easy-summary-pills, .easy-report-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.easy-verdict {
+  --tone: var(--info); display: grid; gap: 14px; margin-top: 18px; padding: 18px 20px;
+  border-radius: var(--r-lg); background: var(--sunken);
+  border-left: 4px solid var(--tone); box-shadow: var(--shadow-1);
+}
+.easy-verdict.is-ok { --tone: var(--ok); }
+.easy-verdict.is-warn { --tone: var(--warn); }
+.easy-verdict.is-bad { --tone: var(--bad); }
+.easy-verdict-lede { margin: 10px 0 0; font-size: 15px; line-height: 1.6; color: var(--ink); max-width: 62ch; }
+.easy-verdict-note { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); max-width: 62ch; }
+.easy-verdict .easy-summary-pills { margin-top: 12px; }
+
+/* cover index: the answer before the evidence */
+.cover-index { list-style: none; margin: 0; padding: 0; display: grid; }
+.cover-index li + li { border-top: 1px solid var(--line-2); }
+.cover-index a {
+  display: grid; gap: 12px; align-items: center; padding: 10px 12px; border-radius: var(--r);
+  grid-template-columns: 28px minmax(0, 1.1fr) minmax(0, 2fr) auto 64px;
+  grid-template-areas: "no id hl pill sc";
+  color: inherit; text-decoration: none;
+}
+.cover-index .no { grid-area: no; }
+.cover-index .id { grid-area: id; }
+.cover-index .hl { grid-area: hl; }
+.cover-index .easy-pill { grid-area: pill; }
+.cover-index .sc { grid-area: sc; }
+.cover-index a:hover { background: var(--raised); }
+.cover-index a:focus-visible { outline: 2px solid var(--focus-color); outline-offset: -2px; }
+.cover-index .no { font: 600 11.5px/1 var(--f-mono); color: var(--ink-3); }
+.cover-index .id {
+  font: 500 13px/1.3 var(--f-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cover-index .id .vp { color: var(--ink-3); font-weight: 400; }
+.cover-index .hl {
+  font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cover-index .sc {
+  text-align: right; font: 650 20px/1 var(--f-sans); letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.cover-index .sc small { font-size: 11.5px; font-weight: 500; color: var(--ink-3); margin-left: 1px; }
+
+.easy-subsec { margin-top: 22px; }
+.easy-subsec h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.easy-checklist, .easy-models-stack { display: flex; flex-direction: column; gap: 10px; }
+.easy-checklist.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.easy-check-item, .easy-model-card {
+  padding: 14px 16px; border: 1px solid transparent; border-radius: var(--r-lg);
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); min-width: 0;
+}
+.easy-check-head, .easy-model-top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 6px;
+}
+.easy-check-head b { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; }
+.easy-check-item p, .easy-model-desc {
+  margin: 0; font-size: 13px; color: var(--ink-2); line-height: 1.55; overflow-wrap: anywhere;
+}
+.easy-check-item.is-note { background: var(--sunken); box-shadow: none; }
+.easy-note-ico {
+  width: 14px; height: 14px; flex: none; background: var(--ink-3);
+  -webkit-mask: var(--ico-info) center / contain no-repeat; mask: var(--ico-info) center / contain no-repeat;
+}
+
+.easy-model-card.is-open { box-shadow: var(--shadow-1); }
+.easy-model-card.is-failed { box-shadow: inset 0 0 0 1px var(--bad-line); }
+.easy-model-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.easy-model-title b { font: 500 13px var(--f-mono); word-break: break-all; }
+.easy-score-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.easy-score-chip {
+  display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px;
+  border-radius: var(--r-pill); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2);
+  font-size: 12px; color: var(--ink-2); white-space: nowrap;
+}
+.easy-score-chip .v { font: 650 14px/1 var(--f-sans); font-variant-numeric: tabular-nums; color: var(--ink); }
+.easy-score-chip small { font-size: 11px; color: var(--ink-3); }
+.easy-model-headline { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 4px; }
+.easy-model-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.easy-evidence-box {
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-2);
+  display: flex; flex-direction: column; gap: 16px; min-width: 0;
+}
+
+/* --- claimed / measured / closest signature comparison -------------------- */
+.sig-compare {
+  display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--r-lg); background: var(--sunken);
+}
+.sig-row { display: grid; grid-template-columns: 72px auto minmax(0, 1fr); gap: 10px; align-items: center; }
+.sig-k { font-size: 12px; color: var(--ink-3); }
+.sig-id {
+  font: 450 12px var(--f-mono); color: var(--ink-2); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.sig-compare .sig { display: inline-flex; gap: var(--swatch-gap); flex: none; }
+.sig-compare .sig i {
+  display: block; width: 14px; height: 22px; border-radius: var(--r-chip);
+  box-shadow: var(--swatch-ring);
+}
+.sig-verdict {
+  display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 13px; color: var(--ink);
+}
+
+/* --- evidence blocks that belong to other owners --------------------------
+   .dna.is-compact and .rk-cards are styled in check.css; Easy only resets the
+   section rhythm inside a model card and passes compact / variant="cards". */
+.easy-evidence-box .sec { margin-top: 0; }
+
+/* ==========================================================================
+   Colophon
+   ========================================================================== */
+.colophon {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 32px;
+  padding-top: 16px; border-top: 1px solid var(--line-2); font-size: 12.5px; color: var(--ink-3);
+}
+.colophon-brand {
+  display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-weight: 600;
+}
+.colophon .mp-logo { width: 20px; height: 20px; border-radius: 5px; }
+.colophon .mp-logo svg { width: 20px; height: 20px; }
+.colophon .mono { font-size: 11.5px; }
+
+/* ==========================================================================
+   Responsive — only 720px, 380px and coarse pointers (H1)
+   ========================================================================== */
+@media (max-width: 720px) {
+  .easy-wrap { padding: 18px 14px 64px; }
+
+  .easy-hero { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 10px 0 18px; }
+  .easy-hero::before { inset: -40px -16px 30% -16px; }
+  .easy-hero-art { order: -1; height: 92px; margin: 0 -8px 4px; }
+  .easy-hero-art .art-cap { display: none; }
+  .easy-hero h1 { margin-top: 14px; font-size: 28px; line-height: 1.28; }
+  .easy-hero-sub { font-size: 14.5px; margin-top: 10px; }
+  .easy-hero-facts { gap: 6px 14px; margin-top: 12px; font-size: 12.5px; }
+
+  .easy-stepper { display: flex; gap: 6px; }
+  .easy-step-btn { flex: 0 0 auto; padding: 8px 10px; }
+  .easy-step-btn:not(.is-current) .easy-step-label { display: none; }
+  .easy-step-btn.is-current { flex: 1 1 auto; }
+
+  .easy-panel { padding: 18px; }
+  .easy-grid.cols-3, .easy-grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
+  .easy-actions { flex-direction: column; align-items: stretch; }
+  .easy-actions > .btn.primary { order: -1; width: 100%; height: 50px; font-size: 16px; }
+  .easy-link-btn { justify-content: center; }
+
+  .easy-creds-grid { grid-template-columns: minmax(0, 1fr); }
+  .easy-fetch-col .btn { width: 100%; }
+  .easy-manual-row { flex-direction: column; align-items: stretch; }
+  .easy-cmp-model-row { flex-direction: column; align-items: stretch; }
+  .easy-discovery-bar input[type="search"] { min-width: 0; flex: 1 1 100%; }
+  .easy-form-row { align-items: stretch; }
+  .easy-form-row .seg { width: 100%; }
+
+  .easy-checklist.grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .cover-index a {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    grid-template-areas: "no id sc" "no hl hl" "no pill pill";
+    row-gap: 4px; column-gap: 10px; align-items: start;
+  }
+  .cover-index .hl { white-space: normal; }
+  .cover-index .easy-pill { justify-self: start; }
+  .sig-row { grid-template-columns: 64px auto minmax(0, 1fr); gap: 8px; }
+  .easy-ledger-row .lg-prog { width: 64px; }
+}
+
+@media (max-width: 380px) {
+  .sig-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+
+@media (pointer: coarse) {
+  .easy-step-btn, .easy-card, .easy-model-row, .easy-link-btn { min-height: 44px; }
+  .easy-model-row input[type="checkbox"] { width: 20px; height: 20px; }
+}
+
+/* ==========================================================================
+   Windows forced colors — only the elements this file introduces
+   ========================================================================== */
+@media (forced-colors: active) {
+  .easy-verdict { border-left-color: CanvasText; }
+  .easy-step-btn.is-current {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight;
+  }
+  .easy-ledger-row .lg-st, .easy-note-ico, .easy-tier-badge i { forced-color-adjust: none; }
+  .easy-ledger-row .lg-wells i { outline: 1px solid CanvasText; }
+  .cover-index a:focus-visible { outline: 3px solid Highlight; }
+}

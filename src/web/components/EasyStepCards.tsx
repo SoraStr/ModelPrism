@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import type { ApiProtocol, Locale, TransportMode } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
+import { Select } from "./Select.js";
 import type { DemoScenarioSummary } from "../types.js";
 import { COMMON_FALLBACK_MODELS, MAX_EASY_BATCH_MODELS } from "../easy/planBuilder.js";
 import type {
@@ -124,7 +125,7 @@ export const EasyStep1Card: React.FC<Step1Props> = ({
                     <button
                       key={d.id}
                       type="button"
-                      className="btn sm"
+                      className="btn sm chip-btn"
                       title={d.description[locale]}
                       onClick={() => onReplayDemo(d.id)}
                     >
@@ -137,7 +138,7 @@ export const EasyStep1Card: React.FC<Step1Props> = ({
           )}
         </div>
 
-        <button type="button" className="btn primary" onClick={onNext}>
+        <button type="button" className="btn primary lg" onClick={onNext}>
           {strings.easy.navNext}
         </button>
       </div>
@@ -362,13 +363,15 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
 
         {scenario === "official_cloud" && (
           <div>
-            <span className="easy-label">{locale === "zh-CN" ? "官方端点快填" : "Provider Presets"}</span>
+            <span className="easy-label">
+              {locale === "zh-CN" ? "官方端点快填" : "Provider Presets"}
+            </span>
             <div className="easy-pill-row">
               {OFFICIAL_PRESETS.map((p) => (
                 <button
                   key={p.id}
                   type="button"
-                  className="btn sm"
+                  className="btn sm chip-btn"
                   onClick={() => {
                     onBaseUrlChange(p.baseUrl);
                     onProtocolChange(p.protocol);
@@ -440,11 +443,11 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
       </div>
 
       {fetchError && (
-        <div className="easy-notice-warn" role="status">
-          <b>{strings.easy.fetchFailedTitle}</b>
-          <div className="mono" style={{ fontSize: "11.5px", marginTop: "4px" }}>
-            {fetchError}
-          </div>
+        <div className="notice-bar is-warn" role="status" style={{ marginTop: 14 }}>
+          <span>
+            <b>{strings.easy.fetchFailedTitle}</b>
+            <div className="easy-fetch-err">{fetchError}</div>
+          </span>
         </div>
       )}
 
@@ -504,12 +507,17 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
                       → {shortModelName(entry.claimedModelId)}
                     </span>
                   )}
-                  <span className={`easy-tier-badge is-${entry.tier}`}>{tierLabel}</span>
+                  <span className={`easy-tier-badge is-${entry.tier}`}>
+                    <i aria-hidden="true" />
+                    {tierLabel}
+                  </span>
                 </label>
               );
             })}
             {filteredEntries.length === 0 && (
-              <div className="easy-empty-row">{strings.library.emptyState}</div>
+              <div className="empty">
+                <p>{strings.library.emptyState}</p>
+              </div>
             )}
           </div>
         </div>
@@ -560,7 +568,8 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
                   <button
                     key={m}
                     type="button"
-                    className={`btn sm ${active ? "primary" : ""}`}
+                    className="btn sm chip-btn"
+                    aria-pressed={active}
                     disabled={!active && atBatchLimit}
                     onClick={() => {
                       if (active) {
@@ -580,7 +589,9 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
       </div>
 
       {atBatchLimit && (
-        <p className="easy-hint">{strings.easy.maxModelsWarning(MAX_EASY_BATCH_MODELS)}</p>
+        <p className="easy-hint" style={{ marginTop: 12 }}>
+          {strings.easy.maxModelsWarning(MAX_EASY_BATCH_MODELS)}
+        </p>
       )}
 
       {selectedModels.length === 1 && (
@@ -608,15 +619,17 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
                 <span key={mp.requestModelId} className="easy-budget-tag">
                   <span className="mono">{mp.requestModelId}</span>
                   <span>
-                    {mp.primaryPreset.toUpperCase()}
-                    {mp.includeStealth ? " + STEALTH" : ""}
+                    {strings.easy.presetLabels[mp.primaryPreset]}
+                    {mp.includeStealth ? ` + ${strings.easy.presetLabels.stealth}` : ""}
                     {` (${mp.estimatedCalls})`}
                   </span>
                 </span>
               ))}
             </div>
             {auditPlan.anyStealthSkipped && (
-              <p className="easy-hint">{strings.easy.stealthSkippedBadge}</p>
+              <p className="easy-hint" style={{ marginTop: 8 }}>
+                {strings.easy.stealthSkippedBadge}
+              </p>
             )}
           </>
         )}
@@ -679,9 +692,20 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
 }) => {
   const [showKeyA, setShowKeyA] = useState(false);
   const [showKeyB, setShowKeyB] = useState(false);
+  // "Fetch" stays enabled on an empty URL and says what is missing instead of greying
+  // out, so the A and B buttons always look the same and never fail silently.
+  const [needUrlA, setNeedUrlA] = useState(false);
+  const [needUrlB, setNeedUrlB] = useState(false);
+  const urlRefA = useRef<HTMLInputElement>(null);
+  const urlRefB = useRef<HTMLInputElement>(null);
   const effectiveModelB = endpointB.model.trim() || endpointA.model.trim();
   const canStart = Boolean(
     endpointA.baseUrl.trim() && endpointB.baseUrl.trim() && endpointA.model.trim() && effectiveModelB
+  );
+  const startBlockedHint = strings.easy.compareStartBlocked(
+    !endpointA.baseUrl.trim(),
+    !endpointA.model.trim(),
+    !endpointB.baseUrl.trim()
   );
 
   const renderEndpointBox = (params: {
@@ -695,21 +719,37 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
     fetching: boolean;
     error: string | null;
     onFetch: () => void;
+    needUrl: boolean;
+    onNeedUrl: (next: boolean) => void;
+    urlRef: React.RefObject<HTMLInputElement | null>;
     placeholderModel?: string;
   }) => (
     <div className="easy-compare-box">
       <h3>{params.title}</h3>
       <label className="easy-label" htmlFor={`easy-cmp-url-${params.idPrefix}`}>
         {strings.check.baseUrlLabel}
+        {/* a filled value and a placeholder looked alike; this says which one it is */}
+        {!params.ep.baseUrl.trim() && (
+          <span className="easy-req-tag">{strings.easy.emptyFieldTag}</span>
+        )}
       </label>
       <input
+        ref={params.urlRef}
         id={`easy-cmp-url-${params.idPrefix}`}
         type="url"
         className="in mono"
         value={params.ep.baseUrl}
-        onChange={(e) => params.onChange({ ...params.ep, baseUrl: e.target.value })}
+        aria-invalid={params.needUrl && !params.ep.baseUrl.trim() ? true : undefined}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v.trim()) params.onNeedUrl(false);
+          params.onChange({ ...params.ep, baseUrl: v });
+        }}
         placeholder={strings.check.baseUrlPlaceholder}
       />
+      {params.needUrl && !params.ep.baseUrl.trim() && (
+        <p className="field-err">{strings.easy.compareNeedUrl}</p>
+      )}
 
       <label className="easy-label" htmlFor={`easy-cmp-key-${params.idPrefix}`}>
         {strings.check.apiKeyLabel}
@@ -739,7 +779,7 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
       </div>
 
       <div className="easy-cmp-model-row">
-        <div style={{ flex: 1 }}>
+        <div>
           <label className="easy-label" htmlFor={`easy-cmp-model-${params.idPrefix}`}>
             {strings.check.modelLabel}
           </label>
@@ -755,29 +795,35 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
         <button
           type="button"
           className="btn sm"
-          disabled={params.fetching || !params.ep.baseUrl.trim()}
-          onClick={params.onFetch}
+          disabled={params.fetching}
+          onClick={() => {
+            if (!params.ep.baseUrl.trim()) {
+              params.onNeedUrl(true);
+              params.urlRef.current?.focus();
+              return;
+            }
+            params.onFetch();
+          }}
         >
           {params.fetching ? strings.easy.fetchingModels : strings.easy.fetchModelsBtn}
         </button>
       </div>
 
       {params.discovered.length > 0 && (
-        <select
-          className="in mono"
+        <Select
           value=""
-          aria-label={strings.easy.compareFetchDropdown}
-          onChange={(e) => {
-            if (e.target.value) params.onChange({ ...params.ep, model: e.target.value });
+          className="mono"
+          ariaLabel={strings.easy.compareFetchDropdown}
+          onChange={(v) => {
+            if (v) params.onChange({ ...params.ep, model: v });
           }}
-        >
-          <option value="">{strings.easy.compareFetchDropdown}</option>
-          {params.discovered.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.id}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: strings.easy.compareFetchDropdown },
+            ...params.discovered.map((m) => ({ value: m.id, label: m.id })),
+          ]}
+          searchLabel={strings.common.selectSearchPlaceholder}
+          emptyLabel={strings.common.selectNoMatch}
+        />
       )}
       {params.error && <p className="field-err">{params.error}</p>}
     </div>
@@ -824,6 +870,9 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
           fetching: fetchingA,
           error: errorA,
           onFetch: onFetchA,
+          needUrl: needUrlA,
+          onNeedUrl: setNeedUrlA,
+          urlRef: urlRefA,
         })}
         {renderEndpointBox({
           idPrefix: "b",
@@ -836,17 +885,32 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
           fetching: fetchingB,
           error: errorB,
           onFetch: onFetchB,
+          needUrl: needUrlB,
+          onNeedUrl: setNeedUrlB,
+          urlRef: urlRefB,
           placeholderModel: endpointA.model.trim() || strings.check.modelPlaceholder,
         })}
       </div>
 
-      <p className="easy-hint">{strings.easy.compareSameModelHint}</p>
+      <p className="easy-hint" style={{ marginTop: 12 }}>
+        {strings.easy.compareSameModelHint}
+      </p>
 
       <div className="easy-budget">
         <b>
-          {comparePlan.rounds.map((r) => r.toUpperCase()).join(" + ")} ({comparePlan.totalEstimatedCalls})
+          {strings.easy.compareBudgetSummary(
+            comparePlan.rounds.map((r) => strings.easy.presetLabels[r]).join(" + "),
+            comparePlan.totalEstimatedCalls
+          )}
         </b>
       </div>
+
+      {/* the disabled start button used to give no reason */}
+      {!canStart && (
+        <p className="easy-hint easy-start-hint" role="status">
+          {startBlockedHint}
+        </p>
+      )}
 
       <div className="easy-actions">
         <button type="button" className="btn" onClick={onBack}>

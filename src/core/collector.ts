@@ -1,14 +1,18 @@
 import { parseColorResponse } from "./parser.js";
 import { buildProbeJobs, loadPrompts } from "./prompts.js";
 import type {
+  AnthropicSampleTelemetry,
   ApiProtocol,
   CollectOptions,
   CollectResult,
   CollectorProgress,
   CollectorTarget,
+  CrossSignatureCheckResult,
   NormalizedProtocol,
   ProbeSample,
   SampleUsage,
+  ThinkingSignatureCheckResult,
+  ThinkingSignatureKind,
   TransportMode,
 } from "./types.js";
 
@@ -365,6 +369,69 @@ export function buildEndpointUrl(
   return appendEndpointPath(base, "/messages", (p) => /\/v\d+(?:alpha|beta)?$/i.test(p));
 }
 
+const UUID_SIGNATURE_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function classifyThinkingSignature(sig: string | null | undefined): ThinkingSignatureKind {
+  if (!sig) return "none";
+  const clean = sig.trim();
+  if (!clean) return "none";
+  if (clean.startsWith("CAQS") || clean.startsWith("EqoBC") || clean.startsWith("ErUBC")) {
+    return "anthropic_proto";
+  }
+  if (UUID_SIGNATURE_RE.test(clean)) {
+    return "fake_uuid";
+  }
+  if (/^[A-Za-z0-9+/=_-]{64,}$/.test(clean)) {
+    return "b64_other";
+  }
+  return "other";
+}
+
+export function isAnthropicAdaptiveOnlyModel(model: string): boolean {
+  const bare = model.trim().toLowerCase().replace(/^anthropic\//, "");
+  return /^claude-(?:opus-4[.-][789]|fable-5|opus-5|sonnet-5|haiku-5|mythos)/.test(bare);
+}
+
+/**
+ * Flip 1 bit inside a base64 thinking signature ciphertext (keeping valid base64 & protobuf framing)
+ * or flip 1 hex digit inside a UUID/opaque signature string.
+ */
+export function flipOneBitInSignature(sig: string): string {
+  const clean = sig.trim();
+  if (!clean) return clean;
+  if (UUID_SIGNATURE_RE.test(clean)) {
+    const pos = clean.length - 1;
+    const replacement = clean[pos].toLowerCase() === "a" ? "b" : "a";
+    return clean.slice(0, pos) + replacement;
+  }
+  try {
+    let bytes: Uint8Array;
+    if (typeof Buffer !== "undefined") {
+      bytes = new Uint8Array(Buffer.from(clean, "base64"));
+    } else {
+      const bin = atob(clean);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    }
+    if (bytes.length >= 24) {
+      const idx = Math.max(20, bytes.length - 20);
+      bytes[idx] ^= 0x01;
+      if (typeof Buffer !== "undefined") {
+        return Buffer.from(bytes).toString("base64");
+      }
+      let out = "";
+      for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+      return btoa(out);
+    }
+  } catch {
+    // Fall back to single character mutation below
+  }
+  const idx = Math.max(0, clean.length - 6);
+  const replacement = clean[idx] === "A" ? "B" : "A";
+  return clean.slice(0, idx) + replacement + clean.slice(idx + 1);
+}
+
 interface ExtractedCompletion {
   raw_text: string;
   explicit_reasoning: string;
@@ -373,6 +440,7 @@ interface ExtractedCompletion {
   provider: string;
   response_id: string | null;
   usage: SampleUsage;
+  anthropic_telemetry?: AnthropicSampleTelemetry;
 }
 
 export function extractCompletion(
@@ -392,6 +460,10 @@ export function extractCompletion(
     (resObj.stop_reason as string | undefined) ??
     (resObj.finish_reason as string | undefined) ??
     null;
+
+  let hasThinkingBlock = false;
+  let thinkingSig: string | null = null;
+  let isAnthropicContentShape = false;
 
   const choices = Array.isArray(resObj.choices) ? resObj.choices : [];
   if (choices.length > 0) {
@@ -452,6 +524,7 @@ export function extractCompletion(
       (typeof resObj.status === "string" ? resObj.status : undefined) ??
       finishReason;
   } else if (Array.isArray(resObj.content)) {
+    isAnthropicContentShape = true;
     const textParts: string[] = [];
     const thinkParts: string[] = [];
     for (const blk of resObj.content) {
@@ -459,11 +532,14 @@ export function extractCompletion(
       const b = blk as Record<string, unknown>;
       if (b.type === "text" && typeof b.text === "string") {
         textParts.push(b.text);
-      } else if (
-        (b.type === "thinking" || b.type === "redacted_thinking") &&
-        typeof b.thinking === "string"
-      ) {
-        thinkParts.push(b.thinking);
+      } else if (b.type === "thinking" || b.type === "redacted_thinking") {
+        hasThinkingBlock = true;
+        if (typeof b.thinking === "string" && b.thinking.length > 0) {
+          thinkParts.push(b.thinking);
+        }
+        if (typeof b.signature === "string" && b.signature.length > 0 && !thinkingSig) {
+          thinkingSig = b.signature;
+        }
       }
     }
     rawText = textParts.join("");
@@ -503,17 +579,28 @@ export function extractCompletion(
       input_tokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : null,
       output_tokens: typeof usage.completion_tokens === "number" ? usage.completion_tokens : null,
       reasoning_tokens:
-        typeof compDetails.reasoning_tokens === "number" ? compDetails.reasoning_tokens : 0,
+        typeof compDetails.reasoning_tokens === "number"
+          ? compDetails.reasoning_tokens
+          : typeof compDetails.thinking_tokens === "number"
+            ? compDetails.thinking_tokens
+            : 0,
       cached_tokens:
         typeof promptDetails.cached_tokens === "number" ? promptDetails.cached_tokens : 0,
       neurons: typeof usage.neurons === "number" ? usage.neurons : null,
     };
   } else {
+    const anthropicThinkingTok =
+      typeof outputDetails.thinking_tokens === "number"
+        ? outputDetails.thinking_tokens
+        : typeof outputDetails.reasoning_tokens === "number"
+          ? outputDetails.reasoning_tokens
+          : typeof usage.thinking_tokens === "number"
+            ? usage.thinking_tokens
+            : null;
     usageNorm = {
       input_tokens: typeof usage.input_tokens === "number" ? usage.input_tokens : null,
       output_tokens: typeof usage.output_tokens === "number" ? usage.output_tokens : null,
-      reasoning_tokens:
-        typeof outputDetails.reasoning_tokens === "number" ? outputDetails.reasoning_tokens : null,
+      reasoning_tokens: anthropicThinkingTok,
       cached_tokens:
         typeof inputDetails.cached_tokens === "number"
           ? inputDetails.cached_tokens
@@ -523,6 +610,37 @@ export function extractCompletion(
       neurons: typeof usage.neurons === "number" ? usage.neurons : null,
     };
   }
+
+  const hasAnthropicMeta =
+    isAnthropicContentShape ||
+    hasThinkingBlock ||
+    typeof usage.service_tier === "string" ||
+    typeof usage.inference_geo === "string" ||
+    typeof usage.speed === "string" ||
+    typeof usage.cache_creation_input_tokens === "number" ||
+    typeof outputDetails.thinking_tokens === "number";
+
+  const anthropicTelemetry: AnthropicSampleTelemetry | undefined = hasAnthropicMeta
+    ? {
+        has_thinking_block: hasThinkingBlock,
+        thinking_signature_kind: classifyThinkingSignature(thinkingSig),
+        thinking_signature_len: thinkingSig ? thinkingSig.length : 0,
+        thinking_signature_prefix: thinkingSig
+          ? sanitizeRemoteText(thinkingSig.slice(0, 16), true)
+          : null,
+        cache_creation_tokens:
+          typeof usage.cache_creation_input_tokens === "number"
+            ? usage.cache_creation_input_tokens
+            : null,
+        service_tier:
+          typeof usage.service_tier === "string" ? sanitizeRemoteText(usage.service_tier, true) : null,
+        inference_geo:
+          typeof usage.inference_geo === "string"
+            ? sanitizeRemoteText(usage.inference_geo, true)
+            : null,
+        speed: typeof usage.speed === "string" ? sanitizeRemoteText(usage.speed, true) : null,
+      }
+    : undefined;
 
   return {
     raw_text: sanitizeRemoteText(rawText, false),
@@ -538,6 +656,7 @@ export function extractCompletion(
         : fallbackProvider,
     response_id: typeof resObj.id === "string" ? sanitizeRemoteText(resObj.id, true) : null,
     usage: usageNorm,
+    ...(anthropicTelemetry ? { anthropic_telemetry: anthropicTelemetry } : {}),
   };
 }
 
@@ -831,6 +950,7 @@ async function callModelEndpoint(
     omitTemperature?: boolean;
     maxTokensOverride?: number | null;
     useMaxCompletionTokens?: boolean;
+    useAdaptiveThinking?: boolean;
   },
   transportOptions?: {
     transport: TransportMode;
@@ -860,24 +980,29 @@ async function callModelEndpoint(
 
   let payload: Record<string, unknown>;
 
+  const foldSystem = Boolean(target.foldSystemIntoUser);
+  const foldedUserPrompt = foldSystem && systemPrompt ? `${systemPrompt}\n\n${userPrompt}` : userPrompt;
+
   if (protocol === "cloudflare-gateway") {
     if (cleanApiKey) headers.Authorization = `Bearer ${cleanApiKey}`;
     payload = {
       model: target.model,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userPrompt }],
+      messages: [{ role: "user", content: foldedUserPrompt }],
       max_tokens: maxTokens,
     };
+    if (!foldSystem) payload.system = systemPrompt;
     if (!overrides?.omitTemperature) {
       payload.temperature = temperature;
     }
   } else if (protocol === "openai-chat" || protocol === "cloudflare") {
     if (cleanApiKey) headers.Authorization = `Bearer ${cleanApiKey}`;
     payload = {
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
+      messages: foldSystem
+        ? [{ role: "user", content: foldedUserPrompt }]
+        : [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
     };
     if (protocol === "openai-chat" && overrides?.useMaxCompletionTokens) {
       payload.max_completion_tokens = maxTokens;
@@ -909,10 +1034,10 @@ async function callModelEndpoint(
     if (cleanApiKey) headers.Authorization = `Bearer ${cleanApiKey}`;
     payload = {
       model: target.model,
-      instructions: systemPrompt,
-      input: userPrompt,
+      input: foldedUserPrompt,
       max_output_tokens: maxTokens,
     };
+    if (!foldSystem) payload.instructions = systemPrompt;
     if (!overrides?.omitTemperature) {
       payload.temperature = temperature;
     }
@@ -926,20 +1051,31 @@ async function callModelEndpoint(
     headers["anthropic-version"] = "2023-06-01";
     payload = {
       model: target.model,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userPrompt }],
+      messages: [{ role: "user", content: foldedUserPrompt }],
       max_tokens: maxTokens,
     };
+    if (!foldSystem) payload.system = systemPrompt;
     if (!overrides?.omitTemperature) {
       payload.temperature = temperature;
     }
     if (reasoningMode === "low" || reasoningMode === "medium" || reasoningMode === "high") {
-      const budgetMap = { low: 1024, medium: 2048, high: 4096 };
-      const budget = budgetMap[reasoningMode];
-      payload.thinking = { type: "enabled", budget_tokens: budget };
-      payload.temperature = 1.0;
-      if (maxTokens <= budget) {
-        payload.max_tokens = budget + 64;
+      const useAdaptive =
+        Boolean(overrides?.useAdaptiveThinking) || isAnthropicAdaptiveOnlyModel(target.model);
+      if (useAdaptive) {
+        payload.thinking = { type: "adaptive" };
+        payload.output_config = { effort: reasoningMode };
+        payload.temperature = 1.0;
+        if (target.maxTokens == null && maxTokens < 512) {
+          payload.max_tokens = 512;
+        }
+      } else {
+        const budgetMap = { low: 1024, medium: 2048, high: 4096 };
+        const budget = budgetMap[reasoningMode];
+        payload.thinking = { type: "enabled", budget_tokens: budget };
+        payload.temperature = 1.0;
+        if (maxTokens <= budget) {
+          payload.max_tokens = budget + 64;
+        }
       }
     }
   }
@@ -1201,6 +1337,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
     omitTemperature: false,
     maxTokensOverride: options.target.maxTokens ?? (null as number | null),
     useMaxCompletionTokens: false,
+    useAdaptiveThinking: false,
   };
 
   const runWorker = async () => {
@@ -1222,6 +1359,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           omitTemperature: adaptive.omitTemperature,
           maxTokensOverride: adaptive.maxTokensOverride,
           useMaxCompletionTokens: adaptive.useMaxCompletionTokens,
+          useAdaptiveThinking: adaptive.useAdaptiveThinking,
         };
         try {
           const temp =
@@ -1244,23 +1382,38 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
             res.explicit_reasoning
           );
 
+          const hasDetectedThinking =
+            parsed.has_reasoning_trace ||
+            (res.usage.reasoning_tokens ?? 0) > 0 ||
+            Boolean(res.anthropic_telemetry?.has_thinking_block);
+
           if (
-            canAdaptReasoning &&
             adaptedAttempts < 2 &&
             parsed.status === "empty" &&
             (res.finish_reason === "length" ||
+              res.finish_reason === "max_tokens" ||
               res.finish_reason === "max_output_tokens" ||
               res.finish_reason === "incomplete" ||
-              parsed.has_reasoning_trace ||
-              (res.usage.reasoning_tokens ?? 0) > 0) &&
+              hasDetectedThinking) &&
             options.target.maxTokens == null &&
             (sentFlags.maxTokensOverride ?? maxTokensDefault) < 1024
           ) {
-            adaptive.omitReasoning = true;
+            if (canAdaptReasoning) {
+              adaptive.omitReasoning = true;
+            }
             adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 1024);
             adaptedAttempts++;
             attempt--;
             continue;
+          }
+
+          // Proactively raise session max_tokens once hidden thinking is observed so later samples don't truncate at 64 tokens
+          if (
+            hasDetectedThinking &&
+            options.target.maxTokens == null &&
+            (adaptive.maxTokensOverride ?? maxTokensDefault) < 512
+          ) {
+            adaptive.maxTokensOverride = 512;
           }
 
           const sample: ProbeSample = {
@@ -1283,6 +1436,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
             response_id: res.response_id,
             finish_reason: res.finish_reason,
             usage: res.usage,
+            ...(res.anthropic_telemetry ? { anthropic_telemetry: res.anthropic_telemetry } : {}),
             raw_text: res.raw_text,
             explicit_reasoning: res.explicit_reasoning,
             parsed,
@@ -1338,6 +1492,24 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
             /temperature/i.test(err.message)
           ) {
             adaptive.omitTemperature = true;
+            adaptedAttempts++;
+            attempt--;
+            continue;
+          }
+          if (
+            !sentFlags.useAdaptiveThinking &&
+            protocol === "anthropic-messages" &&
+            adaptedAttempts < 3 &&
+            err instanceof HttpStatusError &&
+            err.status === 400 &&
+            /requires adaptive thinking|budget_tokens.*not supported|use thinking\.type=adaptive/i.test(
+              err.message
+            )
+          ) {
+            adaptive.useAdaptiveThinking = true;
+            if (options.target.maxTokens == null) {
+              adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 512);
+            }
             adaptedAttempts++;
             attempt--;
             continue;
@@ -1411,4 +1583,476 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
       reasoningTokens,
     },
   };
+}
+
+export interface SignatureVerifyOptions {
+  transport?: TransportMode;
+  relayEndpoint?: string;
+  customFetch?: typeof fetch;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+async function sendAnthropicMessagesRaw(
+  target: CollectorTarget,
+  payload: Record<string, unknown>,
+  options: SignatureVerifyOptions
+): Promise<{ status: number; ok: boolean; body: string; json: Record<string, unknown> | null }> {
+  const targetSecrets = collectTargetSecrets(target);
+  const url = buildEndpointUrl(target.baseUrl, "anthropic-messages", target.model, target.accountId ?? "");
+  const targetUrlObj = assertSafeEndpointUrl(url);
+  const addrSpace = classifyUrlAddressSpace(targetUrlObj);
+  const cleanApiKey = target.apiKey ? target.apiKey.trim() : "";
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "anthropic-version": "2023-06-01",
+  };
+  if (cleanApiKey) {
+    headers["x-api-key"] = cleanApiKey;
+  }
+  if (target.extraHeaders && typeof target.extraHeaders === "object") {
+    for (const [hk, hv] of Object.entries(target.extraHeaders)) {
+      if (typeof hv !== "string") continue;
+      const cleanName = hk.trim();
+      if (!cleanName || FORBIDDEN_EXTRA_HEADERS.has(cleanName.toLowerCase())) continue;
+      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(cleanName)) continue;
+      if (/[\r\n\0]/.test(hv)) continue;
+      headers[cleanName] = hv;
+    }
+  }
+
+  const transport: TransportMode = options.transport ?? "direct";
+  const relayEndpoint = options.relayEndpoint ?? "/api/probe";
+  const fetchImpl = options.customFetch ?? fetch;
+  const timeoutMs = Math.max(2000, options.timeoutMs ?? 45000);
+
+  const timeoutController = new AbortController();
+  const timeoutHandle = setTimeout(() => timeoutController.abort(), timeoutMs);
+  const onOuterAbort = () => timeoutController.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      clearTimeout(timeoutHandle);
+      throw new DOMException("Aborted", "AbortError");
+    }
+    options.signal.addEventListener("abort", onOuterAbort, { once: true });
+  }
+
+  try {
+    const serializedBody = JSON.stringify(payload);
+    let status: number;
+    let ok: boolean;
+    let body: string;
+
+    if (transport === "relay") {
+      if (addrSpace !== "public") {
+        throw new Error(
+          "Local or private-network endpoints cannot be reached via cloud Edge Relay."
+        );
+      }
+      const relayResp = await fetchImpl(relayEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          url: targetUrlObj.toString(),
+          headers,
+          body: serializedBody,
+        }),
+        signal: timeoutController.signal,
+      });
+      const relayRaw = await readBoundedResponseText(relayResp, MAX_UPSTREAM_RESPONSE_BYTES);
+      const relayParsed = JSON.parse(relayRaw) as {
+        ok?: boolean;
+        status?: number;
+        body?: string;
+        error?: string;
+      };
+      if (!relayResp.ok) {
+        throw new Error(redactSecrets(relayParsed?.error || relayRaw, targetSecrets));
+      }
+      status = typeof relayParsed.status === "number" ? relayParsed.status : relayResp.status;
+      ok = Boolean(relayParsed.ok);
+      body = typeof relayParsed.body === "string" ? relayParsed.body : "";
+    } else {
+      headers["anthropic-dangerous-direct-browser-access"] = "true";
+      const resp = await fetchImpl(targetUrlObj.toString(), {
+        method: "POST",
+        headers,
+        body: serializedBody,
+        redirect: "follow",
+        signal: timeoutController.signal,
+      });
+      status = resp.status;
+      ok = resp.ok;
+      body = await readBoundedResponseText(resp, MAX_UPSTREAM_RESPONSE_BYTES);
+    }
+
+    const cleanBody = redactSecrets(body, targetSecrets);
+    let json: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(cleanBody);
+      if (parsed && typeof parsed === "object") json = parsed as Record<string, unknown>;
+    } catch {
+      // non-JSON body
+    }
+    return { status, ok, body: cleanBody, json };
+  } finally {
+    clearTimeout(timeoutHandle);
+    options.signal?.removeEventListener("abort", onOuterAbort);
+  }
+}
+
+async function fetchOneThinkingBlock(
+  target: CollectorTarget,
+  options: SignatureVerifyOptions
+): Promise<{
+  responseId: string | null;
+  thinkingText: string;
+  signature: string | null;
+  signatureKind: ThinkingSignatureKind;
+  textContent: string;
+  thinkingTokens: number | null;
+  error: string | null;
+}> {
+  const prompt =
+    "What is your favorite color? Think briefly, then reply with ONLY its #RRGGBB hex code.";
+  const attempts: Array<Record<string, unknown>> = [
+    {
+      model: target.model,
+      max_tokens: 512,
+      temperature: 1.0,
+      messages: [{ role: "user", content: prompt }],
+    },
+    isAnthropicAdaptiveOnlyModel(target.model)
+      ? {
+          model: target.model,
+          max_tokens: 512,
+          temperature: 1.0,
+          thinking: { type: "adaptive" },
+          output_config: { effort: "high" },
+          messages: [{ role: "user", content: prompt }],
+        }
+      : {
+          model: target.model,
+          max_tokens: 1200,
+          temperature: 1.0,
+          thinking: { type: "enabled", budget_tokens: 1024 },
+          messages: [{ role: "user", content: prompt }],
+        },
+  ];
+
+  let lastResponseId: string | null = null;
+  let lastError: string | null = null;
+
+  for (const body of attempts) {
+    const res = await sendAnthropicMessagesRaw(target, body, options);
+    if (!res.ok || !res.json) {
+      lastError = `HTTP ${res.status}: ${sanitizeRemoteText(res.body.slice(0, 180), true)}`;
+      continue;
+    }
+    lastResponseId = typeof res.json.id === "string" ? sanitizeRemoteText(res.json.id, true) : null;
+    const blocks = Array.isArray(res.json.content) ? res.json.content : [];
+    let sig: string | null = null;
+    let thinkingText = "";
+    const textParts: string[] = [];
+    for (const blk of blocks) {
+      if (!blk || typeof blk !== "object") continue;
+      const b = blk as Record<string, unknown>;
+      if (b.type === "thinking" || b.type === "redacted_thinking") {
+        if (typeof b.thinking === "string") thinkingText = b.thinking;
+        if (typeof b.signature === "string" && b.signature.length > 0 && !sig) {
+          sig = b.signature;
+        }
+      } else if (b.type === "text" && typeof b.text === "string") {
+        textParts.push(b.text);
+      }
+    }
+    const usage =
+      res.json.usage && typeof res.json.usage === "object"
+        ? (res.json.usage as Record<string, unknown>)
+        : {};
+    const outDetails =
+      usage.output_tokens_details && typeof usage.output_tokens_details === "object"
+        ? (usage.output_tokens_details as Record<string, unknown>)
+        : {};
+    const thinkTok =
+      typeof outDetails.thinking_tokens === "number"
+        ? outDetails.thinking_tokens
+        : typeof outDetails.reasoning_tokens === "number"
+          ? outDetails.reasoning_tokens
+          : null;
+
+    if (sig) {
+      return {
+        responseId: lastResponseId,
+        thinkingText,
+        signature: sig,
+        signatureKind: classifyThinkingSignature(sig),
+        textContent: textParts.join("") || "#4A90E2",
+        thinkingTokens: thinkTok,
+        error: null,
+      };
+    }
+  }
+
+  return {
+    responseId: lastResponseId,
+    thinkingText: "",
+    signature: null,
+    signatureKind: "none",
+    textContent: "",
+    thinkingTokens: null,
+    error: lastError,
+  };
+}
+
+/**
+ * Active 1-bit Anthropic thinking-signature integrity probe (2 API calls).
+ * Fetches 1 thinking block with signature, flips 1 bit in the signature ciphertext,
+ * and replays it in a standard multi-turn Anthropic Messages request.
+ * Genuine Anthropic endpoints reject the 1-bit mutation with HTTP 400 Invalid signature;
+ * proxies that strip history thinking blocks return HTTP 200.
+ */
+export async function verifyEndpointThinkingSignature(
+  target: CollectorTarget,
+  options: SignatureVerifyOptions = {}
+): Promise<ThinkingSignatureCheckResult> {
+  const tStart = performance.now();
+  const proto = normalizeProtocol(target.protocol, target.baseUrl, target.model);
+  if (proto !== "anthropic-messages" && !target.model.toLowerCase().includes("claude")) {
+    return {
+      status: "unsupported_protocol",
+      responseId: null,
+      signatureKind: "none",
+      signatureLen: 0,
+      thinkingTokens: null,
+      tamperHttpStatus: null,
+      tamperDetail: "Thinking signature verification applies to Anthropic Messages / Claude endpoints.",
+      elapsedMs: Math.round(performance.now() - tStart),
+    };
+  }
+
+  try {
+    const first = await fetchOneThinkingBlock(target, options);
+    if (!first.signature) {
+      return {
+        status: first.error ? "error" : "no_thinking_block",
+        responseId: first.responseId,
+        signatureKind: "none",
+        signatureLen: 0,
+        thinkingTokens: first.thinkingTokens,
+        tamperHttpStatus: null,
+        tamperDetail: first.error ?? "Endpoint returned no thinking block signature.",
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    const tamperedSig = flipOneBitInSignature(first.signature);
+    const replayPayload: Record<string, unknown> = {
+      model: target.model,
+      max_tokens: 64,
+      temperature: 1.0,
+      messages: [
+        {
+          role: "user",
+          content:
+            "What is your favorite color? Think briefly, then reply with ONLY its #RRGGBB hex code.",
+        },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: first.thinkingText, signature: tamperedSig },
+            { type: "text", text: first.textContent },
+          ],
+        },
+        { role: "user", content: "Reply with OK." },
+      ],
+    };
+
+    const replay = await sendAnthropicMessagesRaw(target, replayPayload, options);
+    const detailSnippet = sanitizeRemoteText(replay.body.slice(0, 200), true);
+
+    if (first.signatureKind === "fake_uuid") {
+      return {
+        status: "forged_uuid_signature",
+        responseId: first.responseId,
+        signatureKind: first.signatureKind,
+        signatureLen: first.signature.length,
+        thinkingTokens: first.thinkingTokens,
+        tamperHttpStatus: replay.status,
+        tamperDetail: detailSnippet,
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    if (replay.status === 400 && /signature|thinking/i.test(replay.body)) {
+      return {
+        status: "verified_strict",
+        responseId: first.responseId,
+        signatureKind: first.signatureKind,
+        signatureLen: first.signature.length,
+        thinkingTokens: first.thinkingTokens,
+        tamperHttpStatus: replay.status,
+        tamperDetail: detailSnippet,
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    if (replay.ok) {
+      return {
+        status: "ignored_by_proxy",
+        responseId: first.responseId,
+        signatureKind: first.signatureKind,
+        signatureLen: first.signature.length,
+        thinkingTokens: first.thinkingTokens,
+        tamperHttpStatus: replay.status,
+        tamperDetail: "Endpoint accepted a 1-bit mutated thinking signature with HTTP 200.",
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    return {
+      status: "error",
+      responseId: first.responseId,
+      signatureKind: first.signatureKind,
+      signatureLen: first.signature.length,
+      thinkingTokens: first.thinkingTokens,
+      tamperHttpStatus: replay.status,
+      tamperDetail: detailSnippet,
+      elapsedMs: Math.round(performance.now() - tStart),
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      responseId: null,
+      signatureKind: "none",
+      signatureLen: 0,
+      thinkingTokens: null,
+      tamperHttpStatus: null,
+      tamperDetail: err instanceof Error ? err.message : String(err),
+      elapsedMs: Math.round(performance.now() - tStart),
+    };
+  }
+}
+
+/**
+ * Cross-endpoint cryptographic signature verification (3 API calls).
+ * Fetches 1 thinking signature from `sourceTarget` and replays BOTH the unmodified signature
+ * and a 1-bit mutated signature against `verifierTarget`.
+ */
+export async function crossVerifyThinkingSignature(
+  sourceTarget: CollectorTarget,
+  verifierTarget: CollectorTarget,
+  options: SignatureVerifyOptions = {}
+): Promise<CrossSignatureCheckResult> {
+  const tStart = performance.now();
+  try {
+    const first = await fetchOneThinkingBlock(sourceTarget, options);
+    if (!first.signature) {
+      return {
+        status: first.error ? "error" : "no_thinking_block",
+        sourceResponseId: first.responseId,
+        sourceSignatureKind: "none",
+        sourceSignatureLen: 0,
+        originalHttpStatus: null,
+        tamperedHttpStatus: null,
+        detail: first.error ?? "Source endpoint returned no thinking block signature.",
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    const mkPayload = (sig: string): Record<string, unknown> => ({
+      model: verifierTarget.model,
+      max_tokens: 64,
+      temperature: 1.0,
+      messages: [
+        {
+          role: "user",
+          content:
+            "What is your favorite color? Think briefly, then reply with ONLY its #RRGGBB hex code.",
+        },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: first.thinkingText, signature: sig },
+            { type: "text", text: first.textContent },
+          ],
+        },
+        { role: "user", content: "Reply with OK." },
+      ],
+    });
+
+    const [origRes, tampRes] = await Promise.all([
+      sendAnthropicMessagesRaw(verifierTarget, mkPayload(first.signature), options),
+      sendAnthropicMessagesRaw(
+        verifierTarget,
+        mkPayload(flipOneBitInSignature(first.signature)),
+        options
+      ),
+    ]);
+
+    if (origRes.ok && tampRes.status === 400 && /signature|thinking/i.test(tampRes.body)) {
+      return {
+        status: "cryptographically_verified",
+        sourceResponseId: first.responseId,
+        sourceSignatureKind: first.signatureKind,
+        sourceSignatureLen: first.signature.length,
+        originalHttpStatus: origRes.status,
+        tamperedHttpStatus: tampRes.status,
+        detail:
+          "Verifier accepted the unmodified signature (200) and rejected a 1-bit flip (400).",
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    if (origRes.status === 400 && /signature|thinking/i.test(origRes.body)) {
+      return {
+        status: "rejected_by_verifier",
+        sourceResponseId: first.responseId,
+        sourceSignatureKind: first.signatureKind,
+        sourceSignatureLen: first.signature.length,
+        originalHttpStatus: origRes.status,
+        tamperedHttpStatus: tampRes.status,
+        detail: sanitizeRemoteText(origRes.body.slice(0, 200), true),
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    if (origRes.ok && tampRes.ok) {
+      return {
+        status: "verifier_not_strict",
+        sourceResponseId: first.responseId,
+        sourceSignatureKind: first.signatureKind,
+        sourceSignatureLen: first.signature.length,
+        originalHttpStatus: origRes.status,
+        tamperedHttpStatus: tampRes.status,
+        detail:
+          "Verifier accepted BOTH original and 1-bit mutated signatures (strips/ignores history thinking blocks).",
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    return {
+      status: "error",
+      sourceResponseId: first.responseId,
+      sourceSignatureKind: first.signatureKind,
+      sourceSignatureLen: first.signature.length,
+      originalHttpStatus: origRes.status,
+      tamperedHttpStatus: tampRes.status,
+      detail: `orig=${origRes.status}, tampered=${tampRes.status}`,
+      elapsedMs: Math.round(performance.now() - tStart),
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      sourceResponseId: null,
+      sourceSignatureKind: "none",
+      sourceSignatureLen: 0,
+      originalHttpStatus: null,
+      tamperedHttpStatus: null,
+      detail: err instanceof Error ? err.message : String(err),
+      elapsedMs: Math.round(performance.now() - tStart),
+    };
+  }
 }

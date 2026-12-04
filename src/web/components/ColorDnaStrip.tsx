@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useId, useMemo, useState } from "react";
 import type { Locale, ProbeSample, PromptsBatteryData } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { PointCloudMap } from "../types.js";
@@ -28,6 +28,11 @@ type DnaVariant = "verify" | "compare" | "single";
 interface ColorDnaStripProps {
   variant?: DnaVariant;
   phase?: "idle" | "running" | "done";
+  /** compact strip (Easy report evidence): smaller band + tighter rows */
+  compact?: boolean;
+  /** fold the whole strip behind the title; collapsed on mount unless defaultOpen */
+  collapsible?: boolean;
+  defaultOpen?: boolean;
   title: string;
   subtitle: string;
   refLabel: string;
@@ -57,7 +62,7 @@ function zoneForDistance(d: number): "ok" | "warn" | "bad" {
 
 function renderFrequencyBand(hexes: readonly string[], showAnim: boolean): React.ReactNode {
   if (!hexes || hexes.length === 0) {
-    return <div className="band empty" aria-hidden="true" />;
+    return <div className="band is-empty" aria-hidden="true" />;
   }
   const total = hexes.length;
   const freq = countHexFrequencies(hexes);
@@ -83,7 +88,8 @@ interface SampleSlotItem {
 function renderSampleSlots(
   items: readonly SampleSlotItem[],
   slotCount: number,
-  probeLabel: string
+  probeLabel: string,
+  invalidLabel: string
 ): React.ReactNode {
   const effectiveCols = Math.max(2, Math.min(6, Math.max(slotCount, items.length)));
   return (
@@ -99,8 +105,8 @@ function renderSampleSlots(
         }
         if (!it.valid || !it.hex) {
           return (
-            <span key={idx} className="slot bad" title="INVALID">
-              <span className="hx">ERR</span>
+            <span key={idx} className="slot bad" title={invalidLabel}>
+              <span className="hx">{invalidLabel}</span>
             </span>
           );
         }
@@ -127,6 +133,7 @@ function renderDistanceLine(
   waiting: boolean,
   locale: Locale
 ): React.ReactNode {
+  // zone glyph beside the number: the distance is never colour-only
   if (waiting || d == null || !Number.isFinite(d)) {
     return (
       <div className="dist wait">
@@ -158,7 +165,10 @@ function renderDistanceLine(
           }
         />
       </span>
-      <b>{d.toFixed(3)}</b>
+      <b>
+        <i className={`zg ${z}`} aria-hidden="true" />
+        {d.toFixed(3)}
+      </b>
     </div>
   );
 }
@@ -183,6 +193,9 @@ function groupLiveSamplesByCell(
 export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
   variant = "verify",
   phase = "done",
+  compact = false,
+  collapsible = false,
+  defaultOpen = false,
   title,
   subtitle,
   refLabel,
@@ -205,6 +218,9 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
 }) => {
   const liveByCellA = useMemo(() => groupLiveSamplesByCell(liveSamples), [liveSamples]);
   const liveByCellB = useMemo(() => groupLiveSamplesByCell(liveSamplesB), [liveSamplesB]);
+  const panelId = useId();
+  const [open, setOpen] = useState(defaultOpen);
+  const isOpen = !collapsible || open;
 
   const cellKeys = useMemo(() => {
     const set = new Set<string>([
@@ -245,36 +261,50 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
   const isIdle = phase === "idle";
 
   return (
-    <section className="sec dna">
+    <section className={`sec dna${compact ? " is-compact" : ""}`.trim()}>
       <div className="sec-h">
         <div>
           <h2>
-            {title} <small>COLOR DNA</small>
+            {collapsible ? (
+              <button
+                type="button"
+                className="dna-toggle"
+                aria-expanded={open}
+                aria-controls={panelId}
+                onClick={() => setOpen((v) => !v)}
+              >
+                {title}
+              </button>
+            ) : (
+              title
+            )}
           </h2>
-          {subtitle && <p>{subtitle}</p>}
+          {subtitle && <p hidden={!isOpen}>{subtitle}</p>}
         </div>
 
         {variant !== "single" && (
-          <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
+          <div className="dna-tools">
             {selectedCell && (
               <button
                 type="button"
-                className="btn"
-                style={{ height: "28px", padding: "0 10px", fontSize: "12px" }}
+                className="btn dna-reset"
                 onClick={() => onSelectCell(null)}
               >
                 {strings.results.cubeAllProbes}
               </button>
             )}
-            <div className="legend" aria-label={locale === "zh-CN" ? "单探针能量距离分区" : "Per-probe energy distance zones"}>
+            <div className="legend" aria-label={locale === "zh-CN" ? "单探针能量距离分区" : "Per-probe energy distance zones"} hidden={!isOpen}>
               <span>
-                <i style={{ backgroundColor: "var(--ok)" }} />≤ 0.14 {strings.results.closenessMatch}
+                <i className="zg ok" aria-hidden="true" />
+                {strings.results.closenessMatch} ≤ 0.14
               </span>
               <span>
-                <i style={{ backgroundColor: "var(--warn)" }} />≤ 0.28 {strings.results.closenessNear}
+                <i className="zg warn" aria-hidden="true" />
+                {strings.results.closenessNear} ≤ 0.28
               </span>
               <span>
-                <i style={{ backgroundColor: "var(--bad)" }} />&gt; 0.28 {strings.results.closenessFar}
+                <i className="zg bad" aria-hidden="true" />
+                {strings.results.closenessFar} &gt; 0.28
               </span>
             </div>
           </div>
@@ -283,7 +313,7 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
 
       {/* Column header */}
       {variant === "verify" ? (
-        <div className="dna-row head" aria-hidden="true">
+        <div className="dna-row head" aria-hidden="true" hidden={!isOpen}>
           <div className="probe">{strings.results.dnaProbeCol}</div>
           <div>
             {locale === "zh-CN" ? "声称参考" : "Claimed Ref"}
@@ -291,7 +321,7 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
           </div>
           <div>
             {locale === "zh-CN" ? "实测接口" : "Measured"}
-            <code>
+            <code className="plain">
               {isIdle
                 ? "—"
                 : locale === "zh-CN"
@@ -302,18 +332,21 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
           <div>
             {locale === "zh-CN" ? "最近候选" : "Closest Candidate"}
             <code>
-              {isDone
-                ? `${candidateLabel}${isCandidateSameAsClaimed ? (locale === "zh-CN" ? "（= 声称）" : " (= claimed)") : ""}`
-                : "—"}
+              {isDone ? candidateLabel : "—"}
+              {isDone && isCandidateSameAsClaimed && (
+                <span className="plain">
+                  {locale === "zh-CN" ? "（= 声称）" : " (= claimed)"}
+                </span>
+              )}
             </code>
           </div>
           <div className="dcol">
             {locale === "zh-CN" ? "能量距离" : "Energy Distance"}
-            <code>{locale === "zh-CN" ? "vs 声称 / vs 候选" : "vs Claimed / vs Top-1"}</code>
+            <code className="plain">{locale === "zh-CN" ? "vs 声称 / vs 候选" : "vs Claimed / vs Top-1"}</code>
           </div>
         </div>
       ) : variant === "compare" ? (
-        <div className="dna-row head is-compare" aria-hidden="true">
+        <div className="dna-row head is-compare" aria-hidden="true" hidden={!isOpen}>
           <div className="probe">{strings.results.dnaProbeCol}</div>
           <div>
             {locale === "zh-CN" ? "端点 A" : "Endpoint A"}
@@ -325,11 +358,11 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
           </div>
           <div className="dcol">
             {locale === "zh-CN" ? "能量距离" : "Energy Distance"}
-            <code>A ↔ B</code>
+            <code className="plain">A ↔ B</code>
           </div>
         </div>
       ) : (
-        <div className="dna-row head is-single" aria-hidden="true">
+        <div className="dna-row head is-single" aria-hidden="true" hidden={!isOpen}>
           <div className="probe">{strings.results.dnaProbeCol}</div>
           <div>
             {locale === "zh-CN" ? "参考色彩频次条带" : "Reference Frequency Band"}
@@ -341,8 +374,9 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
         </div>
       )}
 
-      {/* Body rows */}
-      <div>
+      {/* Body rows: the panel that folds away. Rows stay mounted so a selected
+          probe keeps its 3D filter while the section is collapsed. */}
+      <div id={panelId} hidden={!isOpen}>
         {cellKeys.map((ck) => {
           const { cleanName, formatTag, lang, rawLang } = formatCellLabel(ck, prompts, locale);
           const taskId = ck.split("|")[0];
@@ -398,9 +432,7 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
               >
                 {probeMeta}
                 {renderFrequencyBand(refHexes, false)}
-                <div className="mono" style={{ textAlign: "right", fontSize: "12px", color: "var(--ink-2)" }}>
-                  {refHexes.length}
-                </div>
+                <div className="dna-n">{refHexes.length}</div>
               </button>
             );
           }
@@ -416,10 +448,20 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
               >
                 {probeMeta}
                 {slotsSideA.length <= 6 && !isIdle
-                  ? renderSampleSlots(slotsSideA, expectedSlotsPerCell, `A ${cleanName}`)
+                  ? renderSampleSlots(
+                      slotsSideA,
+                      expectedSlotsPerCell,
+                      `A ${cleanName}`,
+                      strings.probing.acqInvalid
+                    )
                   : renderFrequencyBand(refHexes, !isIdle)}
                 {slotsSideB.length <= 6 && !isIdle
-                  ? renderSampleSlots(slotsSideB, expectedSlotsPerCell, `B ${cleanName}`)
+                  ? renderSampleSlots(
+                      slotsSideB,
+                      expectedSlotsPerCell,
+                      `B ${cleanName}`,
+                      strings.probing.acqInvalid
+                    )
                   : renderFrequencyBand(queryHexes, !isIdle)}
                 <div className="dcol">
                   {renderDistanceLine("A↔B", dClaimed, false, !isDone, locale)}
@@ -439,7 +481,12 @@ export const ColorDnaStrip: React.FC<ColorDnaStripProps> = ({
               {probeMeta}
               {refHexes.length > 0 ? renderFrequencyBand(refHexes, true) : renderFrequencyBand([], false)}
               {slotsA.length <= 6
-                ? renderSampleSlots(slotsA, expectedSlotsPerCell, cleanName)
+                ? renderSampleSlots(
+                    slotsA,
+                    expectedSlotsPerCell,
+                    cleanName,
+                    strings.probing.acqInvalid
+                  )
                 : renderFrequencyBand(
                     slotsA.map((s) => s.hex).filter((h): h is string => Boolean(h)),
                     true

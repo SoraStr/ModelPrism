@@ -47,6 +47,15 @@ export interface I18nDictionary {
     mismatchNoMatch: (claimed: string, claimedEnergy: number, tau: number) => string;
     mismatchLowNeighbors: (claimed: string, claimedEnergy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult) => string;
     stealthSmallBaselineHint: (claimed: string, refMedianN: number) => string;
+    standardSmallBaselineHint: (claimed: string, refMedianN: number) => string;
+    suspiciousSmallBaselineTop1: (
+      claimed: string,
+      energy: number,
+      tau: number,
+      hexJsd: number,
+      refMedianN: number,
+      recommendStage2: boolean
+    ) => string;
     unknownModel: (claimed: string, top: string | null, topScore: number | null) => string;
     unknownModelLowNeighbors: (claimed: string, gate?: AttributionGateResult) => string;
     unknownStealthMissing: (claimed: string, top: string | null, topScore: number | null, lowNeighbors?: boolean, gate?: AttributionGateResult) => string;
@@ -82,6 +91,16 @@ export interface I18nDictionary {
     low_validity_rate: { title: string; detail: (pct: string) => string };
     reported_model_mismatch: { title: string; detail: (claimed: string, reported: string[]) => string };
     cross_gateway_surface_drift: { title: string; detail: (hexJsd: string, energyReg: string) => string };
+    probe_interception_pong: { title: string; detail: (count: number, pct: string) => string };
+    non_canonical_anthropic_id: {
+      title: string;
+      detail: (badCount: number, total: number, pct: string, badChars: string[]) => string;
+    };
+    forged_thinking_signature: { title: string; detail: (count: number, pct: string) => string };
+    thinking_signature_size_anomaly: {
+      title: string;
+      detail: (count: number, pct: string, medianKb: string) => string;
+    };
   };
   ui: {
     appName: string;
@@ -121,7 +140,7 @@ const EN_US: I18nDictionary = {
   verdictHeadlines: {
     match: (claimed, score) => `Matches ${claimed} (${score}/100)`,
     matchWithSurfaceDrift: (claimed, score) =>
-      `Matches ${claimed} — format drift (${score}/100)`,
+      `Matches ${claimed} — output format differs slightly (${score}/100)`,
     suspicious: (claimed) => `Borderline match for ${claimed}`,
     suspiciousLowNeighbors: (claimed) =>
       `Borderline match for ${claimed} — No close model in library / gateway uses mixed routing`,
@@ -177,6 +196,10 @@ const EN_US: I18nDictionary = {
       `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
     stealthSmallBaselineHint: (claimed, refMedianN) =>
       ` Note: ${claimed} has a small Stealth baseline (~${Math.round(refMedianN)} reps/cell); run a Standard or Deep check to cross-verify.`,
+    standardSmallBaselineHint: (claimed, refMedianN) =>
+      ` Note: ${claimed} currently has a thin reference baseline (~${Math.round(refMedianN)} reps/cell), which can inflate U-distance variance.`,
+    suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2) =>
+      `${claimed} remains Top-1 across the entire library with tight surface agreement (Hex JSD ${hexJsd.toFixed(3)}), though distance (${energy.toFixed(4)}) exceeds cutoff (${tau.toFixed(4)}). Because the reference baseline for ${claimed} is thin (~${Math.round(refMedianN)} reps/cell), this is downgraded from a hard mismatch to suspicious.${recS2 ? " Run deep confirmation to cross-verify." : ""}`,
     unknownModel: (claimed, top, topScore) =>
       top
         ? `No baseline on file for "${claimed}". Closest known model: ${top} (${topScore}/100).`
@@ -256,6 +279,26 @@ const EN_US: I18nDictionary = {
       detail: (hexJsd, energyReg) =>
         `Discrete Hex JSD is elevated (${hexJsd}) while continuous 3D color energy remains low (${energyReg}), typical of cross-gateway routing.`,
     },
+    probe_interception_pong: {
+      title: "Gateway ping/pong probe interception detected",
+      detail: (count, pct) =>
+        `${count} response(s) (${pct}) returned a synthetic msg_ping / "pong" healthcheck stub instead of calling the model. This relay likely intercepts short prompts or custom system fields (or mixes blocked accounts); retry with Stealth mode or fold the system prompt into the user message.`,
+    },
+    non_canonical_anthropic_id: {
+      title: "Non-canonical Anthropic msg_01 response IDs",
+      detail: (badCount, total, pct, badChars) =>
+        `${badCount}/${total} (${pct}) Anthropic msg_01 response IDs violated canonical Base58 format${badChars.length > 0 ? ` (contained forbidden Base62 chars: ${badChars.join(", ")})` : ""}, indicating relay-rewritten IDs or a non-standard upstream pool.`,
+    },
+    forged_thinking_signature: {
+      title: "Forged / non-Anthropic thinking signature (UUID)",
+      detail: (count, pct) =>
+        `${count} response(s) (${pct}) emitted a UUID string in thinking.signature instead of Anthropic's signed protobuf envelope — strong evidence of a non-official proxy or synthetic thinking wrapper.`,
+    },
+    thinking_signature_size_anomaly: {
+      title: "Oversized thinking signature with 0 billed thinking_tokens",
+      detail: (count, pct, medianKb) =>
+        `${count} response(s) (${pct}) reported 0 thinking_tokens while returning ~${medianKb} KB encrypted thinking signatures, suggesting hidden thinking or suppressed usage accounting.`,
+    },
   },
   ui: {
     appName: "HuePrint",
@@ -295,7 +338,7 @@ const ZH_CN: I18nDictionary = {
   verdictHeadlines: {
     match: (claimed, score) => `与 ${claimed} 一致（${score}/100）`,
     matchWithSurfaceDrift: (claimed, score) =>
-      `与 ${claimed} 一致 存在格式漂移（${score}/100）`,
+      `与 ${claimed} 一致，仅输出格式略有差异（${score}/100）`,
     suspicious: (claimed) => `与 ${claimed} 差异临界`,
     suspiciousLowNeighbors: (claimed) =>
       `与 ${claimed} 差异临界，指纹库无相近模型/该网关采用混合路由`,
@@ -351,6 +394,10 @@ const ZH_CN: I18nDictionary = {
       `实测色彩明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），且 ${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议执行深度复核（+30 次）进一步确认。" : ""}`,
     stealthSmallBaselineHint: (claimed, refMedianN) =>
       ` 此外，${claimed} 当前隐蔽基线样本较少（每格约 ${Math.round(refMedianN)} 次），建议补跑标准或深度常规模式交叉复核。`,
+    standardSmallBaselineHint: (claimed, refMedianN) =>
+      ` 注：${claimed} 当前参考基线样本偏薄（每格约 ${Math.round(refMedianN)} 次），小样本方差可能放大距离读数。`,
+    suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2) =>
+      `${claimed} 在全库 203 个模型中仍稳居 Top-1，且离散色块高度吻合（Hex JSD ${hexJsd.toFixed(3)}），仅连续距离（${energy.toFixed(4)}）略超阈值（${tau.toFixed(4)}）；由于该模型当前参考基线样本较薄（每格约 ${Math.round(refMedianN)} 次），暂按“临界/可疑”处理而不直接红牌误判。${recS2 ? "建议补跑深度确认。" : ""}`,
     unknownModel: (claimed, top, topScore) =>
       top
         ? `指纹库暂无 "${claimed}" 的基线，当前最接近 ${top}（${topScore}/100）。`
@@ -426,6 +473,26 @@ const ZH_CN: I18nDictionary = {
       title: "表层格式 / 跨网关漂移",
       detail: (hexJsd, energyReg) =>
         `离散 Hex JSD 偏高（${hexJsd}），但连续 3D 色彩能量距离仍保持低位（${energyReg}），属于典型的跨网关路由特征。`,
+    },
+    probe_interception_pong: {
+      title: "检测到网关 msg_ping / pong 探针拦截桩",
+      detail: (count, pct) =>
+        `共 ${count} 次请求（${pct}）未实际调用模型，而是被网关直接拦截返回了 msg_ping / "pong" 假桩。常见于拦截自定义 system 字段、短探针或号池混入失效账号；建议切换隐蔽模式（Stealth）或开启“将 system 合并进 user”重试。`,
+    },
+    non_canonical_anthropic_id: {
+      title: "Anthropic msg_01 响应 ID 不符合官方 Base58 规范",
+      detail: (badCount, total, pct, badChars) =>
+        `共 ${badCount}/${total}（${pct}）条 msg_01 响应 ID 违背 Anthropic 官方严格 Base58 编码${badChars.length > 0 ? `（混入禁用 Base62 字符：${badChars.join("、")}）` : ""}，表明中转层改写了响应 ID 或来自非标准上游通道。`,
+    },
+    forged_thinking_signature: {
+      title: "检测到伪造 thinking 签名（UUID 假签名）",
+      detail: (count, pct) =>
+        `共 ${count} 条响应（${pct}）在 thinking.signature 中返回了 UUID 字符串而非 Anthropic 原生加密 protobuf 信封，强指向非官方套壳或本地伪造思考包装代理。`,
+    },
+    thinking_signature_size_anomaly: {
+      title: "思考 Token 报 0 但加密签名体积异常偏大",
+      detail: (count, pct, medianKb) =>
+        `共 ${count} 条响应（${pct}）账单显示 thinking_tokens=0，但 thinking 签名体积中位数高达约 ${medianKb} KB，提示存在未计入账单的隐藏思考或特殊上游封装。`,
     },
   },
   ui: {

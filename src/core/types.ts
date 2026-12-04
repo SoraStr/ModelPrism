@@ -57,6 +57,24 @@ export interface ParsedColorResponse {
   syntax: SyntaxInfo | null;
 }
 
+export type ThinkingSignatureKind =
+  | "anthropic_proto"
+  | "fake_uuid"
+  | "b64_other"
+  | "other"
+  | "none";
+
+export interface AnthropicSampleTelemetry {
+  has_thinking_block: boolean;
+  thinking_signature_kind: ThinkingSignatureKind;
+  thinking_signature_len: number;
+  thinking_signature_prefix?: string | null;
+  cache_creation_tokens?: number | null;
+  service_tier?: string | null;
+  inference_geo?: string | null;
+  speed?: string | null;
+}
+
 export interface SampleUsage {
   input_tokens?: number | null;
   output_tokens?: number | null;
@@ -85,6 +103,7 @@ export interface ProbeSample {
   response_id?: string | null;
   finish_reason?: string | null;
   usage?: SampleUsage;
+  anthropic_telemetry?: AnthropicSampleTelemetry;
   raw_text: string;
   explicit_reasoning?: string;
   parsed: ParsedColorResponse;
@@ -143,6 +162,10 @@ export interface ReferenceModel {
   cellCount: number;
   cells: Record<string, ReferenceCell>;
   implicitCells?: Record<string, ReferenceCell>;
+  /** Low-effort CoT baseline (standard 4-lang cells) collected for reasoning-capable models. */
+  cotCells?: Record<string, ReferenceCell>;
+  /** Low-effort CoT stealth baseline (implicit CSS/JSON cells) collected for reasoning-capable models. */
+  cotImplicitCells?: Record<string, ReferenceCell>;
   isCustom?: boolean;
 }
 
@@ -259,8 +282,47 @@ export interface CollectorTarget {
   maxTokens?: number;
   reasoningMode?: ReasoningMode;
   temperature?: number;
+  /** Fold system prompt into the user message (useful when a relay intercepts requests carrying a system field with pong stubs). */
+  foldSystemIntoUser?: boolean;
   extraHeaders?: Record<string, string>;
   extraBody?: Record<string, unknown>;
+}
+
+export type ThinkingSignatureCheckStatus =
+  | "verified_strict"
+  | "ignored_by_proxy"
+  | "forged_uuid_signature"
+  | "no_thinking_block"
+  | "unsupported_protocol"
+  | "error";
+
+export interface ThinkingSignatureCheckResult {
+  status: ThinkingSignatureCheckStatus;
+  responseId: string | null;
+  signatureKind: ThinkingSignatureKind;
+  signatureLen: number;
+  thinkingTokens: number | null;
+  tamperHttpStatus: number | null;
+  tamperDetail: string | null;
+  elapsedMs: number;
+}
+
+export type CrossSignatureCheckStatus =
+  | "cryptographically_verified"
+  | "rejected_by_verifier"
+  | "verifier_not_strict"
+  | "no_thinking_block"
+  | "error";
+
+export interface CrossSignatureCheckResult {
+  status: CrossSignatureCheckStatus;
+  sourceResponseId: string | null;
+  sourceSignatureKind: ThinkingSignatureKind;
+  sourceSignatureLen: number;
+  originalHttpStatus: number | null;
+  tamperedHttpStatus: number | null;
+  detail: string;
+  elapsedMs: number;
 }
 
 export interface CollectorProgress {
@@ -346,6 +408,8 @@ export interface CandidateMatch {
   metrics: CellDistanceMetrics;
   sameFamilyAsClaimed: boolean;
   sameModelVariantAsClaimed?: boolean;
+  /** Reference profile used when scoring this candidate ("cot_low" when CoT-aware routing selected cotCells). */
+  reasoningProfile?: "standard" | "cot_low";
 }
 
 export interface AnomalyItem {
@@ -360,7 +424,11 @@ export interface AnomalyItem {
     | "t0_non_determinism"
     | "low_validity_rate"
     | "reported_model_mismatch"
-    | "cross_gateway_surface_drift";
+    | "cross_gateway_surface_drift"
+    | "probe_interception_pong"
+    | "non_canonical_anthropic_id"
+    | "forged_thinking_signature"
+    | "thinking_signature_size_anomaly";
   severity: "info" | "warning" | "critical";
   title: string;
   detail: string;
@@ -386,6 +454,10 @@ export interface VerificationReport {
   attributionMetric?: "energy_hybrid";
   attributionConfirmed?: boolean;
   attributionGate?: AttributionGateResult;
+  /** Baseline profile selected for this verification based on observed query CoT rate. */
+  reasoningProfileUsed?: "standard" | "cot_low";
+  /** Fraction (0-1) of valid query samples exhibiting reasoning traces or reasoning/thinking tokens. */
+  observedCotRate?: number;
   stageUsed: "stage1" | "stage2" | "custom";
   thresholdUsed: {
     protocol: string;

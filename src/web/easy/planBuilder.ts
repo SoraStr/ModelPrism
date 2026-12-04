@@ -4,7 +4,7 @@ import type {
   ProbePreset,
   VerificationReport,
 } from "../../core/types.js";
-import type { LibraryModelSummary } from "../types.js";
+import type { AuditResultPayload, LibraryModelSummary } from "../types.js";
 import { classifyDiscoveredModels } from "./modelDiscovery.js";
 import type {
   EasyAuditPlan,
@@ -414,8 +414,8 @@ export function evaluateSuspicionChecklist(params: {
           note:
             status === "clear"
               ? zh
-                ? "注：色彩指纹仅检测底层模型权重是否一致，无法检测调低思考预算（reasoning_effort）造成的差异。"
-                : "Note: Color fingerprinting tests model weights, not thinking-budget (reasoning_effort) differences."
+                ? "注：v1.2.1 已区分 CoT 开启/关闭双基线，但无法精确区分同权重下 medium/high 等细粒度思考档位差异。"
+                : "Note: v1.2.1 distinguishes CoT-ON vs CoT-OFF baselines, but cannot precisely separate fine-grained reasoning_effort tiers on identical weights."
               : undefined,
           affectedModels: [],
         });
@@ -468,13 +468,43 @@ export function evaluateSuspicionChecklist(params: {
       }
     }
 
+    // Without a comparison result nothing can be judged, so "clear" would be a false
+    // all-clear. The same holds for the Stealth cross-check when a planned round is missing.
+    const noCompareData = !cmpStd && !cmpStl;
+    const needsBothRounds = (compareOutcome?.plan.rounds.length ?? 0) >= 2;
+    const gatedChecklist = running
+      ? checklist
+      : checklist.map((item) => {
+          if (noCompareData) {
+            return {
+              ...item,
+              status: "inconclusive" as const,
+              summary: zh
+                ? "本次未取得有效对比结果，无法判断该项。"
+                : "No valid comparison result was obtained, so this item cannot be judged.",
+              note: undefined,
+            };
+          }
+          if (item.id === "stealth_evasion" && needsBothRounds && !(cmpStd && cmpStl)) {
+            return {
+              ...item,
+              status: "inconclusive" as const,
+              summary: zh
+                ? "第二轮对比未取得结果，无法判断显式与隐蔽语境是否分裂。"
+                : "The follow-up round produced no result, so explicit vs. Stealth divergence cannot be judged.",
+              note: undefined,
+            };
+          }
+          return item;
+        });
+
     const accessNotes = buildNeutralAccessNotes(
       allCmpAnom.map((a) => ({ modelId: "A / B", anomaly: a })),
       locale
     );
     return {
       checklist: applyRunningClearSummaries({
-        checklist,
+        checklist: gatedChecklist,
         running,
         isCompare: true,
         finishedCount: 0,
@@ -491,8 +521,8 @@ export function evaluateSuspicionChecklist(params: {
   );
 
   const thinkingNote = zh
-    ? "注：色彩指纹仅检测底层模型权重是否被替换，无法检测同一模型调低思考预算（reasoning_effort）导致的降智。"
-    : "Note: Color fingerprinting detects weight swaps, not lower reasoning_effort / thinking-budget throttling.";
+    ? "注：v1.2.1 已自动匹配 CoT 开启/关闭双基线，但无法精确检测同一权重下调低 medium/high 等细粒度思考预算。"
+    : "Note: v1.2.1 automatically routes between CoT-ON and CoT-OFF baselines, though it cannot precisely distinguish fine-grained reasoning_effort tiers on the same weights.";
 
   for (const rawId of suspicions) {
     const id = rawId as EasySingleSuspicion;
@@ -711,10 +741,39 @@ export function evaluateSuspicionChecklist(params: {
     }
   }
 
+  // An item may only report a verdict when the evidence it needs was actually collected.
+  // Without it the honest answer is "inconclusive", never "no anomaly".
+  const weightEvidence = finished.filter((m) => m.status !== "blind_completed");
+  const failedCount = modelOutcomes.length - finished.length;
+  const noSampleSummary = zh
+    ? failedCount > 0
+      ? `本次 ${failedCount} 个模型的探测全部失败，没有可判定的样本，无法判断该项。`
+      : "本次没有取得任何模型结果，无法判断该项。"
+    : failedCount > 0
+      ? `All ${failedCount} model probe(s) failed, so this item cannot be judged.`
+      : "No model results were collected, so this item cannot be judged.";
+  const blindOnlySummary = zh
+    ? "已检模型均未收录于参考指纹库，无法比对底层权重；本次只能给出接入特征与混流类信号。"
+    : "None of the checked models is in the reference library, so weights cannot be compared; only access and routing signals are available.";
+
+  const gatedChecklist = running
+    ? checklist
+    : checklist.map((item) => {
+        const needsWeight = item.id === "cheap_swap" || item.id === "unsure";
+        const evidence = needsWeight ? weightEvidence : finished;
+        if (evidence.length > 0) return item;
+        return {
+          ...item,
+          status: "inconclusive" as const,
+          summary: needsWeight && finished.length > 0 ? blindOnlySummary : noSampleSummary,
+          note: undefined,
+        };
+      });
+
   const accessNotes = buildNeutralAccessNotes(allModelAnomalies, locale);
   return {
     checklist: applyRunningClearSummaries({
-      checklist,
+      checklist: gatedChecklist,
       running,
       isCompare: false,
       finishedCount: finished.length,
@@ -731,6 +790,10 @@ function buildNeutralAccessNotes(
 ): NeutralAccessNote[] {
   const zh = locale === "zh-CN";
   const codes: NeutralAccessNote["code"][] = [
+    "forged_thinking_signature",
+    "probe_interception_pong",
+    "non_canonical_anthropic_id",
+    "thinking_signature_size_anomaly",
     "injected_system_prompt",
     "input_token_variance",
     "reported_model_mismatch",
@@ -766,6 +829,42 @@ function buildNeutralAccessNotes(
         detail: first.detail,
         affectedModels,
       });
+    } else if (code === "forged_thinking_signature") {
+      notes.push({
+        code,
+        title: zh
+          ? "检测到伪造 thinking 签名（UUID 假签名）"
+          : "Forged Thinking Signature Detected (UUID)",
+        detail: first.detail,
+        affectedModels,
+      });
+    } else if (code === "probe_interception_pong") {
+      notes.push({
+        code,
+        title: zh
+          ? "检测到网关 msg_ping / pong 探针拦截桩"
+          : "Gateway msg_ping / pong Interception Stubs Detected",
+        detail: first.detail,
+        affectedModels,
+      });
+    } else if (code === "non_canonical_anthropic_id") {
+      notes.push({
+        code,
+        title: zh
+          ? "Anthropic msg_01 响应 ID 违背官方 Base58 规范"
+          : "Non-Canonical Anthropic msg_01 Response IDs",
+        detail: first.detail,
+        affectedModels,
+      });
+    } else if (code === "thinking_signature_size_anomaly") {
+      notes.push({
+        code,
+        title: zh
+          ? "零思考账单却伴随超大加密 thinking 签名"
+          : "Oversized Thinking Signature with 0 Billed Thinking Tokens",
+        detail: first.detail,
+        affectedModels,
+      });
     } else if (code === "reported_model_mismatch") {
       notes.push({
         code,
@@ -776,12 +875,78 @@ function buildNeutralAccessNotes(
     } else {
       notes.push({
         code,
-        title: zh ? "检测到跨网关表层输出格式漂移" : "Cross-Gateway Output Formatting Drift",
-        detail: first.detail,
+        // The verdict can be "verified match" while this note is shown, so the title
+        // has to say what the drift does *not* mean.
+        title: zh
+          ? "输出格式与基线略有差异（不影响模型身份结论）"
+          : "Output Formatting Differs Slightly (Model Identity Unaffected)",
+        detail: zh
+          ? "接口在回答的书写格式上（如是否带 #、大小写）与基线不完全一致，但颜色分布本身仍然吻合。这通常是经由不同网关或中转路由造成的，不代表模型被替换或降级。"
+          : "The endpoint's answer formatting (hash prefix, letter case) differs a little from the baseline, while the color distribution itself still matches. This is typical of a different gateway or relay route and does not indicate a model swap or downgrade.",
         affectedModels,
       });
     }
   }
 
   return notes;
+}
+
+export interface EasyExportOutcomeItem {
+  requestModelId: string;
+  plan: EasyModelPlan;
+  status: EasyModelOutcome["status"];
+  headline: string;
+  explanation: string;
+  standardReport?: AuditResultPayload["report"];
+  stealthReport?: AuditResultPayload["report"];
+  jointReport?: AuditResultPayload["report"];
+  standardResult?: AuditResultPayload;
+  stealthResult?: AuditResultPayload;
+  jointResult?: AuditResultPayload;
+  error?: string;
+}
+
+export interface EasySiteExportPayload {
+  exportedAt: string;
+  scenario: EasyScenario | "demo_replay";
+  suspicions: (EasySingleSuspicion | EasyCompareSuspicion)[];
+  evaluation: SuspicionEvaluation;
+  outcomes: EasyExportOutcomeItem[];
+  compareOutcome?: EasyCompareOutcome;
+}
+
+/**
+ * Build the complete credential-free JSON export for Easy Mode, preserving full
+ * per-round AuditResultPayload / CompareResultPayload (including raw samples,
+ * token usage, reasoning traces, and 3D point clouds) alongside summary reports.
+ */
+export function buildEasySiteExportPayload(params: {
+  scenario: EasyScenario | "demo_replay";
+  suspicions: readonly (EasySingleSuspicion | EasyCompareSuspicion)[];
+  evaluation: SuspicionEvaluation;
+  modelOutcomes: readonly EasyModelOutcome[];
+  compareOutcome?: EasyCompareOutcome | null;
+  exportedAt?: string;
+}): EasySiteExportPayload {
+  return {
+    exportedAt: params.exportedAt ?? new Date().toISOString(),
+    scenario: params.scenario,
+    suspicions: [...params.suspicions],
+    evaluation: params.evaluation,
+    outcomes: params.modelOutcomes.map((m) => ({
+      requestModelId: m.requestModelId,
+      plan: m.plan,
+      status: m.status,
+      headline: m.headline,
+      explanation: m.explanation,
+      ...(m.standardResult ? { standardReport: m.standardResult.report } : {}),
+      ...(m.stealthResult ? { stealthReport: m.stealthResult.report } : {}),
+      ...(m.jointResult ? { jointReport: m.jointResult.report } : {}),
+      ...(m.standardResult ? { standardResult: m.standardResult } : {}),
+      ...(m.stealthResult ? { stealthResult: m.stealthResult } : {}),
+      ...(m.jointResult ? { jointResult: m.jointResult } : {}),
+      ...(m.error ? { error: m.error } : {}),
+    })),
+    ...(params.compareOutcome ? { compareOutcome: params.compareOutcome } : {}),
+  };
 }

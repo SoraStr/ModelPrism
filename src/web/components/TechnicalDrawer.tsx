@@ -39,23 +39,14 @@ export const TechnicalDrawer: React.FC<TechnicalDrawerProps> = ({
   const showSideCol = rows.some((r) => r.side != null);
 
   return (
-    <div style={{ marginTop: "18px" }}>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: "12px",
-          marginBottom: "10px",
-          flexWrap: "wrap",
-        }}
-      >
+    <div>
+      <div className="drawer-head">
         <span className="cube-hint">
           {locale === "zh-CN"
             ? `共 ${rows.length} 条探针记录`
             : `${rows.length} probe records`}
         </span>
-        <button type="button" className="btn" onClick={onExportJson}>
+        <button type="button" className="btn sm" onClick={onExportJson}>
           {strings.results.exportBtn}
         </button>
       </div>
@@ -67,7 +58,9 @@ export const TechnicalDrawer: React.FC<TechnicalDrawerProps> = ({
         aria-label={strings.results.techSummary}
       >
         {rows.length === 0 ? (
-          <p className="idle-note">{strings.results.noSamples}</p>
+          <div className="empty">
+            <p>{strings.results.noSamples}</p>
+          </div>
         ) : (
           <table className="probe-table">
             <thead>
@@ -94,15 +87,9 @@ export const TechnicalDrawer: React.FC<TechnicalDrawerProps> = ({
                     {showSideCol && <td className="mono">{side ?? "—"}</td>}
                     <td>
                       {cleanName}
-                      {rawLang !== "en" && (
-                        <span style={{ color: "var(--ink-3)", fontSize: "11px", marginLeft: "6px" }}>
-                          {lang}
-                        </span>
-                      )}
+                      {rawLang !== "en" && <span className="lang-tag">{lang}</span>}
                     </td>
-                    <td className="mono" style={{ color: "var(--ink-3)" }}>
-                      {s.format}
-                    </td>
+                    <td className="mono is-dim">{s.format}</td>
                     <td>
                       {hex ? (
                         <span className="swatch-inline" data-hex={hex} data-tip={cleanName}>
@@ -113,17 +100,13 @@ export const TechnicalDrawer: React.FC<TechnicalDrawerProps> = ({
                         "—"
                       )}
                     </td>
-                    <td
-                      className="mono"
-                      style={{ color: "var(--ink-2)" }}
-                      title={s.raw_text || undefined}
-                    >
+                    <td className="mono is-mid" title={s.raw_text || undefined}>
                       {s.parsed?.visible_text ? s.parsed.visible_text.slice(0, 36) : "—"}
                     </td>
-                    <td className="mono tabular" style={{ color: "var(--ink-2)" }}>
+                    <td className="mono tabular is-mid">
                       {s.latency_ms != null ? `${Math.round(s.latency_ms)} ms` : "—"}
                     </td>
-                    <td className="mono" style={{ color: hex ? "var(--ink-2)" : "var(--bad)" }}>
+                    <td className={`mono ${hex ? "is-mid" : "is-bad"}`}>
                       {s.parsed?.status ?? "invalid"}
                     </td>
                   </tr>

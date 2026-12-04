@@ -69,6 +69,8 @@ interface DistanceReadoutTableProps {
   metrics: CellDistanceMetrics | null | undefined;
   tauMid?: number | null;
   permutationPValue: number | null;
+  /** overrides the permutation row label (Compare passes its two-sample wording) */
+  permLabel?: string;
   locale: Locale;
   strings: WebStrings;
 }
@@ -77,11 +79,23 @@ export const DistanceReadoutTable: React.FC<DistanceReadoutTableProps> = ({
   metrics,
   tauMid,
   permutationPValue,
+  permLabel,
   locale,
   strings,
 }) => {
   const dict = getDictionary(locale);
   if (!metrics) return null;
+
+  // Threshold relation of the primary statistic, using the ruler's own cutoffs.
+  const d0 = metrics.u_reg_clipped;
+  const zone: "ok" | "warn" | "bad" | null =
+    tauMid == null || d0 == null
+      ? null
+      : d0 <= tauMid
+        ? "ok"
+        : d0 <= tauMid * 1.35
+          ? "warn"
+          : "bad";
 
   const rows: Array<{ key: string; code: string; label: string; value: string; primary?: boolean }> = [
     {
@@ -161,12 +175,23 @@ export const DistanceReadoutTable: React.FC<DistanceReadoutTableProps> = ({
                 {r.label}
                 <code>{r.code}</code>
               </th>
-              <td>{r.value}</td>
+              <td>
+                {r.value}
+                {r.primary && zone && (
+                  <span className={`badge ${zone}`}>
+                    {zone === "ok"
+                      ? strings.results.belowTau
+                      : zone === "warn"
+                        ? strings.results.nearTau
+                        : strings.results.aboveTau}
+                  </span>
+                )}
+              </td>
             </tr>
           ))}
           <tr>
             <th>
-              {strings.results.permPValue}
+              {permLabel ?? strings.results.permPValue}
               <code>permutation</code>
             </th>
             <td>{permutationPValue != null ? permutationPValue.toFixed(4) : "—"}</td>

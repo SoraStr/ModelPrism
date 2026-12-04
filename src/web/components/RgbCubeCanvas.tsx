@@ -3,6 +3,7 @@ import type { Locale, PromptsBatteryData } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { PointCloudMap, ThemePreference } from "../types.js";
 import { formatCellLabel, rgb100ToHex } from "../utils/color.js";
+import { Select } from "./Select.js";
 
 type CameraPreset = "iso" | "rg" | "bg" | "rb";
 
@@ -182,6 +183,7 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
     const lineCol = cs.getPropertyValue("--line").trim() || "#555";
     const inkCol = cs.getPropertyValue("--ink").trim() || "#eee";
     const ink3Col = cs.getPropertyValue("--ink-3").trim() || "#888";
+    const fontMono = cs.getPropertyValue("--f-mono").trim() || "ui-monospace, monospace";
 
     const S = Math.min(w, h) / 172;
     const { yaw, pitch } = anglesRef.current;
@@ -246,7 +248,7 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
       ctx.stroke();
     }
 
-    ctx.font = '500 11px "IBM Plex Mono", ui-monospace, monospace';
+    ctx.font = `500 11px ${fontMono}`;
     ctx.fillStyle = ink3Col;
     ctx.textAlign = "center";
     const axisLabels: Array<[number, string]> = [
@@ -458,23 +460,20 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
         {onSelectCell && availableCells.length > 0 && (
           <div>
             <h4>{locale === "zh-CN" ? "探针筛选" : "Probe"}</h4>
-            <select
-              className="in"
+            <Select
               value={selectedCell ?? "all"}
-              aria-label={locale === "zh-CN" ? "探针筛选" : "Filter probe"}
-              onChange={(e) => onSelectCell(e.target.value === "all" ? null : e.target.value)}
-            >
-              <option value="all">{strings.results.cubeAllProbes}</option>
-              {availableCells.map((ck) => {
-                const { title, rawLang, lang } = formatCellLabel(ck, prompts, locale);
-                return (
-                  <option key={ck} value={ck}>
-                    {title}
-                    {rawLang !== "en" ? ` (${lang})` : ""}
-                  </option>
-                );
-              })}
-            </select>
+              ariaLabel={locale === "zh-CN" ? "探针筛选" : "Filter probe"}
+              onChange={(v) => onSelectCell(v === "all" ? null : v)}
+              options={[
+                { value: "all", label: strings.results.cubeAllProbes },
+                ...availableCells.map((ck) => {
+                  const { title, rawLang, lang } = formatCellLabel(ck, prompts, locale);
+                  return { value: ck, label: rawLang !== "en" ? title + " (" + lang + ")" : title };
+                }),
+              ]}
+              searchLabel={strings.common.selectSearchPlaceholder}
+              emptyLabel={strings.common.selectNoMatch}
+            />
           </div>
         )}
 
