@@ -1,0 +1,24 @@
+{
+  // Standalone assets-only Worker for the bilingual VitePress docs (docs/)
+  // Build + deploy: `npm run docs:deploy` (uses `wrangler deploy -c wrangler.docs.jsonc`)
+  "name": "modelprism-docs",
+  "compatibility_date": "2025-09-01",
+
+  // Canonical docs domain (linked from the main WebUI header)
+  "routes": [
+    { "pattern": "docs.modelprism.ink", "custom_domain": true }
+  ],
+
+  // Docs are pure static assets; keep Workers Logs off to match the main Worker's zero-logging stance
+  "observability": {
+    "enabled": false
+  },
+
+  // Serve VitePress build output. `cleanUrls: true` emits `foo.html`, which the default
+  // `auto-trailing-slash` html_handling maps to `/foo`; unknown paths fall back to VitePress's 404.html
+  "assets": {
+    "directory": "./docs/.vitepress/dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

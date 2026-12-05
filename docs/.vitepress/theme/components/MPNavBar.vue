@@ -111,7 +111,7 @@ const appearanceTitle = computed(() =>
 
       <div class="mp-top-r">
         <span class="mp-proto" aria-hidden="true">
-          {{ isZh ? "v1.5.0 文档库" : "v1.5.0 Docs" }}
+          {{ isZh ? "v1.5.1 文档库" : "v1.5.1 Docs" }}
         </span>
 
         <VPNavBarSearch class="mp-search" />

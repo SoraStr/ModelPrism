@@ -287,6 +287,7 @@ export interface WebStrings {
     aboutLicense: string;
     aboutVersion: string;
     aboutOriginRepo: string;
+    aboutDocs: string;
     aboutCredit: string;
     aboutCoffeeLabel: string;
     aboutCoffeeAlt: string;
@@ -746,6 +747,7 @@ const ZH_CN: WebStrings = {
     aboutLicense: "本工具采用 MIT 协议。",
     aboutVersion: `当前版本: v${APP_VERSION}`,
     aboutOriginRepo: "项目仓库：SoraStr/ModelPrism",
+    aboutDocs: "文档站：docs.modelprism.ink",
     aboutCredit: "ModelTrace 制作组在此感谢该方法原作者 Kirarin。",
     aboutCoffeeLabel: "如果觉得好用，给作者买杯咖啡？",
     aboutCoffeeAlt: "琦拉铃的赞赏码",
@@ -1255,6 +1257,7 @@ const EN_US: WebStrings = {
     aboutLicense: "Licensed under the MIT License.",
     aboutVersion: `Version: v${APP_VERSION}`,
     aboutOriginRepo: "Repository: SoraStr/ModelPrism",
+    aboutDocs: "Docs: docs.modelprism.ink",
     aboutCredit: "The ModelTrace team thanks Kirarin, the original author of this method.",
     aboutCoffeeLabel: "Find this useful? Buy the author a coffee?",
     aboutCoffeeAlt: "Kirarin's sponsor QR code",

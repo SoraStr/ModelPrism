@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.5.0";
+export const APP_VERSION = "1.5.1";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,68 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "1.5.1",
+    date: "2026-12-06",
+    headline: {
+      "zh-CN": "指纹库扩充至 205 个模型，六款国产主力模型大幅补采，主站直达 docs.modelprism.ink",
+      "en-US": "Library expanded to 205 models, deeper baselines for 6 flagship models, and direct links to docs.modelprism.ink",
+    },
+    items: [
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "内置参考库扩至 205 模型：新增 Kimi K2.6 与 Qwen3.6-Plus",
+          "en-US": "Reference library grown to 205 models: Kimi K2.6 and Qwen3.6-Plus",
+        },
+        detail: {
+          "zh-CN":
+            "内置参考库现覆盖 46 家厂商共 205 个模型（其中 194 个含隐式 CSS 基线、125 个含双档思考基线），新增 moonshotai/kimi-k2.6 与 qwen/qwen3.6-plus（含完整标准、隐式与思考双档样本），并已同步至 ModelPrism Skill 离线库及双语文档。",
+          "en-US":
+            "The built-in library now covers 205 models across 46 vendors (194 with Stealth implicit CSS baselines and 125 with dual-profile CoT baselines), adding moonshotai/kimi-k2.6 and qwen/qwen3.6-plus (with full standard, stealth, and CoT coverage), synced across the offline ModelPrism Skill library and docs.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "六款国产主力模型大幅补采，GLM-5.4 首次补齐思考基线",
+          "en-US": "Expanded sampling for 6 flagship models and new CoT baseline for GLM-5.4",
+        },
+        detail: {
+          "zh-CN":
+            "为 DeepSeek V4.1 Flash、DeepSeek V4.1 Flash 1017、Kimi K3.1 Pro、Qwen4 35B A3B、Qwen4 Max 与 GLM-5.4 扩充了标准、隐式与思考档样本（单模型新增 400 至 552 条有效样本），其中 z-ai/glm-5.4 首次补齐标准与隐式 CoT 基线。",
+          "en-US":
+            "Expanded standard, stealth, and CoT samples by 400 to 552 valid calls per model across DeepSeek V4.1 Flash, DeepSeek V4.1 Flash 1017, Kimi K3.1 Pro, Qwen4 35B A3B, Qwen4 Max, and GLM-5.4, including brand-new standard and stealth CoT baselines for z-ai/glm-5.4.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "主站顶部栏与关于弹窗直达 docs.modelprism.ink 文档站",
+          "en-US": "Direct links to docs.modelprism.ink in Header and About",
+        },
+        detail: {
+          "zh-CN":
+            "桌面端顶部导航新增文档站快捷按钮，设置弹窗的关于页同步加入文档站链接，自动按界面语言跳转至中文站或英文站；同时配套独立的 Cloudflare Workers 静态文档部署配置。",
+          "en-US":
+            "Added a locale-aware documentation icon button to the desktop header and a docs link in Settings About pointing to docs.modelprism.ink, paired with a standalone Cloudflare Workers static deployment config for the VitePress site.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "新增通用 OpenAI 兼容采集器并升级增量合并工具",
+          "en-US": "Generic OpenAI-compatible baseline collector and append-merge script",
+        },
+        detail: {
+          "zh-CN":
+            "新增支持百炼、硅基流动、火山方舟与本地 vLLM 等 OpenAI 兼容接口的断点续采脚本，合并工具升级支持追加或替换模式、自定义来源标记、单格样本上限以及一键同步 Skill 压缩参考库。",
+          "en-US":
+            "Added a resumable OpenAI-Chat-compatible baseline collector for providers like Bailian, SiliconFlow, Volcano Ark, or vLLM, and upgraded the merge script with append/replace modes, custom source tags, per-cell caps, and one-flag Skill gz syncing.",
+        },
+      },
+    ],
+  },
   {
     version: "1.5.0",
     date: "2026-12-06",

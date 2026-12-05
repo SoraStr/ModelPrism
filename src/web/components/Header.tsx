@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import type { Locale } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { AppTab, UiMode } from "../types.js";
+import { docsUrl } from "../links.js";
 import { hexHue, safeCssHex } from "../utils/color.js";
 
 const BAR_CELLS = 16;
@@ -111,6 +112,21 @@ export const Header: React.FC<HeaderProps> = ({
               {strings.uiMode.expert}
             </button>
           </div>
+
+          {/* Desktop-only like the locale/theme toggles; on ≤720px the docs link lives in Settings › About */}
+          <a
+            className="ibtn is-desk"
+            href={docsUrl(locale)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={locale === "zh-CN" ? "打开文档站（新标签页）" : "Open documentation (new tab)"}
+            title={locale === "zh-CN" ? "文档" : "Docs"}
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 4.2C6.6 3.2 4.6 2.8 2 3v9.4c2.6-.2 4.6.2 6 1.2 1.4-1 3.4-1.4 6-1.2V3c-2.6-.2-4.6.2-6 1.2z" />
+              <path d="M8 4.2v9.4" />
+            </svg>
+          </a>
 
           <button
             type="button"

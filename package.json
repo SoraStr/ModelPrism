@@ -1,6 +1,6 @@
 {
   "name": "hueprint-web",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "description": "Public stateless WebUI edition of HuePrint on Cloudflare Workers + Static Assets",
   "author": "Kirarin <kirarin@kirarin.dev>",
@@ -12,6 +12,8 @@
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
+    "docs:preview:worker": "npm run docs:build && wrangler dev -c wrangler.docs.jsonc",
+    "docs:deploy": "npm run docs:build && wrangler deploy -c wrangler.docs.jsonc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check:s6a": "node scripts/check-s6a-unseen.mjs",

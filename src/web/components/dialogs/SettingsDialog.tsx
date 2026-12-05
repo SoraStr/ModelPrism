@@ -7,6 +7,7 @@ import type {
   LabelsPreference,
   ThemePreference,
 } from "../../types.js";
+import { DOCS_HOST, docsUrl } from "../../links.js";
 import { TransportSwitch } from "../shared/FormControls.js";
 import { NativeModal } from "./NativeModal.js";
 
@@ -329,6 +330,9 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 MODELPRISM_REPO_TEXT,
                 MODELPRISM_REPO_URL
               )}
+            </span>
+            <span>
+              {renderWithExternalLink(strings.settings.aboutDocs, DOCS_HOST, docsUrl(locale))}
             </span>
             <div className="dlg-about-coffee">
               <button

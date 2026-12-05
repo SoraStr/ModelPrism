@@ -1,26 +1,40 @@
 #!/usr/bin/env node
 /**
- * Merge collected OpenRouter CoT-low (and new-model) JSONL samples into
- * public/data/reference-library.json as a dual-profile library:
- *   - Existing models preserve `cells` / `implicitCells` (standard/CoT-OFF baseline)
- *     and gain `cotCells` / `cotImplicitCells` (low-effort CoT baseline).
- *   - New models from the manifest are appended cleanly.
+ * Merge collected baseline JSONL samples (from OpenRouter or generic OpenAI-compatible
+ * collectors such as Bailian) into `public/data/reference-library.json` (and optionally
+ * sync `skills/modelprism/data/reference-library.json.gz`):
+ *
+ *   - Existing models support `mergeMode: "append"` (default for multi-source enrichment:
+ *     appends valid samples onto existing `cells` / `implicitCells` / `cotCells` / `cotImplicitCells`
+ *     up to `--max-per-cell`) or `mergeMode: "replace"` (replaces target cell maps).
+ *   - New models (`isNewModel: true`) are added with full dual-profile support (`cot_off` + `cot_low`,
+ *     or mandatory-CoT where `cot_low` serves as primary `cells`/`implicitCells` and `cotCells`/`cotImplicitCells`).
+ *   - Source tags are resolved from `sample.source_tag`, `target.sourceTag` / `target.sourceTagCot`,
+ *     `manifest.sourceTag` / `manifest.sourceTagCot`, or `--source-tag` / `--source-tag-cot`
+ *     (defaulting to `OR_202612` / `OR_202612_COT_LOW` for backward compatibility).
  *
  * Usage:
  *   node scripts/merge-cot-library.mjs \
- *     --samples path/to/cot_low_samples.jsonl \
+ *     --samples path/to/samples.jsonl \
  *     --manifest path/to/manifest.json \
+ *     [--source-tag BAILIAN_202612] \
+ *     [--source-tag-cot BAILIAN_202612_COT_LOW] \
+ *     [--merge-mode append|replace] \
+ *     [--max-per-cell 16] \
+ *     [--sync-skill] \
  *     [--base public/data/reference-library.json] \
  *     [--out public/data/reference-library.json]
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { isValidParsedColorResponse, parseColorResponse } from "../src/core/parser.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_LIB = path.resolve(__dirname, "../public/data/reference-library.json");
+const SKILL_LIB_GZ = path.resolve(__dirname, "../skills/modelprism/data/reference-library.json.gz");
 
 function parseArgs(argv) {
   const args = {
@@ -28,6 +42,11 @@ function parseArgs(argv) {
     manifest: "",
     base: DEFAULT_LIB,
     out: DEFAULT_LIB,
+    sourceTag: "",
+    sourceTagCot: "",
+    mergeMode: "",
+    maxPerCell: 16,
+    syncSkill: false,
   };
   for (let i = 2; i < argv.length; i++) {
     const k = argv[i];
@@ -36,6 +55,11 @@ function parseArgs(argv) {
     else if (k === "--manifest") { args.manifest = v; i++; }
     else if (k === "--base") { args.base = v; i++; }
     else if (k === "--out") { args.out = v; i++; }
+    else if (k === "--source-tag") { args.sourceTag = v; i++; }
+    else if (k === "--source-tag-cot") { args.sourceTagCot = v; i++; }
+    else if (k === "--merge-mode") { args.mergeMode = v; i++; }
+    else if (k === "--max-per-cell") { args.maxPerCell = Number(v); i++; }
+    else if (k === "--sync-skill") { args.syncSkill = true; }
     else { throw new Error(`Unknown arg: ${k}`); }
   }
   if (!args.samples || !args.manifest) {
@@ -120,6 +144,56 @@ function buildCellMapFromSamples(samples) {
   };
 }
 
+function mergeCountDict(a = {}, b = {}) {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    out[k] = (out[k] ?? 0) + v;
+  }
+  return out;
+}
+
+function mergeCellMaps(existingMap, incomingMap, mode, maxPerCell) {
+  if (!incomingMap || Object.keys(incomingMap).length === 0) return existingMap;
+  if (!existingMap || Object.keys(existingMap).length === 0 || mode === "replace") {
+    return incomingMap;
+  }
+  const out = { ...existingMap };
+  for (const [ck, inc] of Object.entries(incomingMap)) {
+    const prev = out[ck];
+    if (!prev) {
+      out[ck] = inc;
+      continue;
+    }
+    const prevRgb = Array.isArray(prev.rgb) ? prev.rgb : [];
+    const room = maxPerCell > 0 ? Math.max(0, maxPerCell - prevRgb.length) : inc.rgb.length;
+    if (room === 0) continue;
+    const takeRgb = inc.rgb.slice(0, room);
+    const ratio = inc.rgb.length > 0 ? takeRgb.length / inc.rgb.length : 1;
+    const scaleCounts = (dict) => {
+      if (!dict) return undefined;
+      if (ratio >= 1) return dict;
+      const scaled = {};
+      for (const [k, v] of Object.entries(dict)) {
+        const sv = Math.max(1, Math.round(v * ratio));
+        scaled[k] = sv;
+      }
+      return scaled;
+    };
+    const merged = {
+      rgb: [...prevRgb, ...takeRgb],
+      syntaxCounts: mergeCountDict(prev.syntaxCounts, scaleCounts(inc.syntaxCounts)),
+      nTotal: (prev.nTotal ?? prevRgb.length) + Math.round((inc.nTotal ?? inc.rgb.length) * ratio),
+      nValid: prevRgb.length + takeRgb.length,
+    };
+    const tw = mergeCountDict(prev.thinkWordCounts, scaleCounts(inc.thinkWordCounts));
+    if (Object.keys(tw).length > 0) merged.thinkWordCounts = tw;
+    const rl = mergeCountDict(prev.reasonLenBins, scaleCounts(inc.reasonLenBins));
+    if (Object.keys(rl).length > 0) merged.reasonLenBins = rl;
+    out[ck] = merged;
+  }
+  return out;
+}
+
 function extractSwatches(cells) {
   const counts = {};
   for (const c of Object.values(cells)) {
@@ -134,10 +208,28 @@ function extractSwatches(cells) {
     .map(([hx]) => hx);
 }
 
+function collectSourceTags(samples, fallbackTag) {
+  const tags = new Set();
+  for (const s of samples) {
+    if (typeof s.source_tag === "string" && s.source_tag.trim()) {
+      tags.add(s.source_tag.trim());
+    }
+  }
+  if (tags.size === 0 && fallbackTag) tags.add(fallbackTag);
+  return Array.from(tags);
+}
+
 function main() {
   const args = parseArgs(process.argv);
   const lib = JSON.parse(fs.readFileSync(args.base, "utf8"));
   const manifest = JSON.parse(fs.readFileSync(args.manifest, "utf8"));
+
+  const defaultOffTag = args.sourceTag || manifest.sourceTag || "OR_202612";
+  const defaultCotTag =
+    args.sourceTagCot ||
+    manifest.sourceTagCot ||
+    (args.sourceTag || manifest.sourceTag ? `${defaultOffTag}_COT_LOW` : "OR_202612_COT_LOW");
+  const defaultMergeMode = args.mergeMode || manifest.mergeMode || "replace";
 
   // Deduplicate JSONL by trial_key (prefer valid over invalid/error, latest wins among same validity)
   const byTrial = new Map();
@@ -163,7 +255,7 @@ function main() {
   // Group deduplicated samples by (target_id, profile)
   const grouped = new Map();
   for (const rec of byTrial.values()) {
-    const key = `${rec.target_id}|${rec.profile}`;
+    const key = `${rec.target_id}|${rec.profile || "cot_off"}`;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(rec);
   }
@@ -173,9 +265,8 @@ function main() {
     byId.set(m.id, { ...m });
   }
 
-  // Manifest lookup for new models
   const manifestById = new Map();
-  for (const t of manifest.targets) {
+  for (const t of manifest.targets || []) {
     if (!manifestById.has(t.id)) manifestById.set(t.id, []);
     manifestById.get(t.id).push(t);
   }
@@ -185,21 +276,79 @@ function main() {
 
   for (const [id, targetList] of manifestById.entries()) {
     const primaryTarget = targetList[0];
+    const mode = primaryTarget.mergeMode || defaultMergeMode;
     const cotLowSamples = grouped.get(`${id}|cot_low`) || [];
     const cotOffSamples = grouped.get(`${id}|cot_off`) || [];
 
     if (byId.has(id)) {
       const m = byId.get(id);
+      let touched = false;
+      const srcs = new Set(m.sources || []);
+
+      if (Array.isArray(primaryTarget.aliases) && primaryTarget.aliases.length > 0) {
+        m.aliases = Array.from(new Set([...(m.aliases || []), ...primaryTarget.aliases]));
+      }
+
+      if (cotOffSamples.length > 0) {
+        const builtOff = buildCellMapFromSamples(cotOffSamples);
+        if (Object.keys(builtOff.cells).length >= 2) {
+          m.cells = mergeCellMaps(m.cells, builtOff.cells, mode, args.maxPerCell);
+          m.cellCount = Object.keys(m.cells).length;
+          m.signatureSwatches = extractSwatches(m.cells);
+          touched = true;
+        }
+        if (Object.keys(builtOff.implicitCells).length >= 2) {
+          m.implicitCells = mergeCellMaps(m.implicitCells, builtOff.implicitCells, mode, args.maxPerCell);
+          touched = true;
+        }
+        if (touched) {
+          for (const tg of collectSourceTags(cotOffSamples, primaryTarget.sourceTag || defaultOffTag)) {
+            srcs.add(tg);
+          }
+        }
+      }
+
       if (cotLowSamples.length > 0) {
-        const built = buildCellMapFromSamples(cotLowSamples);
-        if (Object.keys(built.cells).length >= 2) {
-          m.cotCells = built.cells;
+        const builtCot = buildCellMapFromSamples(cotLowSamples);
+        let cotTouched = false;
+        if (Object.keys(builtCot.cells).length >= 2) {
+          m.cotCells = mergeCellMaps(m.cotCells, builtCot.cells, mode, args.maxPerCell);
+          cotTouched = true;
         }
-        if (Object.keys(built.implicitCells).length >= 2) {
-          m.cotImplicitCells = built.implicitCells;
+        if (Object.keys(builtCot.implicitCells).length >= 2) {
+          m.cotImplicitCells = mergeCellMaps(
+            m.cotImplicitCells,
+            builtCot.implicitCells,
+            mode,
+            args.maxPerCell
+          );
+          cotTouched = true;
         }
-        const srcs = new Set(m.sources || []);
-        srcs.add("OR_202612_COT_LOW");
+        // For mandatory-thinking existing models (e.g. glm-5.4, qwen3.8-2.4t-a95b) when explicitly configured:
+        if (primaryTarget.alsoMergeIntoPrimaryCells) {
+          if (Object.keys(builtCot.cells).length >= 2) {
+            m.cells = mergeCellMaps(m.cells, builtCot.cells, mode, args.maxPerCell);
+            m.cellCount = Object.keys(m.cells).length;
+            m.signatureSwatches = extractSwatches(m.cells);
+          }
+          if (Object.keys(builtCot.implicitCells).length >= 2) {
+            m.implicitCells = mergeCellMaps(
+              m.implicitCells,
+              builtCot.implicitCells,
+              mode,
+              args.maxPerCell
+            );
+          }
+        }
+        if (cotTouched) {
+          touched = true;
+          for (const tg of collectSourceTags(cotLowSamples, primaryTarget.sourceTagCot || defaultCotTag)) {
+            srcs.add(tg);
+          }
+        }
+      }
+
+      if (touched) {
         m.sources = Array.from(srcs);
         updatedExisting++;
       }
@@ -209,25 +358,39 @@ function main() {
       const offBuilt = cotOffSamples.length > 0 ? buildCellMapFromSamples(cotOffSamples) : null;
       const lowBuilt = cotLowSamples.length > 0 ? buildCellMapFromSamples(cotLowSamples) : null;
 
-      // Optional-CoT new model (e.g. qwen4-35b-a3b) has both off & low; mandatory-CoT new models use low as primary cells.
-      const hasBoth = Boolean(offBuilt && Object.keys(offBuilt.cells).length >= 2 && lowBuilt && Object.keys(lowBuilt.cells).length >= 2);
-      const primaryCells = hasBoth ? offBuilt.cells : (lowBuilt?.cells ?? {});
-      const primaryImp = hasBoth ? offBuilt.implicitCells : (lowBuilt?.implicitCells ?? {});
+      const hasOff = Boolean(offBuilt && Object.keys(offBuilt.cells).length >= 2);
+      const hasLow = Boolean(lowBuilt && Object.keys(lowBuilt.cells).length >= 2);
+      const hasBoth = hasOff && hasLow;
+      const primaryCells = hasOff ? offBuilt.cells : (lowBuilt?.cells ?? {});
+      const primaryImp = hasOff ? offBuilt.implicitCells : (lowBuilt?.implicitCells ?? {});
 
       if (Object.keys(primaryCells).length < 2) {
         console.warn(`[skip-new] ${id}: insufficient primary cells`);
         continue;
       }
 
+      const srcs = new Set();
+      if (hasOff) {
+        for (const tg of collectSourceTags(cotOffSamples, primaryTarget.sourceTag || defaultOffTag)) {
+          srcs.add(tg);
+        }
+      }
+      if (hasLow) {
+        for (const tg of collectSourceTags(cotLowSamples, primaryTarget.sourceTagCot || defaultCotTag)) {
+          srcs.add(tg);
+        }
+      }
+
+      const extraAliases = Array.isArray(primaryTarget.aliases) ? primaryTarget.aliases : [];
       const newModel = {
         id,
-        displayName: shortName,
-        aliases: Array.from(new Set([id, shortName])),
+        displayName: primaryTarget.displayName || shortName,
+        aliases: Array.from(new Set([id, shortName, ...extraAliases])),
         vendor: primaryTarget.vendor,
         family: primaryTarget.family,
         sublineage: primaryTarget.sublineage,
-        isSingleton: false,
-        sources: hasBoth ? ["OR_202612", "OR_202612_COT_LOW"] : ["OR_202612_COT_LOW"],
+        isSingleton: Boolean(primaryTarget.isSingleton),
+        sources: Array.from(srcs),
         signatureSwatches: extractSwatches(primaryCells),
         cellCount: Object.keys(primaryCells).length,
         cells: primaryCells,
@@ -235,7 +398,7 @@ function main() {
       if (Object.keys(primaryImp).length > 0) {
         newModel.implicitCells = primaryImp;
       }
-      if (hasBoth) {
+      if (hasBoth || (hasLow && primaryTarget.populateCotOnMandatory)) {
         newModel.cotCells = lowBuilt.cells;
         if (Object.keys(lowBuilt.implicitCells).length > 0) {
           newModel.cotImplicitCells = lowBuilt.implicitCells;
@@ -248,25 +411,36 @@ function main() {
 
   const finalModels = Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
   const outLib = {
-    version: "1.2.1",
+    version: lib.version || "1.2.1",
     protocol: lib.protocol,
     generatedAt: new Date().toISOString(),
     modelCount: finalModels.length,
     models: finalModels,
   };
 
-  fs.writeFileSync(args.out, JSON.stringify(outLib));
+  const jsonStr = JSON.stringify(outLib);
+  fs.writeFileSync(args.out, jsonStr);
+
+  if (args.syncSkill && fs.existsSync(path.dirname(SKILL_LIB_GZ))) {
+    const gz = zlib.gzipSync(Buffer.from(jsonStr, "utf8"), { level: 9 });
+    fs.writeFileSync(SKILL_LIB_GZ, gz);
+    console.log(
+      `[synced-skill] ${SKILL_LIB_GZ} (${(gz.length / 1024).toFixed(1)} KiB)`
+    );
+  }
 
   const sizeMb = (fs.statSync(args.out).size / (1024 * 1024)).toFixed(2);
+  let withImp = 0;
   let withCotCells = 0;
   let withCotImp = 0;
   for (const m of finalModels) {
+    if (m.implicitCells && Object.keys(m.implicitCells).length > 0) withImp++;
     if (m.cotCells && Object.keys(m.cotCells).length > 0) withCotCells++;
     if (m.cotImplicitCells && Object.keys(m.cotImplicitCells).length > 0) withCotImp++;
   }
   console.log(
     `[merged] models=${finalModels.length} (existing_updated=${updatedExisting}, added_new=${addedNew}) | ` +
-      `cotCells=${withCotCells} cotImplicitCells=${withCotImp} | size=${sizeMb} MB -> ${args.out}`
+      `implicit=${withImp} cotCells=${withCotCells} cotImplicitCells=${withCotImp} | size=${sizeMb} MB -> ${args.out}`
   );
 }
 

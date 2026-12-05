@@ -14,7 +14,7 @@ Designed for **Cloudflare Workers Paid** (`Static Assets` + zero-log stateless `
 - **Easy Mode Wizard**: 4-step guided workflow supporting third-party relays, official/cloud APIs, and A/B endpoint comparisons. Includes one-click `/models` discovery, batch sweeps (up to 6 models), per-concern checklists, clear separation between **connection/API failures** and **model anomalies**, and full JSON site-audit export.
 - **Expert Mode & Visual Forensics**: Interactive **3D RGB100 point-cloud canvas**, per-prompt **Color DNA** swatch comparison strips, Top-K candidate ranking, statistical telemetry drawer, and one-click promotion from any Easy Mode card.
 - **Zero-Key Offline Demos**: Ships 4 held-out replay scenarios (`Match`, `Swap`, `Same-Family Substitution`, `Drift`) so visitors can explore the full verification workflow without entering an API key.
-- **Built-in Reference Library**: **203 models across 46 vendors** (`192` with Stealth implicit CSS canary baselines, `123` with dual-profile CoT-low baselines), plus browser-local custom baseline enrollment and management.
+- **Built-in Reference Library**: **205 models across 46 vendors** (`194` with Stealth implicit CSS canary baselines, `125` with dual-profile CoT-low baselines), plus browser-local custom baseline enrollment and management.
 
 ### 2. Rigorous HuePrint Verification Engine (`src/core/`)
 - **Two-Stage Independent Verification**: 30-call Quick screening followed by a fresh, independent **60-call Stage-2 confirmation** (`stage2_confirm`, matching the HuePrint paper's false-positive control) alongside an optional cheaper 30-call `append` mode. Statistical cutoffs (`B10_stage1`, `B10_stage2`, `B3v3`, `B6v6`) always match the actual scored prompt count and repetition depth.
@@ -39,7 +39,7 @@ Designed for **Cloudflare Workers Paid** (`Static Assets` + zero-log stateless `
 ## Architecture & Zero-Trust Privacy
 
 1. **100% Client-Side Verification Engine**:
-   - The 203-model reference library (`/data/reference-library.json`), prompt battery (`/data/prompts.json`), calibrated thresholds (`/data/thresholds.json`), RGB100 distance metrics, 999-permutation tests, and 3D point-cloud renderer all execute **exclusively in the browser**.
+   - The 205-model reference library (`/data/reference-library.json`), prompt battery (`/data/prompts.json`), calibrated thresholds (`/data/thresholds.json`), RGB100 distance metrics, 999-permutation tests, and 3D point-cloud renderer all execute **exclusively in the browser**.
 2. **Dual Transport Modes** (switchable in UI):
    - **Edge Relay (No CORS)** *(default)*: Forwards single-probe requests (`POST /api/probe`) and model-list requests (`POST /api/models`) strictly in-memory through the same-origin Cloudflare Worker, bypassing upstream CORS restrictions. Deployed with `observability.enabled = false` — **zero request logs, zero KV/D1/R2 persistence**.
    - **Browser Direct**: Sends `fetch()` directly from the browser so API keys never pass through the Worker edge. Supports CORS-enabled APIs (OpenRouter, Anthropic direct-browser header, CORS gateways) and localhost/LAN servers via W3C Local Network Access (`targetAddressSpace`).
@@ -64,7 +64,7 @@ ModelPrism/
 ├── public/
 │   ├── data/
 │   │   ├── prompts.json               # Standard & Stealth implicit CSS probe battery
-│   │   ├── reference-library.json     # 203-model reference fingerprint library
+│   │   ├── reference-library.json     # 205-model reference fingerprint library
 │   │   ├── thresholds.json            # Calibrated B10 / B3v3 / B6v6 / S2 cutoffs
 │   │   └── demo-scenarios.json        # 4 held-out offline replay scenarios
 │   ├── _headers

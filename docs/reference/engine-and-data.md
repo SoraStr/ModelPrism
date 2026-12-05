@@ -10,7 +10,7 @@ ModelPrism/
 ├── public/
 │   ├── data/
 │   │   ├── prompts.json               # 标准探针与 Stealth 隐蔽 CSS 题库
-│   │   ├── reference-library.json     # 203 模型双档参考指纹库
+│   │   ├── reference-library.json     # 205 模型双档参考指纹库
 │   │   ├── thresholds.json            # B10 / B3v3 / B6v6 / S2 校准阈值表
 │   │   └── demo-scenarios.json        # 4 组免 Key 离线回放演示数据
 │   ├── _headers
@@ -41,7 +41,7 @@ ModelPrism/
 
 | 数据文件 | 关键统计 |
 | :--- | :--- |
-| `reference-library.json` | 覆盖 **46 个厂商共 203 个模型**；其中 **192 个**含 Stealth 隐式 CSS 基线，**123 个**含双档 `cot_low` 思考基线 |
+| `reference-library.json` | 覆盖 **46 个厂商共 205 个模型**；其中 **194 个**含 Stealth 隐式 CSS 基线，**125 个**含双档 `cot_low` 思考基线 |
 | `thresholds.json` | 包含 `B10_stage1`、`B10_stage2`、`B3v3`、`B6v6` 与 Study S2 跨供应商校准阈值 |
 | `prompts.json` | 包含标准色彩探针（`hex_*` / `rgb_*`）与 Stealth 隐式 CSS 变量探针（`imp_*`） |
 | `demo-scenarios.json` | 提供 `Match`、`Swap`、`Same-Family Substitution`、`Drift` 四组离线回放场景 |
