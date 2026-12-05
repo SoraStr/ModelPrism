@@ -607,6 +607,22 @@ export async function runDemoStream(
       loadThresholds(),
     ]);
 
+    const demoStage2Calls = scenario.stage2Samples.length;
+    const demoStage2Override =
+      stage === 1 && demoStage2Calls > 0
+        ? {
+            preset:
+              demoStage2Calls >= 60 && scenario.stage1Samples.length <= 30
+                ? ("stage2_confirm" as const)
+                : ("stage2" as const),
+            mode:
+              demoStage2Calls >= 60 && scenario.stage1Samples.length <= 30
+                ? ("independent" as const)
+                : ("append" as const),
+            calls: demoStage2Calls,
+          }
+        : undefined;
+
     const report = await verifyEndpoint({
       claimedModel: scenario.claimedModel,
       samples: allSamples,
@@ -614,6 +630,8 @@ export async function runDemoStream(
       library,
       thresholds,
       stage: stage === 2 ? "stage2" : "stage1",
+      ...(stage === 2 ? { stage2Mode: "append" as const } : {}),
+      ...(demoStage2Override ? { recommendedStage2Override: demoStage2Override } : {}),
     });
 
     const clouds = buildVerificationPointClouds(report, allSamples, library);
@@ -1117,6 +1135,7 @@ export async function reanalyzeVerify(body: {
   claimedBinding?: "auto" | "manual";
   stageUsed?: "stage1" | "stage2" | "custom";
   stage2Mode?: "independent" | "append";
+  recommendedStage2Override?: import("../core/types.js").Stage2Recommendation;
   plannedCalls?: number;
   failedCalls?: number;
   locale: Locale;
@@ -1152,6 +1171,9 @@ export async function reanalyzeVerify(body: {
     ...(body.plannedCalls != null ? { plannedCalls: body.plannedCalls } : {}),
     ...(body.failedCalls != null ? { failedCalls: body.failedCalls } : {}),
     ...(body.stage2Mode ? { stage2Mode: body.stage2Mode } : {}),
+    ...(body.recommendedStage2Override
+      ? { recommendedStage2Override: body.recommendedStage2Override }
+      : {}),
     locale: body.locale,
     library,
     thresholds,

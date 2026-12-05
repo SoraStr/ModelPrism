@@ -113,10 +113,15 @@ const EasyHero: React.FC<{
   return (
     <section className="easy-hero">
       <div className="easy-hero-copy">
-        <p className="easy-eyebrow is-soon">
+        <a
+          className="easy-eyebrow is-preview"
+          href="https://github.com/SoraStr/ModelPrismSkill"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           <i className="spec-dot" aria-hidden="true" />
           {hero.eyebrow}
-        </p>
+        </a>
         <h1>
           {hero.title[0]}
           {locale === "zh-CN" ? null : " "}
@@ -305,7 +310,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   // Step 4 execution & results state
   const [running, setRunning] = useState(false);
   const [aborted, setAborted] = useState(false);
-  const [isDemoReplay, setIsDemoReplay] = useState(false);
+  const [activeDemoId, setActiveDemoId] = useState<string | null>(null);
+  const isDemoReplay = activeDemoId !== null;
   const [progressText, setProgressText] = useState("");
   const [progressCurrent, setProgressCurrent] = useState(0);
   const [progressTotal, setProgressTotal] = useState(0);
@@ -449,6 +455,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                 claimedBinding: mb ? (mb.source === "manual" ? "manual" : "auto") : undefined,
                 stageUsed: res.report.stageUsed,
                 stage2Mode: res.report.stage2Mode,
+                recommendedStage2Override: res.report.recommendedStage2,
                 plannedCalls: res.report.queryStats.plannedCalls,
                 failedCalls: res.report.queryStats.failedCalls,
                 locale,
@@ -838,7 +845,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     setStep(4);
     setRunning(true);
     setAborted(false);
-    setIsDemoReplay(false);
+    setActiveDemoId(null);
     setModelOutcomes([]);
     setCompareOutcome(null);
     setProgressCurrent(0);
@@ -1028,7 +1035,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     };
 
     setStep(4);
-    setIsDemoReplay(true);
+    setActiveDemoId(demoId);
     setRunning(true);
     setAborted(false);
     setModelOutcomes([]);
@@ -1238,6 +1245,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
       {step === 4 && (
         <EasyReportView
           scenario={isDemoReplay ? "third_party_relay" : scenario}
+          isDemoReplay={isDemoReplay}
           locale={locale}
           libraryCount={libraryModels.length}
           running={running}
@@ -1277,6 +1285,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                 preset: round === "stealth" ? "stealth" : outcome.plan.primaryPreset,
                 transport,
                 extraHeaders: isDemoReplay ? undefined : rowsToExtraHeaders(customHeaders),
+                demoId: activeDemoId ?? undefined,
               },
             });
           }}
@@ -1305,7 +1314,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           onExportJson={handleExportSiteJson}
           onRestart={() => {
             setStep(isDemoReplay ? 1 : 3);
-            setIsDemoReplay(false);
+            setActiveDemoId(null);
           }}
         />
       )}

@@ -452,6 +452,20 @@ export interface Stage2Recommendation {
   calls: number;
 }
 
+export interface RareColorHit {
+  hex: string;
+  queryCount: number;
+  refCount: number;
+  libraryModelCount: number;
+  cells: string[];
+}
+
+export interface RareColorEvidence {
+  modelId: string;
+  librarySize: number;
+  hits: RareColorHit[];
+}
+
 export interface VerificationReport {
   locale: Locale;
   verdict: VerdictLevel;
@@ -515,6 +529,8 @@ export interface VerificationReport {
     reportedModels: string[];
   };
   anomalies: AnomalyItem[];
+  /** Display-only corroborating evidence when overall distribution aligns and query hits high-frequency rare colors of that model. Zero impact on verdict or score. */
+  rareColorEvidence?: RareColorEvidence;
 }
 
 export interface CompareSamplingStats {

@@ -1,0 +1,271 @@
+/* ==========================================================================
+   ModelPrism 棱镜 — "Spectral Glass" VitePress theme overrides
+   Applies Spectral Glass elevation, pill buttons, opaque chrome, home canvas
+   and sidebar/doc/code treatments across DefaultTheme.
+   ========================================================================== */
+
+html {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mp-line) transparent;
+}
+
+body {
+  font-family: var(--mp-f-sans);
+  -webkit-font-smoothing: antialiased;
+  text-wrap: pretty;
+}
+
+::selection {
+  background: var(--mp-accent-soft);
+  color: var(--mp-ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--mp-focus-color);
+  outline-offset: 2px;
+}
+
+/* Home page uses the deeper L0 canvas (--mp-bg #eceef2 / #0a0a0c) and fills
+   viewport height so the hero sits cleanly balanced above the footer. */
+.Layout:has(.VPHome) {
+  background: var(--mp-bg);
+}
+
+.VPContent.is-home {
+  display: flex;
+  flex-direction: column;
+}
+
+.VPHome {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-bottom: 0 !important;
+}
+
+/* ==========================================================================
+   Home Hero — Spectral Glass aurora, spectral brackets & prism art
+   ========================================================================== */
+.VPHome .VPHero {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  padding-top: calc(var(--vp-nav-height) + var(--vp-layout-top-height, 0px) + 3rem);
+  padding-bottom: 3rem;
+}
+
+.VPHome .VPHero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -40px -80px 0 38%;
+  pointer-events: none;
+  background:
+    radial-gradient(closest-side, var(--aurora-1), transparent) 70% 0 / 60% 70% no-repeat,
+    radial-gradient(closest-side, var(--aurora-2), transparent) 100% 10% / 55% 60% no-repeat,
+    radial-gradient(closest-side, var(--aurora-3), transparent) 40% 30% / 50% 55% no-repeat;
+}
+
+@media (max-width: 60rem) {
+  .VPHome .VPHero::before {
+    inset: -20px -24px 10% 10%;
+  }
+}
+
+.VPHome .VPHero .container {
+  max-width: 1180px;
+  align-items: center;
+  gap: 28px;
+}
+
+.VPHome .VPHero.has-image .main {
+  max-width: 38rem;
+}
+
+.VPHome .VPHero .image {
+  margin: 0;
+  width: 100%;
+  max-width: 500px;
+}
+
+@media (min-width: 60rem) {
+  .VPHome .VPHero .image {
+    flex-grow: 1;
+    width: auto;
+    max-width: 520px;
+  }
+}
+
+@media (max-width: 59.99rem) {
+  .VPHome .VPHero .main {
+    order: 1;
+    width: 100%;
+  }
+
+  .VPHome .VPHero .image {
+    order: 2;
+    margin-top: 1.5rem;
+  }
+}
+
+.VPHome .VPHero .image-container {
+  width: 100%;
+  height: auto;
+  max-width: 500px;
+  transform: none;
+}
+
+.VPHome .VPHero .image-bg {
+  display: none;
+}
+
+.mp-hero-title {
+  margin: 0;
+  font-size: clamp(2rem, 3.6vw, 2.625rem);
+  line-height: 1.18;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--mp-ink);
+  text-wrap: balance;
+}
+
+.mp-spec-mark {
+  font-weight: 800;
+}
+
+:lang(zh-CN) .mp-spec-mark {
+  -webkit-text-stroke: 0.04em currentColor;
+}
+
+:lang(zh-CN) .mp-spec-mark--open {
+  color: var(--spec-1);
+}
+
+:lang(zh-CN) .mp-spec-mark--close {
+  color: var(--spec-7);
+}
+
+/* Pill CTA buttons matching .btn.lg */
+.VPHome .VPHero .actions {
+  padding-top: 1.5rem;
+}
+
+.VPButton.medium {
+  border-radius: var(--mp-r-pill) !important;
+  height: 44px;
+  line-height: 42px;
+  padding: 0 22px !important;
+  font-size: 14.5px !important;
+  font-weight: 600 !important;
+  transition:
+    background-color var(--mp-dur-1) var(--mp-ease),
+    box-shadow var(--mp-dur-1) var(--mp-ease),
+    transform var(--mp-dur-1) var(--mp-ease) !important;
+}
+
+.VPButton.medium.brand {
+  box-shadow: var(--mp-shadow-accent), inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+
+.VPButton.medium.alt {
+  box-shadow: var(--mp-shadow-1);
+}
+
+.VPButton.medium:active {
+  transform: scale(0.98);
+}
+
+.VPHomeContent {
+  max-width: 1180px !important;
+}
+
+/* ==========================================================================
+   Sidebar & LocalNav — opaque rail separated by 1px hairline
+   ========================================================================== */
+@media (min-width: 60rem) {
+  .VPSidebar {
+    border-inline-end: 1px solid var(--mp-line-2);
+    background-color: var(--mp-surface-rail) !important;
+  }
+
+  .VPSidebar .nav {
+    padding-top: 1.5rem;
+  }
+}
+
+.VPLocalNav {
+  backdrop-filter: none !important;
+}
+
+.VPLocalNav::before {
+  backdrop-filter: none !important;
+}
+
+/* ==========================================================================
+   Doc Content — typography, tables, custom blocks, code blocks
+   ========================================================================== */
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.vp-doc h4 {
+  font-weight: 600;
+  color: var(--mp-ink);
+}
+
+.vp-doc div[class*="language-"],
+.vp-block {
+  border: 1px solid var(--mp-line-2);
+  border-radius: var(--mp-r) !important;
+}
+
+.vp-doc :not(pre) > code {
+  font-family: var(--mp-f-mono);
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--mp-line-2);
+}
+
+.vp-doc table {
+  border-radius: var(--mp-r);
+}
+
+.vp-doc th {
+  background-color: var(--mp-surface-rail);
+  color: var(--mp-ink-2);
+}
+
+.vp-doc .custom-block {
+  border-radius: var(--mp-r) !important;
+  border-width: 1px !important;
+}
+
+/* Local Search modal — opaque chroma-0 Spectral Glass */
+.VPLocalSearchBox .backdrop {
+  backdrop-filter: none !important;
+  background-color: var(--mp-scrim) !important;
+}
+
+.VPLocalSearchBox .shell {
+  border: 1px solid var(--mp-line-soft);
+  border-radius: var(--mp-r-xl) !important;
+  box-shadow: var(--mp-shadow-float) !important;
+}
+
+/* Reduced motion & forced colors safety */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .vp-doc div[class*="language-"],
+  .vp-doc .custom-block,
+  .VPLocalSearchBox .shell {
+    border: 1px solid CanvasText !important;
+  }
+}

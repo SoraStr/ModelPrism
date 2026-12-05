@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.4.0";
+export const APP_VERSION = "1.5.0";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,81 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "1.5.0",
+    date: "2026-12-06",
+    headline: {
+      "zh-CN": "Claude CoT 基线翻倍扩容、稀有特征色辅助提示、盲测标准档默认化，以及全新双语文档站",
+      "en-US": "Doubled Claude CoT baselines, rare signature color hints, Standard-budget blind tests, and bilingual docs",
+    },
+    items: [
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "Claude 主流模型 CoT 指纹基线翻倍补采与高思考重采",
+          "en-US": "Doubled mainstream Claude CoT baselines and max-effort recollection",
+        },
+        detail: {
+          "zh-CN":
+            "为 Claude Opus 5.5、Opus 5、Opus 4.6、Sonnet 5.5、Sonnet 5、Sonnet 4.6、Haiku 5.5、Haiku 4.5 与 Fable 5.2 完成 CoT 基线翻倍补采（主流档扩至 456 条），并为 Fable 5、Fable 5.1 与 Opus 4.8 按高思考档全量重采真 CoT 基线，同步更新至 ModelPrism Skill 离线库。",
+          "en-US":
+            "Doubled CoT reference samples across Claude Opus 5.5, Opus 5, Opus 4.6, Sonnet 5.5, Sonnet 5, Sonnet 4.6, Haiku 5.5, Haiku 4.5, and Fable 5.2 (up to 456 calls per mainstream model), and recollected true high-effort CoT baselines for Fable 5, Fable 5.1, and Opus 4.8. Synced to the offline ModelPrism Skill library.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "命中库内稀有特征色辅助提示",
+          "en-US": "Rare signature color corroboration hint",
+        },
+        detail: {
+          "zh-CN":
+            "当整体色彩分布已匹配或通过归因门槛时，若响应命中参考库中仅 1 至 3 个模型高频出现的稀有色号，报告左下角将以中性提示卡展示对应色块与频次。该提示不参与打分或改变结论，并附带提示词注入甄别提醒。",
+          "en-US":
+            "When the overall color distribution already matches or passes the attribution gate, hits on rare hex codes held by only 1 to 3 reference models now appear as a neutral bottom-left info card with inline swatches. It has zero impact on scoring or verdicts and includes a prompt-injection caveat.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "未知型号盲测默认升级为标准档，并纳入 S6a 发布检查",
+          "en-US": "Standard budget default for blind tests and S6a release check",
+        },
+        detail: {
+          "zh-CN":
+            "不在参考库或盲测场景默认采用标准档（60 次调用）。在论文 S6a 71 个未见模型的 142 个双窗口留一回放中，标准档将错误候选误过归因门槛的窗口数从快速档的 12/142 降至 2/142，该检查现已纳入发布回归脚本。",
+          "en-US":
+            "Unlisted and blind-test runs now default to the Standard preset (60 calls). Across 142 leave-one-out windows on the 71 unseen models from paper Study S6a, Standard cuts false attribution gate passes from 12/142 in Quick down to 2/142, now automated as a release check.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "免 Key 演示切入专业模式后全程保持离线回放",
+          "en-US": "Offline zero-key demo preserved in Expert Mode",
+        },
+        detail: {
+          "zh-CN":
+            "从简易模式免 Key 演示转到专业模式查看详情时保留演示标识，复核按钮改为回放归档追加样本（+30 题），不再误触发在线探测接口或写入本地自定义基线，消除首次体验时的 401 鉴权报错。",
+          "en-US":
+            "Switching from the Easy Mode zero-key demo to Expert Mode now keeps the demo state, relabels re-check to replay archived append samples (+30), and blocks live probe calls or custom baseline writes so first-time users never hit 401 auth errors.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "全新中英双语文档站、重写 README 与首页 Skill Preview 入口",
+          "en-US": "Bilingual VitePress docs, rewritten README, and Skill Preview pill",
+        },
+        detail: {
+          "zh-CN":
+            "新增基于 VitePress 的中英双语文档库（含快速开始、使用前注意、作者问答、HuePrint 原理、竞品成本准确度帕累托图与 Skill 取证手册），全量重写中英文 README，并在首页顶部提供白底光谱镶边的 ModelPrism Skill Preview 直达入口。",
+          "en-US":
+            "Added a bilingual VitePress documentation site covering quickstart, usage caveats, author Q&A, HuePrint principles, a competitor cost-accuracy Pareto chart, and the Skill forensics playbook, alongside rewritten EN/ZH READMEs and a spectral-rimmed Skill Preview pill on the homepage.",
+        },
+      },
+    ],
+  },
   {
     version: "1.4.0",
     date: "2026-12-05",
@@ -113,14 +188,14 @@ export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
       {
         kind: "new",
         title: {
-          "zh-CN": "ModelPrism Skill 即将上线",
-          "en-US": "ModelPrism Skill is coming soon",
+          "zh-CN": "ModelPrism Skill Preview 已上线",
+          "en-US": "ModelPrism Skill Preview is live",
         },
         detail: {
           "zh-CN":
-            "我们正在准备不依赖本站的独立 Skill 版：支持全链路检测、站点审计、离线取证，以及让智能体用子代理自检底层模型。敬请期待！",
+            "不依赖本站的独立 Skill 版（SoraStr/ModelPrismSkill）已开放预览试用：支持全链路检测、站点审计、离线取证，以及让智能体用子代理自检底层模型。",
           "en-US":
-            "A standalone Skill edition is on the way: full-pipeline checks, site audits, offline forensics, and subagent self-audit so an agent can fingerprint its own model. Stay tuned!",
+            "The standalone Skill edition (SoraStr/ModelPrismSkill) is now live in preview: full-pipeline checks, site audits, offline forensics, and subagent self-audit so an agent can fingerprint its own model.",
         },
       },
     ],

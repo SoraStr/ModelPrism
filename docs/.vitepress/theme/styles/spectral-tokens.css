@@ -1,0 +1,463 @@
+/* ==========================================================================
+   ModelPrism 棱镜 — "Spectral Glass" design tokens for VitePress
+   Mirrors ~/ModelPrism/src/web/styles/tokens.css & maps onto VitePress vars.
+   Rules preserved:
+   1. Two color families (Brand spectrum + Refraction Blue vs Signal data/verdicts).
+   2. Every data-carrying surface (--mp-panel, --mp-raised, --mp-sunken, --mp-chrome,
+      --mp-tip-bg) is chroma 0 in both light and dark themes.
+   3. Zero backdrop-filter / translucency anywhere over content.
+   4. WCAG AA text (>= 4.5:1) and non-text control border (>= 3:1) contrast.
+   ========================================================================== */
+
+:root {
+  /* Fonts — matches ModelPrism self-hosted @fontsource-variable + CJK faces */
+  --mp-f-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC",
+    "Source Han Sans SC", system-ui, sans-serif;
+  --mp-f-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo,
+    Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+
+  /* Spacing & radii */
+  --mp-s-1: 4px;
+  --mp-s-2: 8px;
+  --mp-s-3: 12px;
+  --mp-s-4: 16px;
+  --mp-s-5: 20px;
+  --mp-s-6: 24px;
+  --mp-s-8: 32px;
+  --mp-r-chip: 3px;
+  --mp-r-band: 4px;
+  --mp-r-xs: 6px;
+  --mp-r-sm: 9px;
+  --mp-r: 12px;
+  --mp-r-lg: 16px;
+  --mp-r-xl: 22px;
+  --mp-r-pill: 999px;
+
+  /* Layout */
+  --mp-bar-h: 6px;
+  --mp-header-h: 64px;
+  --mp-ctl-h: 40px;
+  --mp-ctl-h-sm: 32px;
+  --mp-swatch-gap: 1px;
+  --mp-logo-tile: #16171c;
+
+  /* Motion */
+  --mp-dur-1: 120ms;
+  --mp-dur-2: 200ms;
+  --mp-dur-3: 320ms;
+  --mp-dur-4: 640ms;
+  --mp-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+
+  /* 7-stop OKLCH Brand Spectrum (logo, hero art, eyebrow dot, hero marks only) */
+  --spec-1: oklch(0.68 0.22 12);
+  --spec-2: oklch(0.76 0.17 52);
+  --spec-3: oklch(0.88 0.165 96);
+  --spec-4: oklch(0.78 0.17 152);
+  --spec-5: oklch(0.76 0.13 218);
+  --spec-6: oklch(0.6 0.2 266);
+  --spec-7: oklch(0.58 0.23 300);
+  --spectrum: linear-gradient(
+    90deg,
+    var(--spec-1),
+    var(--spec-2) 18%,
+    var(--spec-3) 34%,
+    var(--spec-4) 52%,
+    var(--spec-5) 68%,
+    var(--spec-6) 84%,
+    var(--spec-7)
+  );
+  --spectrum-conic: conic-gradient(
+    from 200deg,
+    var(--spec-1),
+    var(--spec-2),
+    var(--spec-3),
+    var(--spec-4),
+    var(--spec-5),
+    var(--spec-6),
+    var(--spec-7),
+    var(--spec-1)
+  );
+
+  /* Light Theme — "Clear Glass" */
+  --mp-bg: #eceef2;
+  --mp-bg-deep: #e4e6ec;
+  --mp-surface-rail: #f6f7f9;
+  --mp-panel: #ffffff;
+  --mp-raised: #f7f7f7;
+  --mp-sunken: #f0f0f2;
+  --mp-chrome: #ffffff;
+  --mp-tip-bg: #ffffff;
+  --mp-scrim: oklch(0.2 0.01 286 / 0.56);
+
+  --mp-line: #86868b;
+  --mp-line-soft: #d5d7dc;
+  --mp-line-2: #e7e8ec;
+  --mp-line-strong: #6b6b70;
+
+  --mp-ink: #19191c;
+  --mp-ink-2: #55555a;
+  --mp-ink-3: #69696f;
+  --mp-ink-4: #9e9ea3;
+  --mp-ink-inv: #fcfcfd;
+
+  /* Brand accent — Refraction Blue */
+  --mp-accent: #3757df;
+  --mp-accent-hover: #2c48cb;
+  --mp-accent-press: #243cae;
+  --mp-accent-ink: #ffffff;
+  --mp-accent-text: #304ccc;
+  --mp-accent-soft: #ebf1ff;
+  --mp-accent-line: #9db2f5;
+  --mp-focus-color: #3757df;
+  --mp-focus-ring: 0 0 0 1.5px var(--mp-panel), 0 0 0 4px rgb(55 87 223 / 0.5);
+
+  /* Verdict + info tones */
+  --mp-ok: #0c994f;
+  --mp-ok-text: #006e35;
+  --mp-ok-soft: #e2fae7;
+  --mp-ok-line: #aae1b7;
+  --mp-warn: #d58000;
+  --mp-warn-text: #995600;
+  --mp-warn-soft: #fff2d3;
+  --mp-warn-line: #f9cc87;
+  --mp-bad: #e0383b;
+  --mp-bad-text: #b51e26;
+  --mp-bad-soft: #ffeceb;
+  --mp-bad-line: #fbbbba;
+  --mp-info: #55555a;
+  --mp-info-text: #4a4a4f;
+  --mp-info-soft: #f3f3f3;
+  --mp-info-line: #d2d2d6;
+
+  --mp-swatch-ring: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+  --mp-hatch: #e6e6e6;
+
+  --mp-shadow-0: 0 0 0 1px rgb(20 20 30 / 0.06);
+  --mp-shadow-1: 0 0 0 1px rgb(20 20 30 / 0.06), 0 1px 2px rgb(20 20 30 / 0.05),
+    0 4px 12px -4px rgb(20 20 30 / 0.08);
+  --mp-shadow-2: 0 0 0 1px rgb(20 20 30 / 0.07), 0 4px 10px -2px rgb(20 20 30 / 0.07),
+    0 16px 36px -14px rgb(20 20 30 / 0.16);
+  --mp-shadow-3: 0 0 0 1px rgb(20 20 30 / 0.07), 0 8px 20px -4px rgb(20 20 30 / 0.11),
+    0 26px 56px -18px rgb(20 20 30 / 0.24);
+  --mp-shadow-float: 0 0 0 1px rgb(20 20 30 / 0.08), 0 12px 32px -8px rgb(20 20 30 / 0.16),
+    0 40px 100px -24px rgb(20 20 30 / 0.32);
+  --mp-shadow-accent: 0 1px 2px rgb(40 60 160 / 0.28), 0 6px 16px -6px rgb(55 87 223 / 0.5);
+  --mp-shadow-nav: 0 4px 16px -10px rgb(20 20 30 / 0.14);
+
+  /* Hero aurora & prism illustration tokens */
+  --aurora-1: oklch(0.86 0.1 300 / 0.36);
+  --aurora-2: oklch(0.9 0.09 215 / 0.34);
+  --aurora-3: oklch(0.93 0.08 60 / 0.3);
+  --logo-seam: rgb(255 255 255 / 0.5);
+  --prism-a: rgb(255 255 255 / 0.96);
+  --prism-b: rgb(236 236 240 / 0.9);
+  --prism-c: rgb(248 248 250 / 0.92);
+  --prism-facet-o: 0.34;
+  --prism-edge: rgb(40 40 50 / 0.16);
+  --prism-hi: #ffffff;
+  --prism-shadow: rgb(20 20 30 / 0.16);
+  --beam-core: #ffffff;
+  --beam-halo: rgb(120 120 135 / 0.38);
+
+  /* --- VitePress Default Theme Variable Mapping --- */
+  --vp-font-family-base: var(--mp-f-sans);
+  --vp-font-family-mono: var(--mp-f-mono);
+
+  --vp-c-white: #ffffff;
+  --vp-c-black: #000000;
+  --vp-c-neutral: var(--mp-ink);
+  --vp-c-neutral-inverse: var(--mp-ink-inv);
+
+  --vp-c-bg: var(--mp-panel);
+  --vp-c-bg-alt: var(--mp-surface-rail);
+  --vp-c-bg-elv: var(--mp-panel);
+  --vp-c-bg-soft: var(--mp-sunken);
+
+  --vp-c-border: var(--mp-line);
+  --vp-c-divider: var(--mp-line-2);
+  --vp-c-gutter: var(--mp-line-2);
+
+  --vp-c-text-1: var(--mp-ink);
+  --vp-c-text-2: var(--mp-ink-2);
+  --vp-c-text-3: var(--mp-ink-3);
+
+  --vp-c-default-1: var(--mp-line-soft);
+  --vp-c-default-2: var(--mp-line-2);
+  --vp-c-default-3: var(--mp-sunken);
+  --vp-c-default-soft: var(--mp-sunken);
+
+  --vp-c-brand-1: var(--mp-accent-text);
+  --vp-c-brand-2: var(--mp-accent-hover);
+  --vp-c-brand-3: var(--mp-accent);
+  --vp-c-brand-soft: var(--mp-accent-soft);
+
+  --vp-c-tip-1: var(--mp-ok-text);
+  --vp-c-tip-2: var(--mp-ok);
+  --vp-c-tip-3: var(--mp-ok);
+  --vp-c-tip-soft: var(--mp-ok-soft);
+
+  --vp-c-note-1: var(--mp-accent-text);
+  --vp-c-note-2: var(--mp-accent-hover);
+  --vp-c-note-3: var(--mp-accent);
+  --vp-c-note-soft: var(--mp-accent-soft);
+
+  --vp-c-success-1: var(--mp-ok-text);
+  --vp-c-success-2: var(--mp-ok);
+  --vp-c-success-3: var(--mp-ok);
+  --vp-c-success-soft: var(--mp-ok-soft);
+
+  --vp-c-important-1: var(--mp-accent-text);
+  --vp-c-important-2: var(--mp-accent-hover);
+  --vp-c-important-3: var(--mp-accent);
+  --vp-c-important-soft: var(--mp-accent-soft);
+
+  --vp-c-warning-1: var(--mp-warn-text);
+  --vp-c-warning-2: var(--mp-warn);
+  --vp-c-warning-3: var(--mp-warn);
+  --vp-c-warning-soft: var(--mp-warn-soft);
+
+  --vp-c-danger-1: var(--mp-bad-text);
+  --vp-c-danger-2: var(--mp-bad);
+  --vp-c-danger-3: var(--mp-bad);
+  --vp-c-danger-soft: var(--mp-bad-soft);
+
+  --vp-c-caution-1: var(--mp-bad-text);
+  --vp-c-caution-2: var(--mp-bad);
+  --vp-c-caution-3: var(--mp-bad);
+  --vp-c-caution-soft: var(--mp-bad-soft);
+
+  /* NavBar + LocalNav + Sidebar (exact 71px = 6px colorbar + 1px divider + 64px header) */
+  --vp-nav-height: 71px;
+  --vp-nav-bg-color: var(--mp-chrome);
+  --vp-nav-home-bg-color: var(--mp-chrome);
+  --vp-nav-backdrop-filter: none;
+  --vp-nav-divider-color: var(--mp-line-2);
+  --vp-nav-screen-bg-color: var(--mp-chrome);
+
+  --vp-local-nav-bg-color: var(--mp-chrome);
+  --vp-local-nav-divider-color: var(--mp-line-2);
+
+  --vp-sidebar-width: 17.5rem;
+  --vp-sidebar-bg-color: var(--mp-surface-rail);
+
+  --vp-backdrop-bg-color: var(--mp-scrim);
+
+  --vp-code-color: var(--mp-accent-text);
+  --vp-code-bg: var(--mp-sunken);
+  --vp-code-block-bg: var(--mp-surface-rail);
+  --vp-code-block-color: var(--mp-ink);
+  --vp-code-block-divider-color: var(--mp-line-2);
+  --vp-code-copy-code-border-color: var(--mp-line-soft);
+  --vp-code-copy-code-bg: var(--mp-panel);
+  --vp-code-copy-code-hover-border-color: var(--mp-line);
+  --vp-code-copy-code-hover-bg: var(--mp-raised);
+
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-text: var(--mp-accent-ink);
+  --vp-button-brand-bg: var(--mp-accent);
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-hover-text: var(--mp-accent-ink);
+  --vp-button-brand-hover-bg: var(--mp-accent-hover);
+  --vp-button-brand-active-bg: var(--mp-accent-press);
+
+  --vp-button-alt-border: var(--mp-line-soft);
+  --vp-button-alt-text: var(--mp-ink);
+  --vp-button-alt-bg: var(--mp-panel);
+  --vp-button-alt-hover-border: var(--mp-line);
+  --vp-button-alt-hover-text: var(--mp-ink);
+  --vp-button-alt-hover-bg: var(--mp-raised);
+
+  --vp-custom-block-info-border: var(--mp-info-line);
+  --vp-custom-block-info-text: var(--mp-info-text);
+  --vp-custom-block-info-bg: var(--mp-info-soft);
+  --vp-custom-block-info-code-bg: var(--mp-panel);
+
+  --vp-custom-block-note-border: var(--mp-accent-line);
+  --vp-custom-block-note-text: var(--mp-ink);
+  --vp-custom-block-note-bg: var(--mp-accent-soft);
+  --vp-custom-block-note-code-bg: var(--mp-panel);
+
+  --vp-custom-block-tip-border: var(--mp-ok-line);
+  --vp-custom-block-tip-text: var(--mp-ink);
+  --vp-custom-block-tip-bg: var(--mp-ok-soft);
+  --vp-custom-block-tip-code-bg: var(--mp-panel);
+
+  --vp-custom-block-warning-border: var(--mp-warn-line);
+  --vp-custom-block-warning-text: var(--mp-ink);
+  --vp-custom-block-warning-bg: var(--mp-warn-soft);
+  --vp-custom-block-warning-code-bg: var(--mp-panel);
+
+  --vp-custom-block-danger-border: var(--mp-bad-line);
+  --vp-custom-block-danger-text: var(--mp-ink);
+  --vp-custom-block-danger-bg: var(--mp-bad-soft);
+  --vp-custom-block-danger-code-bg: var(--mp-panel);
+
+  --vp-custom-block-caution-border: var(--mp-bad-line);
+  --vp-custom-block-caution-text: var(--mp-ink);
+  --vp-custom-block-caution-bg: var(--mp-bad-soft);
+  --vp-custom-block-caution-code-bg: var(--mp-panel);
+
+  --vp-local-search-bg: var(--mp-panel);
+  --vp-local-search-result-bg: var(--mp-raised);
+  --vp-local-search-result-border: var(--mp-line-2);
+  --vp-local-search-result-selected-bg: var(--mp-panel);
+  --vp-local-search-result-selected-border: var(--mp-accent);
+  --vp-local-search-highlight-bg: var(--mp-accent);
+  --vp-local-search-highlight-text: var(--mp-accent-ink);
+
+  --vp-shadow-1: var(--mp-shadow-1);
+  --vp-shadow-2: var(--mp-shadow-2);
+  --vp-shadow-3: var(--mp-shadow-3);
+  --vp-shadow-4: var(--mp-shadow-float);
+  --vp-shadow-5: var(--mp-shadow-float);
+
+  accent-color: var(--mp-accent);
+}
+
+/* Dark Theme — "Obsidian Glass" (activated by VitePress `.dark` on <html>) */
+:root.dark {
+  --mp-bg: #0a0a0c;
+  --mp-bg-deep: #060608;
+  --mp-surface-rail: #121214;
+  --mp-panel: #191919;
+  --mp-raised: #222222;
+  --mp-sunken: #121212;
+  --mp-chrome: #161618;
+  --mp-tip-bg: #2c2c2e;
+  --mp-scrim: oklch(0.05 0.005 286 / 0.6);
+
+  --mp-line: #6e6e73;
+  --mp-line-soft: #323236;
+  --mp-line-2: #27272a;
+  --mp-line-strong: #8e8e93;
+
+  --mp-ink: #f3f3f5;
+  --mp-ink-2: #bababe;
+  --mp-ink-3: #919197;
+  --mp-ink-4: #6f6f73;
+  --mp-ink-inv: #1c1c1e;
+
+  --mp-accent: #4366e8;
+  --mp-accent-hover: #5778ee;
+  --mp-accent-press: #3757df;
+  --mp-accent-ink: #ffffff;
+  --mp-accent-text: #9cb8ff;
+  --mp-accent-soft: #1d2848;
+  --mp-accent-line: #4a5f9e;
+  --mp-focus-color: #8fb0ff;
+  --mp-focus-ring: 0 0 0 1.5px var(--mp-panel), 0 0 0 4px rgb(143 176 255 / 0.55);
+
+  --mp-ok: #4ac777;
+  --mp-ok-text: #7fe0a2;
+  --mp-ok-soft: #14261c;
+  --mp-ok-line: #2c5a3f;
+  --mp-warn: #f9b73f;
+  --mp-warn-text: #f7c86a;
+  --mp-warn-soft: #2a2214;
+  --mp-warn-line: #6b5324;
+  --mp-bad: #f75d59;
+  --mp-bad-text: #ff9c98;
+  --mp-bad-soft: #2b1717;
+  --mp-bad-line: #6e2f2e;
+  --mp-info: #bababe;
+  --mp-info-text: #c8c8cc;
+  --mp-info-soft: #242426;
+  --mp-info-line: #3b3b3e;
+
+  --mp-swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  --mp-hatch: #2e2e2e;
+
+  --mp-shadow-0: 0 0 0 1px rgb(255 255 255 / 0.06);
+  --mp-shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
+    0 2px 6px rgb(0 0 0 / 0.45);
+  --mp-shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
+    0 18px 44px -14px rgb(0 0 0 / 0.78);
+  --mp-shadow-3: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08),
+    0 28px 60px -20px rgb(0 0 0 / 0.8);
+  --mp-shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
+    0 48px 120px -30px rgb(0 0 0 / 0.9);
+  --mp-shadow-accent: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 20px -8px rgb(67 102 232 / 0.6);
+  --mp-shadow-nav: 0 4px 18px -10px rgb(0 0 0 / 0.55);
+
+  --aurora-1: oklch(0.42 0.15 295 / 0.3);
+  --aurora-2: oklch(0.45 0.11 220 / 0.24);
+  --aurora-3: oklch(0.45 0.1 50 / 0.16);
+  --logo-seam: rgb(255 255 255 / 0);
+  --prism-a: rgb(74 74 78 / 0.92);
+  --prism-b: rgb(40 40 43 / 0.9);
+  --prism-c: rgb(50 50 54 / 0.9);
+  --prism-facet-o: 0.42;
+  --prism-edge: rgb(255 255 255 / 0.2);
+  --prism-hi: rgb(255 255 255 / 0.55);
+  --prism-shadow: rgb(0 0 0 / 0.7);
+  --beam-core: #ffffff;
+  --beam-halo: rgb(255 255 255 / 0.42);
+
+  --vp-code-bg: var(--mp-raised);
+  --vp-code-block-bg: var(--mp-surface-rail);
+  --vp-c-bg-soft: var(--mp-raised);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --mp-line: #6b6b70;
+    --mp-line-soft: #86868b;
+    --mp-line-2: #c6c6ca;
+    --mp-line-strong: #55555a;
+    --mp-ink-3: #55555a;
+    --mp-swatch-ring: inset 0 0 0 1px rgb(0 0 0 / 0.35);
+  }
+  :root.dark {
+    --mp-line: #8e8e93;
+    --mp-line-soft: #6e6e73;
+    --mp-line-2: #4b4c4f;
+    --mp-line-strong: #b4b4b9;
+    --mp-ink-3: #b4b4b9;
+    --mp-swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.32);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --mp-dur-1: 1ms;
+    --mp-dur-2: 1ms;
+    --mp-dur-3: 1ms;
+    --mp-dur-4: 1ms;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --mp-bg: Canvas;
+    --mp-surface-rail: Canvas;
+    --mp-panel: Canvas;
+    --mp-raised: Canvas;
+    --mp-sunken: Canvas;
+    --mp-chrome: Canvas;
+    --mp-tip-bg: Canvas;
+    --mp-line: CanvasText;
+    --mp-line-soft: CanvasText;
+    --mp-line-2: GrayText;
+    --mp-line-strong: CanvasText;
+    --mp-ink: CanvasText;
+    --mp-ink-2: CanvasText;
+    --mp-ink-3: GrayText;
+    --mp-accent: Highlight;
+    --mp-accent-ink: HighlightText;
+    --mp-accent-text: LinkText;
+    --mp-focus-color: Highlight;
+    --mp-focus-ring: 0 0 0 2px Highlight;
+    --mp-swatch-ring: inset 0 0 0 1px CanvasText;
+    --mp-shadow-0: none;
+    --mp-shadow-1: none;
+    --mp-shadow-2: none;
+    --mp-shadow-3: none;
+    --mp-shadow-float: none;
+    --mp-shadow-accent: none;
+    --mp-shadow-nav: none;
+    --aurora-1: transparent;
+    --aurora-2: transparent;
+    --aurora-3: transparent;
+  }
+}

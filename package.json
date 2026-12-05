@@ -1,6 +1,6 @@
 {
   "name": "hueprint-web",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Public stateless WebUI edition of HuePrint on Cloudflare Workers + Static Assets",
   "author": "Kirarin <kirarin@kirarin.dev>",
@@ -9,8 +9,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "check:s6a": "node scripts/check-s6a-unseen.mjs",
     "audit": "vite-node scripts/audit-channels.ts",
     "preview:worker": "npm run build && wrangler dev",
     "deploy": "npm run build && wrangler deploy"
@@ -26,7 +30,11 @@
     "react-dom": "^19.0.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.3",
+    "vitepress": "^2.0.0-alpha.21",
     "vitest": "^2.1.8",
     "wrangler": "^3.99.0"
+  },
+  "dependencies": {
+    "vue": "^3.5.47"
   }
 }

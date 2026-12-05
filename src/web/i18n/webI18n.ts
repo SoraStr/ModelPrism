@@ -68,6 +68,7 @@ export interface WebStrings {
     blindTestBadge: string;
     stealthMissingWarn: (modelId: string) => string;
     deepseekV41FlashVersionWarn: string;
+    blindStandardHint: string;
     autoRecheckLabel: string;
     foldSystemLabel: string;
     moreOptions: string;
@@ -128,6 +129,8 @@ export interface WebStrings {
     stage2Btn: (extraCalls: number) => string;
     stage2IndependentBtn: (extraCalls: number) => string;
     stage2AppendBtn: (extraCalls: number) => string;
+    stage2DemoAppendBtn: (extraCalls: number) => string;
+    stage2DemoIndependentBtn: (extraCalls: number) => string;
     saveBaselineBtn: string;
     savedBaselineDone: string;
     saveBaselineOverwriteConfirm: (id: string) => string;
@@ -521,6 +524,8 @@ const ZH_CN: WebStrings = {
       `${modelId} 暂无伪装参考样本，请改用快速、标准或深度模式。`,
     deepseekV41FlashVersionWarn:
       "注意：DeepSeek V4.1 Flash 有两个版本，由于后训练，指纹并不相同，请核对后继续",
+    blindStandardHint:
+      "未知型号盲测建议使用标准模式（60 题），快速模式误指向其他候选的概率更高。",
     autoRecheckLabel: "拿不准时自动加测",
     foldSystemLabel: "换种问法（防接口拦截）",
     moreOptions: "高级选项",
@@ -581,6 +586,8 @@ const ZH_CN: WebStrings = {
     stage2Btn: (extraCalls) => `加测复核 (+${extraCalls} 题)`,
     stage2IndependentBtn: (extraCalls) => `独立复核 (+${extraCalls} 题)`,
     stage2AppendBtn: (extraCalls) => `追加采样 (+${extraCalls} 题)`,
+    stage2DemoAppendBtn: (extraCalls) => `回放追加 ${extraCalls} 题`,
+    stage2DemoIndependentBtn: (extraCalls) => `回放独立复核 (+${extraCalls} 题)`,
     saveBaselineBtn: "存为我的样本",
     savedBaselineDone: "已存入我的样本",
     saveBaselineOverwriteConfirm: (id) =>
@@ -770,7 +777,7 @@ const ZH_CN: WebStrings = {
   },
   easy: {
     hero: {
-      eyebrow: "ModelPrism Skill 即将上线，敬请期待！",
+      eyebrow: "ModelPrism Skill Preview 已上线，欢迎试用！",
       title: ["你所用的模型是它", "「自己」", "吗？"],
       sub: "棱镜通过几十道轻量色彩选择题，将接口的回答折射成色彩光谱，并与内置参考样本逐一比对，快速识别偷换、降级与混流。",
       factKey: "API Key 仅留在当前页面",
@@ -1026,6 +1033,8 @@ const EN_US: WebStrings = {
       `${modelId} has no Stealth reference yet. Switch to Quick, Standard, or Deep mode.`,
     deepseekV41FlashVersionWarn:
       "Note: DeepSeek V4.1 Flash has two versions with different fingerprints due to post-training. Please verify before continuing.",
+    blindStandardHint:
+      "Standard mode (60 calls) is recommended for unlisted blind tests; Quick mode has a higher chance of pointing to a wrong candidate.",
     autoRecheckLabel: "Auto re-check when borderline",
     foldSystemLabel: "Alternate prompt format (bypass interception)",
     moreOptions: "Advanced",
@@ -1086,6 +1095,8 @@ const EN_US: WebStrings = {
     stage2Btn: (extraCalls) => `Re-check (+${extraCalls})`,
     stage2IndependentBtn: (extraCalls) => `Independent Re-check (+${extraCalls})`,
     stage2AppendBtn: (extraCalls) => `Append (+${extraCalls})`,
+    stage2DemoAppendBtn: (extraCalls) => `Replay append (+${extraCalls})`,
+    stage2DemoIndependentBtn: (extraCalls) => `Replay independent (+${extraCalls})`,
     saveBaselineBtn: "Save as My Reference",
     savedBaselineDone: "Saved to My References",
     saveBaselineOverwriteConfirm: (id) =>
@@ -1275,7 +1286,7 @@ const EN_US: WebStrings = {
   },
   easy: {
     hero: {
-      eyebrow: "ModelPrism Skill is coming soon, stay tuned!",
+      eyebrow: "ModelPrism Skill Preview is live — try it out!",
       title: ["Is the model you're using really", "“itself”", "?"],
       sub: "ModelPrism asks your endpoint dozens of compact color questions, turns the replies into a spectrum, and compares them against built-in references to catch swaps, downgrades, and mixed channels.",
       factKey: "API key stays in this tab only",

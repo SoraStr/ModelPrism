@@ -6,6 +6,7 @@ import { formatBindingLabel } from "../src/core/modelBinding.js";
 import type { VerificationReport } from "../src/core/types.js";
 import { getLibrary, setCustomProbeFetch } from "../src/web/api.js";
 import { EasyReportView } from "../src/web/components/EasyReportView.js";
+import { ProofSheet } from "../src/web/components/ProofSheet.js";
 import {
   buildModelsCandidateUrls,
   classifyDiscoveredModels,
@@ -154,13 +155,13 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(zhStrings.settings.aboutAuthor).toBe("工具及论文作者: 琦拉铃 (kirarin@kirarin.dev)");
     expect(zhStrings.settings.aboutDoi).toBe("影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930");
     expect(zhStrings.settings.aboutLicense).toBe("本工具采用 MIT 协议。");
-    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.4.0");
+    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.5.0");
 
     expect(enStrings.settings.aboutTitle).toBe("About HuePrint");
     expect(enStrings.settings.aboutAuthor).toBe("Tool & Paper Author: Kirarin (kirarin@kirarin.dev)");
     expect(enStrings.settings.aboutDoi).toBe("HuePrint Preprint DOI: 10.5281/zenodo.24340930");
     expect(enStrings.settings.aboutLicense).toBe("Licensed under the MIT License.");
-    expect(enStrings.settings.aboutVersion).toBe("Version: v1.4.0");
+    expect(enStrings.settings.aboutVersion).toBe("Version: v1.5.0");
 
     // Required Easy Mode user promises
     expect(zhStrings.easy.demoEntryLabel).toContain("演示");
@@ -225,7 +226,21 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(p3.anyStealthSkipped).toBe(true);
     expect(p3.totalEstimatedCalls).toBe(212);
 
-    // 4. Single-model Deep upgrade vs multi-model ignoring Deep upgrade + max 6 cap
+    // 4a. Unlisted blind-test models always default to Standard (60 calls) to prevent Quick false attributions
+    const pBlind = buildEasyAuditPlan({
+      scenario: "third_party_relay",
+      suspicions: ["cheap_swap"],
+      selectedModels: ["custom/unlisted-model-x"],
+      libraryModels,
+    });
+    expect(pBlind.models[0]).toMatchObject({
+      blindOnly: true,
+      primaryPreset: "standard",
+      autoStage2: false,
+      estimatedCalls: 60,
+    });
+
+    // 4b. Single-model Deep upgrade vs multi-model ignoring Deep upgrade + max 6 cap
     const pDeep = buildEasyAuditPlan({
       scenario: "official_cloud",
       suspicions: ["unsure"],
@@ -236,7 +251,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(pDeep.models[0].primaryPreset).toBe("deep");
     expect(pDeep.models[0].estimatedCalls).toBe(120);
 
-    const tooMany = Array.from({ length: 10 }, (_, i) => `custom/m-${i}`);
+    const tooMany = libraryModels.slice(0, 10).map((m) => m.id);
     const pCap = buildEasyAuditPlan({
       scenario: "third_party_relay",
       suspicions: ["cheap_swap"],
@@ -1006,6 +1021,48 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     );
     expect(htmlMismatch).toContain("独立复核（+60 题）");
 
+    // 2b. Zero-key demo replay Stage-1 mismatch guides user to offline "回放追加 30 题"
+    const demoSwapOutcome: EasyModelOutcome = {
+      requestModelId: "anthropic/claude-opus-5.5",
+      plan,
+      status: "mismatch_unattributed",
+      headline: "与 anthropic/claude-opus-5.5 不符",
+      explanation: "明显偏离，建议加测复核（+30 题）确认。",
+      standardResult: makeFakeAuditPayload({
+        verdict: "mismatch",
+        stageUsed: "stage1",
+        recommendStage2: true,
+        recommendedStage2: { preset: "stage2", mode: "append", calls: 30 },
+      }),
+    };
+    const htmlDemoSwap = renderToStaticMarkup(
+      React.createElement(EasyReportView, {
+        scenario: "third_party_relay",
+        isDemoReplay: true,
+        locale: "zh-CN",
+        libraryCount: 203,
+        running: false,
+        aborted: false,
+        progressText: "",
+        progressCurrent: 30,
+        progressTotal: 30,
+        modelOutcomes: [demoSwapOutcome],
+        compareOutcome: null,
+        evaluation: evalMismatch,
+        prompts: null,
+        strings: zhStrings,
+        onAbort: () => {},
+        onRetryModel: () => {},
+        onInspectModel: () => {},
+        onOpenAuditInExpert: () => {},
+        onOpenCompareInExpert: () => {},
+        onExportJson: () => {},
+        onRestart: () => {},
+      })
+    );
+    expect(htmlDemoSwap).toContain("回放追加 30 题");
+    expect(htmlDemoSwap).not.toContain("独立复核（+60 题）");
+
     // 3. Low-budget cross-provider compare caps different_model from confirmed -> signal
     const lowBudgetCmpPayload: CompareResultPayload = {
       report: {
@@ -1061,5 +1118,44 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     });
     expect(cmpEval.checklist.find((i) => i.id === "different_weights")?.status).toBe("signal");
     expect(cmpEval.checklist.find((i) => i.id === "silent_drift")?.status).toBe("signal");
+
+    // 4. ProofSheet renders display-only rare signature color corroboration in the bottom-left .anomaly-list info card
+    const rareReport: VerificationReport = {
+      ...makeFakeAuditPayload({
+        verdict: "match",
+        matchScore: 95,
+        headline: "与 openai/gpt-5.5 一致（95/100）",
+      }).report,
+      rareColorEvidence: {
+        modelId: "openai/gpt-5.5",
+        librarySize: 203,
+        hits: [
+          {
+            hex: "#4FA7D9",
+            queryCount: 3,
+            refCount: 21,
+            libraryModelCount: 1,
+            cells: ["hex_random|en"],
+          },
+        ],
+      },
+    };
+    const htmlProof = renderToStaticMarkup(
+      React.createElement(ProofSheet, {
+        mode: "verify",
+        phase: "done",
+        locale: "zh-CN",
+        strings: zhStrings,
+        libraryCount: 203,
+        samples: [],
+        totalExpected: 30,
+        verifyReport: rareReport,
+      })
+    );
+    expect(htmlProof).toContain('class="anomaly-list"');
+    expect(htmlProof).toContain("命中稀有特征色（全库仅 1/203 模型出现）");
+    expect(htmlProof).toContain("#4FA7D9");
+    expect(htmlProof).toContain('class="rare-chip"');
+    expect(htmlProof).toContain("提示词注入也可改变模型行为，使其吐出稀有色。仅作为提示，请注意甄别。");
   });
 });

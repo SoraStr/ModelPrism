@@ -214,6 +214,13 @@
   -webkit-mask: var(--ico-info) center / contain no-repeat; mask: var(--ico-info) center / contain no-repeat;
 }
 .anomaly-list strong { display: block; color: var(--ink); font-weight: 600; }
+.anomaly-list .rare-hit {
+  display: inline-flex; align-items: center; gap: 5px; vertical-align: baseline;
+}
+.anomaly-list .rare-chip {
+  display: inline-block; width: 10px; height: 10px; border-radius: var(--r-chip);
+  box-shadow: var(--swatch-ring); flex: none; transform: translateY(1px);
+}
 
 /* running stamp: accent tone, live dot (survives animation: none) */
 .stamp.run {

@@ -13,6 +13,7 @@ import type {
 import { safeCssHex } from "../utils/color.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
 import { MatchRanking } from "./MatchRanking.js";
+import { RareColorEvidenceItem } from "./ProofSheet.js";
 
 type Tone = "ok" | "warn" | "bad" | "info";
 
@@ -112,6 +113,7 @@ function SignatureRow(props: {
 
 interface EasyReportViewProps {
   scenario: EasyScenario;
+  isDemoReplay?: boolean;
   locale: Locale;
   libraryCount: number;
   running: boolean;
@@ -140,6 +142,7 @@ interface EasyReportViewProps {
 
 export const EasyReportView: React.FC<EasyReportViewProps> = ({
   scenario,
+  isDemoReplay = false,
   locale,
   libraryCount,
   running,
@@ -225,6 +228,15 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
               {payload.report.headline}
             </p>
           </div>
+        )}
+
+        {payload.report.rareColorEvidence && payload.report.rareColorEvidence.hits.length > 0 && (
+          <ul className="anomaly-list" style={{ marginTop: 0, marginBottom: 12 }}>
+            <RareColorEvidenceItem
+              evidence={payload.report.rareColorEvidence}
+              locale={locale}
+            />
+          </ul>
         )}
 
         <ColorDnaStrip
@@ -393,9 +405,13 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
             ? `共检测 ${n} 个模型，其中 ${mismatchCount} 个与对照不符或存在异常${failedCount > 0 ? `，${failedCount} 个请求失败` : ""}${insufficientCount > 0 ? `，${insufficientCount} 个有效采样不足` : ""}。`
             : `${mismatchCount} of ${n} checked model(s) mismatched or flagged${failedCount > 0 ? `, ${failedCount} failed` : ""}${insufficientCount > 0 ? `, ${insufficientCount} had insufficient samples` : ""}.`,
         note: hasUnconfirmedStage1Mismatch
-          ? locale === "zh-CN"
-            ? `部分结果仅基于初筛样本，建议在专业模式执行${s2ActionText}后再做停用或切换决策。`
-            : `Some findings are from initial screening only; run ${s2ActionText} in Expert Mode before taking action.`
+          ? isDemoReplay
+            ? locale === "zh-CN"
+              ? `当前为免 Key 离线演示初筛，可在专业模式点击「${stage2Rec && stage2Rec.mode === "independent" ? `回放独立复核 (+${stage2Rec.calls} 题)` : `回放追加 ${stage2Rec?.calls ?? 30} 题`}」体验离线复核流程。`
+              : `This is an offline zero-key demo screen; open Expert Mode and click "${stage2Rec && stage2Rec.mode === "independent" ? `Replay independent (+${stage2Rec.calls})` : `Replay append (+${stage2Rec?.calls ?? 30})`}" to replay Stage 2 offline.`
+            : locale === "zh-CN"
+              ? `部分结果仅基于初筛样本，建议在专业模式执行${s2ActionText}后再做停用或切换决策。`
+              : `Some findings are from initial screening only; run ${s2ActionText} in Expert Mode before taking action.`
           : locale === "zh-CN"
             ? `建议核对后停用或切换异常模型，并导出报告留作凭证${failedCount > 0 ? "；请求失败的模型请检查密钥或接口后重试" : ""}。`
             : `Consider pausing or switching affected models and saving the exported report${failedCount > 0 ? "; check credentials or endpoint settings to retry failed models" : ""}.`,
@@ -480,7 +496,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           ? "未发现模型替换。"
           : "No model substitution detected.",
     };
-  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length]);
+  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length, isDemoReplay]);
 
   /** Running ledger: every planned model with its live state (done / running / queued). */
   const ledger = useMemo(() => {

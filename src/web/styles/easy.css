@@ -31,12 +31,25 @@
   background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2);
   font-size: 12.5px; color: var(--ink-2);
 }
-/* "Coming soon" announcement: muted warn tone (chrome only, never near a swatch). */
-.easy-eyebrow.is-soon {
-  background: var(--warn-soft); color: var(--warn-text);
-  box-shadow: inset 0 0 0 1px var(--warn-line);
+/* Preview launch pill: crisp panel fill + spectral gradient rim (chrome only, never near a swatch). */
+.easy-eyebrow.is-preview {
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(var(--panel), var(--panel)) padding-box,
+    var(--spectrum) border-box;
+  box-shadow: none;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+  transition: box-shadow var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
 }
-.easy-eyebrow.is-soon .spec-dot { background: var(--warn); }
+a.easy-eyebrow.is-preview:hover {
+  box-shadow: var(--shadow-1);
+}
+a.easy-eyebrow.is-preview:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 .spec-dot {                     /* brand glyph: a smooth spectrum, never a chip */
   width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--spectrum-conic);
 }

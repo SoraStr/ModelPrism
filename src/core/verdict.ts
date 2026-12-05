@@ -33,6 +33,8 @@ import type {
   CompareVerdictLevel,
   Locale,
   ProbeSample,
+  RareColorEvidence,
+  RareColorHit,
   ReferenceCell,
   ReferenceLibraryData,
   ReferenceModel,
@@ -406,6 +408,8 @@ export interface VerifyOptions {
   failedCalls?: number;
   /** Whether a Stage-2 run scored an independent fresh confirmation batch or appended onto Stage 1. */
   stage2Mode?: "independent" | "append";
+  /** Optional Stage-2 recommendation override (e.g. offline archived demo replay with 30 append samples). */
+  recommendedStage2Override?: Stage2Recommendation;
   locale?: Locale;
   library?: ReferenceLibraryData;
   thresholds?: ThresholdsData;
@@ -701,7 +705,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   let effectiveTauU0 = thresh.tauU0;
 
   const nextStage2Preset = resolveStage2Preset(undefined, options.samples, "independent");
-  const nextStage2Plan: Stage2Recommendation = {
+  const nextStage2Plan: Stage2Recommendation = options.recommendedStage2Override ?? {
     preset: nextStage2Preset,
     mode: nextStage2Preset === "stage2_confirm" ? "independent" : "append",
     calls: getPresetScheduleSpec(nextStage2Preset).expectedCalls,
@@ -1128,6 +1132,22 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     }
   }
 
+  const corroboratedModelId =
+    insufficientData
+      ? null
+      : verdict === "match" && claimedRef
+        ? claimedRef.id
+        : verdict === "mismatch" && attributionConfirmed && topCandidate
+          ? topCandidate.modelId
+          : verdict === "unknown" && attributionGate.passed && topCandidate
+            ? topCandidate.modelId
+            : null;
+  const rareColorEvidence = findRareColorEvidence({
+    library,
+    samples: options.samples,
+    corroboratedModelId,
+  });
+
   return {
     locale,
     verdict,
@@ -1162,6 +1182,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     permutationPValue,
     queryStats,
     anomalies,
+    ...(rareColorEvidence ? { rareColorEvidence } : {}),
   };
 }
 
@@ -1434,6 +1455,100 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
     thresholdMetric: effMetricKey,
     samplingStats,
     anomalies,
+  };
+}
+
+const libraryHexIndexCache = new WeakMap<
+  ReferenceLibraryData,
+  Map<string, Map<string, number>>
+>();
+
+function getLibraryHexIndex(library: ReferenceLibraryData): Map<string, Map<string, number>> {
+  const cached = libraryHexIndexCache.get(library);
+  if (cached) return cached;
+  const index = new Map<string, Map<string, number>>();
+  for (const model of library.models) {
+    for (const cellMap of [model.cells, model.cotCells, model.implicitCells]) {
+      if (!cellMap) continue;
+      for (const cell of Object.values(cellMap)) {
+        for (const rgb of cell.rgb) {
+          const hx = rgbToHex(rgb);
+          let mm = index.get(hx);
+          if (!mm) {
+            mm = new Map<string, number>();
+            index.set(hx, mm);
+          }
+          mm.set(model.id, (mm.get(model.id) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  libraryHexIndexCache.set(library, index);
+  return index;
+}
+
+/**
+ * Display-only corroboration: finds recurring ultra-rare hex colors (df <= 3 across the library,
+ * refCount >= 3) that appear in the current query for a model whose overall distribution already aligns.
+ * Never affects verdict, matchScore, or attributionGate.
+ */
+function findRareColorEvidence(params: {
+  library: ReferenceLibraryData;
+  samples: readonly ProbeSample[];
+  corroboratedModelId: string | null;
+}): RareColorEvidence | undefined {
+  const { library, samples, corroboratedModelId } = params;
+  if (!corroboratedModelId || library.models.length < 10) return undefined;
+
+  const queryCounts = new Map<string, number>();
+  const queryCellsByHex = new Map<string, Set<string>>();
+  for (const s of samples) {
+    if (s.parsed?.status !== "valid" || !s.parsed.rgb) continue;
+    const hx = rgbToHex(s.parsed.rgb);
+    queryCounts.set(hx, (queryCounts.get(hx) ?? 0) + 1);
+    let cells = queryCellsByHex.get(hx);
+    if (!cells) {
+      cells = new Set<string>();
+      queryCellsByHex.set(hx, cells);
+    }
+    if (s.task_id && s.lang) {
+      cells.add(`${s.task_id}|${s.lang}`);
+    }
+  }
+  if (queryCounts.size === 0) return undefined;
+
+  const index = getLibraryHexIndex(library);
+  const hits: RareColorHit[] = [];
+  for (const [hex, queryCount] of queryCounts.entries()) {
+    const mm = index.get(hex);
+    if (!mm) continue;
+    const libraryModelCount = mm.size;
+    const refCount = mm.get(corroboratedModelId) ?? 0;
+    if (libraryModelCount > 3 || refCount < 3) continue;
+    const qualifies =
+      queryCount >= 2 || (libraryModelCount === 1 && refCount >= 5 && queryCount >= 1);
+    if (!qualifies) continue;
+    hits.push({
+      hex,
+      queryCount,
+      refCount,
+      libraryModelCount,
+      cells: Array.from(queryCellsByHex.get(hex) ?? []).sort().slice(0, 4),
+    });
+  }
+
+  if (hits.length === 0) return undefined;
+  hits.sort(
+    (a, b) =>
+      a.libraryModelCount - b.libraryModelCount ||
+      b.queryCount - a.queryCount ||
+      b.refCount - a.refCount ||
+      a.hex.localeCompare(b.hex)
+  );
+  return {
+    modelId: corroboratedModelId,
+    librarySize: library.models.length,
+    hits: hits.slice(0, 3),
   };
 }
 

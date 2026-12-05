@@ -3,6 +3,7 @@ import type {
   CompareReport,
   Locale,
   ProbeSample,
+  RareColorEvidence,
   VerificationReport,
 } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
@@ -14,6 +15,73 @@ export interface FactEntry {
   /** prose value (not a technical token): render in the sans face */
   plain?: boolean;
 }
+
+export const RareColorEvidenceItem: React.FC<{
+  evidence: RareColorEvidence;
+  locale: Locale;
+}> = ({ evidence, locale }) => {
+  if (evidence.hits.length === 0) return null;
+  const minDf = Math.min(...evidence.hits.map((h) => h.libraryModelCount));
+  const maxDf = Math.max(...evidence.hits.map((h) => h.libraryModelCount));
+  const dfRange = minDf === maxDf ? String(minDf) : `${minDf}~${maxDf}`;
+  const isZh = locale === "zh-CN";
+  const title = isZh
+    ? `命中稀有特征色（全库仅 ${dfRange}/${evidence.librarySize} 模型出现）`
+    : `Rare signature color hit (only ${dfRange}/${evidence.librarySize} in library)`;
+
+  return (
+    <li key="rare_color_evidence">
+      <span>
+        <strong>{title}</strong>
+        {isZh ? (
+          <>
+            整体分布吻合 <code className="mid">{evidence.modelId}</code>，同时命中高频稀有色{" "}
+            {evidence.hits.map((h, idx) => (
+              <React.Fragment key={h.hex}>
+                {idx > 0 ? "、" : null}
+                <span className="rare-hit">
+                  <i
+                    className="rare-chip"
+                    style={{ backgroundColor: safeCssHex(h.hex) }}
+                    aria-hidden="true"
+                  />
+                  <code className="mid">{h.hex}</code>
+                </span>
+                {`（实测 ${h.queryCount} 次，参考 ${h.refCount} 次${
+                  minDf !== maxDf ? `，${h.libraryModelCount}/${evidence.librarySize} 模型` : ""
+                }）`}
+              </React.Fragment>
+            ))}
+            ，可作为额外佐证，不影响评分与阈值。提示词注入也可改变模型行为，使其吐出稀有色。仅作为提示，请注意甄别。
+          </>
+        ) : (
+          <>
+            Overall distribution aligns with <code className="mid">{evidence.modelId}</code> and
+            hit recurring rare color{" "}
+            {evidence.hits.map((h, idx) => (
+              <React.Fragment key={h.hex}>
+                {idx > 0 ? ", " : null}
+                <span className="rare-hit">
+                  <i
+                    className="rare-chip"
+                    style={{ backgroundColor: safeCssHex(h.hex) }}
+                    aria-hidden="true"
+                  />
+                  <code className="mid">{h.hex}</code>
+                </span>
+                {` (${h.queryCount} in run, ${h.refCount} in ref${
+                  minDf !== maxDf ? `, ${h.libraryModelCount}/${evidence.librarySize} models` : ""
+                })`}
+              </React.Fragment>
+            ))}
+            ; corroborating clue only, does not affect score or threshold. Prompt injection can
+            also alter model behavior and produce rare colors — treat this as a hint only.
+          </>
+        )}
+      </span>
+    </li>
+  );
+};
 
 interface ProofSheetProps {
   mode: "verify" | "compare";
@@ -469,8 +537,17 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
         <div className={`stamp ${stampMeta.cls}`.trim()}>{stampMeta.text}</div>
         <h1 className="headline">{renderMidifiedText(headlineText)}</h1>
         {summaryText && <p className="summary">{renderMidifiedText(summaryText)}</p>}
-        {anomalies.length > 0 && (
+        {(anomalies.length > 0 ||
+          (phase === "done" &&
+            mode === "verify" &&
+            Boolean(verifyReport?.rareColorEvidence?.hits.length))) && (
           <ul className="anomaly-list">
+            {phase === "done" && mode === "verify" && verifyReport?.rareColorEvidence && (
+              <RareColorEvidenceItem
+                evidence={verifyReport.rareColorEvidence}
+                locale={locale}
+              />
+            )}
             {anomalies.map((a) => (
               <li key={a.code}>
                 <span>

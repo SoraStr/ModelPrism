@@ -1720,5 +1720,58 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(repSparseRef.insufficientReference).toBe(true);
     expect(repSparseRef.headline).toContain("参考样本不足");
     expect(repSparseRef.summary).toContain("请补录基线");
+
+    // 4. Offline swap demo Stage-1 advertises archived +30 append replay (not live +60) and Stage-2 replays with 0 network calls
+    let networkCalls = 0;
+    setCustomProbeFetch(async () => {
+      networkCalls++;
+      return new Response("Unauthorized", { status: 401 });
+    });
+    let demoStage1: AuditResultPayload | null = null;
+    await runDemoStream(
+      { scenarioId: "swap", stage: 1, instant: true, locale: "zh-CN" },
+      { onResult: (r) => { demoStage1 = r; } }
+    );
+    expect(demoStage1).not.toBeNull();
+    expect(demoStage1!.report.recommendedStage2).toEqual({
+      preset: "stage2",
+      mode: "append",
+      calls: 30,
+    });
+    expect(demoStage1!.report.summary).toContain("+30 题");
+
+    let demoStage2: AuditResultPayload | null = null;
+    await runDemoStream(
+      {
+        scenarioId: "swap",
+        stage: 2,
+        instant: true,
+        locale: "zh-CN",
+        previousSamples: demoStage1!.samples,
+      },
+      { onResult: (r) => { demoStage2 = r; } }
+    );
+    expect(demoStage2).not.toBeNull();
+    expect(demoStage2!.samples).toHaveLength(60);
+    expect(demoStage2!.report.stageUsed).toBe("stage2");
+    expect(demoStage2!.report.stage2Mode).toBe("append");
+    expect(networkCalls).toBe(0);
+
+    // 5. Display-only rare signature color corroboration: fires on aligned downgrade demo (#935CB8, 1/203)
+    //    without touching anomalies or score, and stays absent on unattributed mismatches
+    let downgradeStage2: AuditResultPayload | null = null;
+    await runDemoStream(
+      { scenarioId: "downgrade", stage: 2, instant: true, locale: "zh-CN" },
+      { onResult: (r) => { downgradeStage2 = r; } }
+    );
+    expect(downgradeStage2).not.toBeNull();
+    expect(downgradeStage2!.report.rareColorEvidence?.modelId).toBe("anthropic/claude-haiku-4.5");
+    expect(downgradeStage2!.report.rareColorEvidence?.hits[0]).toMatchObject({
+      hex: "#935CB8",
+      libraryModelCount: 1,
+      queryCount: 2,
+      refCount: 6,
+    });
+    expect(repQuickMismatch.rareColorEvidence).toBeUndefined();
   });
 });

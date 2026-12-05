@@ -134,6 +134,8 @@ export interface EasyInjectedAudit {
     preset: ProbePreset;
     transport: TransportMode;
     extraHeaders?: Record<string, string>;
+    /** Preserved offline demo scenario ID when promoting a zero-key demo replay to Expert Mode. */
+    demoId?: string;
   };
 }
 

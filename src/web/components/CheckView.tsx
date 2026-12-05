@@ -227,9 +227,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
     abortRef.current?.abort();
     const ctx = injectedAudit.endpointContext;
     setRunning(false);
-    setActiveDemoId(null);
-    setProvider("custom");
-    if (ctx.baseUrl) setBaseUrl(ctx.baseUrl);
+    setActiveDemoId(ctx.demoId ?? null);
+    if (!ctx.demoId) {
+      setProvider("custom");
+      if (ctx.baseUrl) setBaseUrl(ctx.baseUrl);
+    }
     setApiKey(ctx.apiKey);
     setModel(ctx.requestModelId);
     setModelUserEdited(true);
@@ -306,6 +308,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           claimedBinding: mb ? (mb.source === "manual" ? "manual" : "auto") : undefined,
           stageUsed: result.report.stageUsed,
           stage2Mode: result.report.stage2Mode,
+          recommendedStage2Override: result.report.recommendedStage2,
           plannedCalls: result.report.queryStats.plannedCalls,
           failedCalls: result.report.queryStats.failedCalls,
           locale,
@@ -428,7 +431,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     if (stage === 1) {
       resetRunState(scenarioId === "drift" ? 60 : 30);
     } else {
-      setTotalCalls((prev) => prev + 30);
+      setTotalCalls((prev) => prev + (scenarioId === "drift" ? 60 : 30));
       setErrorMsg(null);
     }
     setRunning(true);
@@ -1189,6 +1192,9 @@ export const CheckView: React.FC<CheckViewProps> = ({
               onChange={(v) => {
                 setClaimedId(v);
                 setClaimedManual(true);
+                if (!v && preset === "quick") {
+                  setPreset("standard");
+                }
               }}
               options={[
                 { value: "", label: strings.check.blindOption },
@@ -1218,6 +1224,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
             {showDeepSeekV41FlashWarn && (
               <p className="field-warn" role="note">
                 {strings.check.deepseekV41FlashVersionWarn}
+              </p>
+            )}
+            {!effectiveClaimedId && preset === "quick" && (
+              <p className="field-warn" role="note">
+                {strings.check.blindStandardHint}
               </p>
             )}
 
@@ -1505,13 +1516,23 @@ export const CheckView: React.FC<CheckViewProps> = ({
           canStage2={canStage2}
           stage2ExtraCalls={
             activeDemoId
-              ? estimateStage2Calls(result?.samples ?? samples, "append")
+              ? result?.report.recommendedStage2?.calls ??
+                estimateStage2Calls(result?.samples ?? samples, "append")
               : estimateStage2Calls(result?.samples ?? samples, "independent")
           }
           stage2Label={
-            !activeDemoId && isQuick10CellSamples(result?.samples ?? samples)
-              ? strings.results.stage2IndependentBtn(60)
-              : undefined
+            activeDemoId
+              ? result?.report.recommendedStage2?.mode === "independent"
+                ? strings.results.stage2DemoIndependentBtn(
+                    result.report.recommendedStage2.calls
+                  )
+                : strings.results.stage2DemoAppendBtn(
+                    result?.report.recommendedStage2?.calls ??
+                      estimateStage2Calls(result?.samples ?? samples, "append")
+                  )
+              : isQuick10CellSamples(result?.samples ?? samples)
+                ? strings.results.stage2IndependentBtn(60)
+                : undefined
           }
           onStage2={() => void handleStage2("independent")}
           stage2AppendExtraCalls={
