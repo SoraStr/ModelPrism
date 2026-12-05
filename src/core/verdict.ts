@@ -9,6 +9,7 @@ import {
 } from "./i18n.js";
 import { loadReferenceLibrary, loadThresholds, resolveReferenceModel } from "./library.js";
 import type { ModelBinding } from "./modelBinding.js";
+import { getPresetScheduleSpec, resolveStage2Preset } from "./prompts.js";
 import {
   computeAggregateDistance,
   computeExcessDispersion,
@@ -26,13 +27,16 @@ import type {
   AttributionMode,
   CandidateMatch,
   CellSummary,
+  CompareMode,
   CompareReport,
+  CompareSamplingStats,
   CompareVerdictLevel,
   Locale,
   ProbeSample,
   ReferenceCell,
   ReferenceLibraryData,
   ReferenceModel,
+  Stage2Recommendation,
   ThresholdsData,
   VerificationReport,
   VerdictLevel,
@@ -274,9 +278,13 @@ function selectThreshold(
   const metric: "u_reg_clipped" | "energy_reg" = useUStat ? "u_reg_clipped" : "energy_reg";
   const allStealth = cellKeys.length > 0 && cellKeys.every((k) => k.startsWith("imp_"));
   const stage2MinReps = allStealth ? 4 : 5;
+  const hasDeepReps = medReps >= stage2MinReps;
+  const stageUsed: "stage1" | "stage2" =
+    stage === "stage2" || (stage !== "stage1" && hasDeepReps) ? "stage2" : "stage1";
 
-  const isStage2 = stage === "stage2" || (stage !== "stage1" && medReps >= stage2MinReps);
-  if (isStage2) {
+  // Select the statistical cutoff strictly from actual scored cell count and repetition depth
+  // so an independent 20x3 confirmation batch never borrows a 6-rep B6v6 cutoff.
+  if (hasDeepReps) {
     if (nCells <= 12) {
       return {
         protocol: "B10_stage2",
@@ -285,7 +293,7 @@ function selectThreshold(
         tauEnergy: thresholds.cutoffs.B10_stage2.energy_reg.tau_mid,
         tauHybrid:
           thresholds.cutoffs.B10_stage2.hybrid?.tau_mid ?? thresholds.cutoffs.B6v6.hybrid.tau_mid,
-        stageUsed: "stage2",
+        stageUsed,
       };
     }
     return {
@@ -295,7 +303,7 @@ function selectThreshold(
       tauEnergy: thresholds.cutoffs.B6v6.energy_reg.tau_mid,
       tauHybrid: thresholds.cutoffs.B6v6.hybrid.tau_mid,
       tauU0: thresholds.cutoffs.B6v6[metric].tau_u0,
-      stageUsed: "stage2",
+      stageUsed,
     };
   }
 
@@ -307,7 +315,7 @@ function selectThreshold(
       tauEnergy: thresholds.cutoffs.B10_stage1.energy_reg.tau_mid,
       tauHybrid:
         thresholds.cutoffs.B10_stage1.hybrid?.tau_mid ?? thresholds.cutoffs.B3v3.hybrid.tau_mid,
-      stageUsed: "stage1",
+      stageUsed,
     };
   }
   return {
@@ -317,7 +325,7 @@ function selectThreshold(
     tauEnergy: thresholds.cutoffs.B3v3.energy_reg.tau_mid,
     tauHybrid: thresholds.cutoffs.B3v3.hybrid.tau_mid,
     tauU0: thresholds.cutoffs.B3v3[metric].tau_u0,
-    stageUsed: "stage1",
+    stageUsed,
   };
 }
 
@@ -392,6 +400,12 @@ export interface VerifyOptions {
   /** Optional binding between the request model ID sent to the endpoint and the claimed baseline. */
   modelBinding?: ModelBinding;
   samples: readonly ProbeSample[];
+  /** Total planned calls (including failed HTTP/network requests) for accurate validity and sufficiency gating. */
+  plannedCalls?: number;
+  /** Failed HTTP/network calls that produced no sample. */
+  failedCalls?: number;
+  /** Whether a Stage-2 run scored an independent fresh confirmation batch or appended onto Stage 1. */
+  stage2Mode?: "independent" | "append";
   locale?: Locale;
   library?: ReferenceLibraryData;
   thresholds?: ThresholdsData;
@@ -451,12 +465,38 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     )
   );
 
+  const completedResponses = options.samples.length;
+  const failedCalls = Math.max(
+    0,
+    options.failedCalls ??
+      (options.plannedCalls != null ? options.plannedCalls - completedResponses : 0)
+  );
+  const plannedCalls = Math.max(
+    completedResponses + failedCalls,
+    options.plannedCalls ?? completedResponses + failedCalls
+  );
+  const requiredRepsPerCell = plannedCalls >= 20 ? 2 : 1;
+  const qualifiedCells = Object.values(queryCells).filter(
+    (c) => c.n_valid >= requiredRepsPerCell
+  ).length;
+  const requiredMinValidResponses =
+    plannedCalls >= 10 ? Math.max(6, Math.ceil(plannedCalls * 0.4)) : 2;
+  const requiredMinCells =
+    plannedCalls >= 100 ? 10 : plannedCalls >= 40 ? 5 : plannedCalls >= 20 ? 4 : 2;
+  const requiredMinQualifiedCells =
+    plannedCalls >= 100 ? 8 : plannedCalls >= 40 ? 4 : plannedCalls >= 20 ? 3 : 2;
+
   const queryStats = {
-    totalResponses: options.samples.length,
+    plannedCalls,
+    failedCalls,
+    completedResponses,
+    totalResponses: completedResponses,
     validResponses: validSamples.length,
-    validityRate:
-      options.samples.length > 0 ? validSamples.length / options.samples.length : 0,
+    validityRate: plannedCalls > 0 ? validSamples.length / plannedCalls : 0,
     activeCells: queryCellKeys.length,
+    qualifiedCells,
+    requiredMinCells,
+    requiredMinValidResponses,
     medianHexEntropyBits: median(cellHexEntropies),
     medianVoxelEntropyBits: median(cellVoxelEntropies),
     medianLatencyMs: median(latencies),
@@ -472,21 +512,36 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       ? null
       : resolveReferenceModel(library, options.claimedModel);
 
-  if (queryCellKeys.length < 2) {
+  const isInsufficientData =
+    queryCellKeys.length < 2 ||
+    validSamples.length < requiredMinValidResponses ||
+    queryCellKeys.length < requiredMinCells ||
+    qualifiedCells < requiredMinQualifiedCells;
+
+  if (isInsufficientData) {
     return {
       locale,
       verdict: "unknown",
+      insufficientData: true,
       matchScore: 0,
       headline: dict.verdictHeadlines.insufficientData(),
-      summary: dict.verdictSummaries.insufficientData(queryCellKeys.length),
+      summary: dict.verdictSummaries.insufficientData(queryCellKeys.length, {
+        plannedCalls,
+        completedResponses,
+        validResponses: validSamples.length,
+        failedCalls,
+        qualifiedCells,
+      }),
       claimedModelInput: options.claimedModel,
       claimedModelResolved: null,
       ...(options.modelBinding ? { modelBinding: options.modelBinding } : {}),
       topCandidate: null,
       topCandidates: [],
+      sameFamilySubstitution: false,
       sameFamilyDowngrade: false,
       sameModelVariant: false,
-      recommendStage2: true,
+      recommendStage2: false,
+      ...(options.stage2Mode ? { stage2Mode: options.stage2Mode } : {}),
       attributionMetric: "energy_hybrid",
       attributionConfirmed: false,
       stageUsed: thresh.stageUsed,
@@ -504,14 +559,25 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         claimedRefId: claimedRef?.id ?? null,
         claimedAliases: claimedRef?.aliases,
         libraryModels: library.models,
+        plannedCalls,
       }),
     };
   }
 
   const baseMinRequired = Math.max(2, Math.ceil(queryCellKeys.length * 0.4));
+  const requiredMinSharedForRef =
+    queryCellKeys.length >= 4
+      ? Math.min(queryCellKeys.length, requiredMinCells >= 5 ? 5 : 4)
+      : Math.min(2, queryCellKeys.length);
+  const requiredMinJointQualified =
+    plannedCalls >= 20 && queryCellKeys.length >= 4
+      ? Math.min(requiredMinQualifiedCells, 3)
+      : Math.min(2, queryCellKeys.length);
+
   const candidates: CandidateMatch[] = [];
   const modelCellsCache = new Map<string, Record<string, CellSummary>>();
   const claimedDescriptor = claimedRef ?? { id: options.claimedModel };
+  let claimedRefCoverage: { sharedCells: number; jointQualifiedCells: number } | null = null;
 
   for (const model of library.models) {
     const { cells: refCells, profile: reasoningProfile } = summarizeModelCells(
@@ -522,15 +588,40 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       baseMinRequired
     );
     const refCellCount = Object.keys(refCells).length;
-    if (refCellCount < 2) continue;
-    const minRequiredForModel = Math.max(
-      2,
-      Math.min(baseMinRequired, Math.ceil(refCellCount * 0.6))
-    );
+    if (refCellCount < 2) {
+      if (claimedRef && model.id === claimedRef.id) {
+        const sharedCount = queryCellKeys.filter((ck) => Boolean(refCells[ck])).length;
+        const jointQ = queryCellKeys.filter(
+          (ck) =>
+            (refCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell &&
+            (queryCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell
+        ).length;
+        claimedRefCoverage = { sharedCells: sharedCount, jointQualifiedCells: jointQ };
+      }
+      continue;
+    }
     const agg = computeAggregateDistance(refCells, queryCells, {
       includeReasoningSideChannel: queryHasReasoning,
     });
-    if (!agg || agg.sharedCells.length < minRequiredForModel) continue;
+    const sharedKeys = agg?.sharedCells ?? [];
+    const jointQualified = sharedKeys.filter(
+      (ck) =>
+        (refCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell &&
+        (queryCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell
+    ).length;
+    if (claimedRef && model.id === claimedRef.id) {
+      claimedRefCoverage = {
+        sharedCells: sharedKeys.length,
+        jointQualifiedCells: jointQualified,
+      };
+    }
+    if (
+      !agg ||
+      sharedKeys.length < requiredMinSharedForRef ||
+      jointQualified < requiredMinJointQualified
+    ) {
+      continue;
+    }
 
     modelCellsCache.set(model.id, refCells);
     const attrRatio = attributionCompositeRatio(agg.metrics, thresh.tauEnergy, thresh.tauHybrid);
@@ -598,6 +689,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   let verdict: VerdictLevel = "unknown";
   let headline = "";
   let summary = "";
+  let insufficientData = false;
+  let insufficientReference = false;
   let sameFamilyDowngrade = false;
   let sameModelVariant = false;
   let recommendStage2 = false;
@@ -606,6 +699,13 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   let effectiveMetric: "u_reg_clipped" | "energy_reg" = thresh.metric;
   let effectiveTauMid = thresh.tauMid;
   let effectiveTauU0 = thresh.tauU0;
+
+  const nextStage2Preset = resolveStage2Preset(undefined, options.samples, "independent");
+  const nextStage2Plan: Stage2Recommendation = {
+    preset: nextStage2Preset,
+    mode: nextStage2Preset === "stage2_confirm" ? "independent" : "append",
+    calls: getPresetScheduleSpec(nextStage2Preset).expectedCalls,
+  };
 
   const syncEffectiveThreshold = (eff: { metric: "u_reg_clipped" | "energy_reg"; tau: number }) => {
     effectiveMetric = eff.metric;
@@ -641,6 +741,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     queryCells,
     aggMetrics: claimedCandidate?.metrics ?? null,
     tauMid: effectiveTauMid,
+    plannedCalls,
   });
   const hasRoutingOrTokenMutation = anomalies.some(
     (a) => a.code === "mixed_upstream_telemetry" || a.code === "input_token_variance"
@@ -672,6 +773,20 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         lowNeighbors,
         attributionGate
       );
+    } else if (claimedRef) {
+      verdict = "unknown";
+      insufficientData = true;
+      insufficientReference = true;
+      recommendStage2 = false;
+      matchScore = 0;
+      headline = dict.verdictHeadlines.insufficientReference(claimedRef.id);
+      summary = dict.verdictSummaries.insufficientReference(
+        claimedRef.id,
+        claimedRefCoverage?.sharedCells ?? 0,
+        claimedRefCoverage?.jointQualifiedCells ?? 0,
+        requiredMinJointQualified,
+        Boolean(claimedRef.isCustom)
+      );
     } else if (
       !lowNeighbors &&
       unlistedGptVariant &&
@@ -697,7 +812,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         effTop.tau,
         topCandidate.metrics.energy_reg,
         recommendStage2,
-        true
+        true,
+        nextStage2Plan
       );
     } else if (lowNeighbors) {
       verdict = "unknown";
@@ -792,7 +908,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             tau,
             attributionGate.modeCutoff,
             attributionGate.excessDispersion,
-            recommendStage2
+            recommendStage2,
+            nextStage2Plan
           );
         } else {
           headline = dict.verdictHeadlines.suspiciousLowNeighbors(claimedRef.id);
@@ -801,7 +918,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             dClaimed,
             tau,
             recommendStage2,
-            attributionGate
+            attributionGate,
+            nextStage2Plan
           );
         }
       } else if (topIsGptProVariant && topCandidate) {
@@ -820,7 +938,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           tau,
           topCandidate.metrics.energy_reg,
           recommendStage2,
-          false
+          false,
+          nextStage2Plan
         );
       } else {
         headline = dict.verdictHeadlines.suspicious(
@@ -832,7 +951,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           dClaimed,
           tau,
           topCandidate?.modelId ?? claimedRef.id,
-          recommendStage2
+          recommendStage2,
+          nextStage2Plan
         );
       }
     } else if (
@@ -854,7 +974,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         tau,
         claimedCandidate.metrics.hex_jsd,
         claimedRefMedianN,
-        recommendStage2
+        recommendStage2,
+        nextStage2Plan
       );
     } else {
       verdict = "mismatch";
@@ -897,7 +1018,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             attributionGate.gap12 ?? 0,
             attributionGate.modeCutoff,
             topCandidate.sameFamilyAsClaimed,
-            recommendStage2
+            recommendStage2,
+            nextStage2Plan
           );
         } else if (
           attributionGate.reason !== "excess_dispersion" &&
@@ -912,7 +1034,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             tau,
             attributionGate.modeCutoff,
             attributionGate.excessDispersion,
-            recommendStage2
+            recommendStage2,
+            nextStage2Plan
           );
         } else {
           headline = dict.verdictHeadlines.mismatchLowNeighbors(claimedRef.id);
@@ -921,7 +1044,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             dClaimed,
             tau,
             recommendStage2,
-            attributionGate
+            attributionGate,
+            nextStage2Plan
           );
         }
       } else if (confirmedSwap && topCandidate) {
@@ -942,10 +1066,12 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             tau,
             topCandidate.metrics.energy_reg,
             recommendStage2,
-            false
+            false,
+            nextStage2Plan
           );
         } else {
           attributionConfirmed = true;
+          recommendStage2 = thresh.stageUsed === "stage1";
           sameFamilyDowngrade =
             !claimedRef.isSingleton && topCandidate.family === claimedRef.family;
           headline = sameFamilyDowngrade
@@ -957,14 +1083,18 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
                 topCandidate.modelId,
                 claimedRef.family,
                 dClaimed,
-                topCandidate.metrics.energy_reg
+                topCandidate.metrics.energy_reg,
+                recommendStage2,
+                nextStage2Plan
               )
             : dict.verdictSummaries.mismatchSwap(
                 claimedRef.id,
                 topCandidate.modelId,
                 topCandidate.matchScore,
                 dClaimed,
-                topCandidate.metrics.energy_reg
+                topCandidate.metrics.energy_reg,
+                recommendStage2,
+                nextStage2Plan
               );
         }
       } else if (thresh.stageUsed === "stage1" && otherTop && topCandidate) {
@@ -974,7 +1104,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           claimedRef.id,
           dClaimed,
           tau,
-          topCandidate.modelId
+          topCandidate.modelId,
+          nextStage2Plan
         );
       } else {
         recommendStage2 = thresh.stageUsed === "stage1";
@@ -1008,9 +1139,14 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     ...(options.modelBinding ? { modelBinding: options.modelBinding } : {}),
     topCandidate,
     topCandidates,
+    insufficientData,
+    ...(insufficientReference ? { insufficientReference: true } : {}),
+    sameFamilySubstitution: sameFamilyDowngrade,
     sameFamilyDowngrade,
     sameModelVariant,
     recommendStage2,
+    ...(recommendStage2 ? { recommendedStage2: nextStage2Plan } : {}),
+    ...(options.stage2Mode ? { stage2Mode: options.stage2Mode } : {}),
     attributionMetric: "energy_hybrid",
     attributionConfirmed,
     attributionGate,
@@ -1032,9 +1168,35 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
 export interface CompareOptions {
   samplesA: readonly ProbeSample[];
   samplesB: readonly ProbeSample[];
+  /** Same-gateway re-check (energy / U-stat) vs. cross-provider comparison (S2-calibrated hybrid distance). */
+  compareMode?: CompareMode;
+  plannedCallsA?: number;
+  failedCallsA?: number;
+  plannedCallsB?: number;
+  failedCallsB?: number;
   locale?: Locale;
   thresholds?: ThresholdsData;
   permutations?: number;
+}
+
+function selectCrossProviderHybridCutoff(
+  thresholds: ThresholdsData,
+  minMedianReps: number,
+  nShared: number
+): { tauMid: number; tauDrift: number } {
+  const cut = thresholds.cutoffs;
+  const pair =
+    minMedianReps >= 5
+      ? nShared <= 12
+        ? cut.S2_cross_provider_10x6?.hybrid ?? { tau_mid: 0.455, tau_drift: 0.523 }
+        : cut.S2_cross_provider_6v6?.hybrid ?? { tau_mid: 0.441, tau_drift: 0.507 }
+      : nShared <= 12
+        ? cut.S2_cross_provider_10x3?.hybrid ?? { tau_mid: 0.5, tau_drift: 0.575 }
+        : cut.S2_cross_provider_3v3?.hybrid ?? { tau_mid: 0.519, tau_drift: 0.597 };
+  return {
+    tauMid: pair.tau_mid,
+    tauDrift: pair.tau_drift ?? pair.tau_mid * 1.15,
+  };
 }
 
 /**
@@ -1042,6 +1204,7 @@ export interface CompareOptions {
  */
 export async function compareEndpoints(options: CompareOptions): Promise<CompareReport> {
   const locale = options.locale ?? "en-US";
+  const compareMode: CompareMode = options.compareMode ?? "same_gateway";
   const dict = getDictionary(locale);
   const thresholds = options.thresholds ?? (await loadThresholds());
 
@@ -1049,14 +1212,58 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
   const cellsB = groupSamplesByCell(options.samplesB, 1.0);
   const agg = computeAggregateDistance(cellsA, cellsB);
 
+  const completedResponsesA = options.samplesA.length;
+  const failedCallsA = Math.max(
+    0,
+    options.failedCallsA ??
+      (options.plannedCallsA != null ? options.plannedCallsA - completedResponsesA : 0)
+  );
+  const plannedCallsA = Math.max(
+    completedResponsesA + failedCallsA,
+    options.plannedCallsA ?? completedResponsesA + failedCallsA
+  );
+  const validResponsesA = options.samplesA.filter((s) => s.parsed?.status === "valid").length;
+
+  const completedResponsesB = options.samplesB.length;
+  const failedCallsB = Math.max(
+    0,
+    options.failedCallsB ??
+      (options.plannedCallsB != null ? options.plannedCallsB - completedResponsesB : 0)
+  );
+  const plannedCallsB = Math.max(
+    completedResponsesB + failedCallsB,
+    options.plannedCallsB ?? completedResponsesB + failedCallsB
+  );
+  const validResponsesB = options.samplesB.filter((s) => s.parsed?.status === "valid").length;
+
+  const maxPlanned = Math.max(plannedCallsA, plannedCallsB);
+  const requiredReps = maxPlanned >= 20 ? 2 : 1;
+  const sharedKeys = agg?.sharedCells ?? [];
+  const nShared = sharedKeys.length;
+  const qualifiedSharedCells = sharedKeys.filter(
+    (ck) => (cellsA[ck]?.n_valid ?? 0) >= requiredReps && (cellsB[ck]?.n_valid ?? 0) >= requiredReps
+  ).length;
+
+  const samplingStats: CompareSamplingStats = {
+    plannedCallsA,
+    completedResponsesA,
+    validResponsesA,
+    failedCallsA,
+    plannedCallsB,
+    completedResponsesB,
+    validResponsesB,
+    failedCallsB,
+    sharedCells: nShared,
+    qualifiedSharedCells,
+  };
+
   const minMedianReps = Math.min(
     median(Object.values(cellsA).map((c) => c.n_valid)) ?? 0,
     median(Object.values(cellsB).map((c) => c.n_valid)) ?? 0
   );
   const canUseUStat = minMedianReps >= 2 && agg?.metrics.u_reg_clipped !== null;
   const metricKey = canUseUStat ? "u_reg_clipped" : "energy_reg";
-  const nShared = agg?.sharedCells.length ?? 0;
-  const tauMid =
+  const sameGatewayTauMid =
     minMedianReps >= 5
       ? nShared <= 12
         ? thresholds.cutoffs.B10_stage2[metricKey].tau_mid
@@ -1064,14 +1271,32 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
       : nShared <= 12
         ? thresholds.cutoffs.B10_stage1[metricKey].tau_mid
         : thresholds.cutoffs.B3v3[metricKey].tau_mid;
+  const crossProviderCut = selectCrossProviderHybridCutoff(thresholds, minMedianReps, nShared);
+  const initialTauMid =
+    compareMode === "cross_provider" ? crossProviderCut.tauMid : sameGatewayTauMid;
 
-  if (!agg || agg.sharedCells.length < 2) {
+  const minValidA = plannedCallsA >= 10 ? Math.max(6, Math.ceil(plannedCallsA * 0.4)) : 2;
+  const minValidB = plannedCallsB >= 10 ? Math.max(6, Math.ceil(plannedCallsB * 0.4)) : 2;
+  const minSharedCells = maxPlanned >= 100 ? 10 : maxPlanned >= 40 ? 5 : maxPlanned >= 20 ? 4 : 2;
+  const minQualifiedShared =
+    maxPlanned >= 100 ? 8 : maxPlanned >= 40 ? 4 : maxPlanned >= 20 ? 3 : 2;
+
+  const isInsufficientCompare =
+    !agg ||
+    nShared < 2 ||
+    validResponsesA < minValidA ||
+    validResponsesB < minValidB ||
+    nShared < minSharedCells ||
+    qualifiedSharedCells < minQualifiedShared;
+
+  if (isInsufficientCompare) {
     return {
       locale,
+      compareMode,
       verdict: "insufficient_data",
       similarityScore: 0,
       headline: dict.compareHeadlines.insufficient_data(),
-      summary: dict.compareSummaries.insufficient_data(nShared),
+      summary: dict.compareSummaries.insufficient_data(nShared, samplingStats),
       sharedCells: nShared,
       metrics: agg?.metrics ?? {
         robust_manifold: 1,
@@ -1093,7 +1318,11 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
         u_reg_clipped: null,
       },
       permutationPValue: null,
-      thresholdTauMid: tauMid,
+      thresholdTauMid: initialTauMid,
+      thresholdDriftMax:
+        compareMode === "cross_provider" ? crossProviderCut.tauDrift : initialTauMid * 1.5,
+      thresholdMetric: compareMode === "cross_provider" ? "hybrid" : metricKey,
+      samplingStats,
       anomalies: [],
     };
   }
@@ -1103,42 +1332,81 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
       ? energyPermutationTest(cellsA, cellsB, options.permutations ?? 999)
       : null;
   const pVal = perm?.pValue ?? null;
-  const effMetricKey: "u_reg_clipped" | "energy_reg" =
-    metricKey === "u_reg_clipped" && agg.metrics.u_reg_clipped !== null
-      ? "u_reg_clipped"
-      : "energy_reg";
-  const distPrimary =
-    effMetricKey === "u_reg_clipped" && agg.metrics.u_reg_clipped !== null
-      ? agg.metrics.u_reg_clipped
-      : agg.metrics.energy_reg;
-  const effTauMid =
-    effMetricKey === "u_reg_clipped"
-      ? tauMid
-      : minMedianReps >= 5
-        ? nShared <= 12
-          ? thresholds.cutoffs.B10_stage2.energy_reg.tau_mid
-          : thresholds.cutoffs.B6v6.energy_reg.tau_mid
-        : nShared <= 12
-          ? thresholds.cutoffs.B10_stage1.energy_reg.tau_mid
-          : thresholds.cutoffs.B3v3.energy_reg.tau_mid;
+
+  let effMetricKey: "u_reg_clipped" | "energy_reg" | "hybrid";
+  let distPrimary: number;
+  let effTauMid: number;
+  let driftMax: number;
+
+  if (compareMode === "cross_provider") {
+    effMetricKey = "hybrid";
+    distPrimary = agg.metrics.hybrid;
+    effTauMid = crossProviderCut.tauMid;
+    driftMax = crossProviderCut.tauDrift;
+  } else {
+    effMetricKey =
+      metricKey === "u_reg_clipped" && agg.metrics.u_reg_clipped !== null
+        ? "u_reg_clipped"
+        : "energy_reg";
+    distPrimary =
+      effMetricKey === "u_reg_clipped" && agg.metrics.u_reg_clipped !== null
+        ? agg.metrics.u_reg_clipped
+        : agg.metrics.energy_reg;
+    effTauMid =
+      effMetricKey === "u_reg_clipped"
+        ? sameGatewayTauMid
+        : minMedianReps >= 5
+          ? nShared <= 12
+            ? thresholds.cutoffs.B10_stage2.energy_reg.tau_mid
+            : thresholds.cutoffs.B6v6.energy_reg.tau_mid
+          : nShared <= 12
+            ? thresholds.cutoffs.B10_stage1.energy_reg.tau_mid
+            : thresholds.cutoffs.B3v3.energy_reg.tau_mid;
+    driftMax = effTauMid * 1.5;
+  }
+
   const similarityScore = distanceToMatchScore(distPrimary, effTauMid);
+  const lowBudgetScreening = compareMode === "cross_provider" && nShared <= 12;
 
   let verdict: CompareVerdictLevel;
   let headline: string;
   let summary: string;
 
-  if (distPrimary <= effTauMid && agg.metrics.hex_jsd < 0.35) {
+  if (
+    compareMode === "cross_provider"
+      ? distPrimary <= effTauMid
+      : distPrimary <= effTauMid && agg.metrics.hex_jsd < 0.35
+  ) {
     verdict = "same_model";
-    headline = dict.compareHeadlines.same_model(similarityScore);
-    summary = dict.compareSummaries.same_model(distPrimary, effTauMid, pVal);
-  } else if (distPrimary <= effTauMid * 1.5) {
+    headline = dict.compareHeadlines.same_model(similarityScore, lowBudgetScreening);
+    summary = dict.compareSummaries.same_model(
+      distPrimary,
+      effTauMid,
+      pVal,
+      compareMode,
+      lowBudgetScreening
+    );
+  } else if (distPrimary <= driftMax) {
     verdict = "drifted";
-    headline = dict.compareHeadlines.drifted(similarityScore);
-    summary = dict.compareSummaries.drifted(distPrimary, effTauMid, agg.metrics.hex_jsd, pVal);
+    headline = dict.compareHeadlines.drifted(similarityScore, lowBudgetScreening);
+    summary = dict.compareSummaries.drifted(
+      distPrimary,
+      effTauMid,
+      agg.metrics.hex_jsd,
+      pVal,
+      compareMode,
+      lowBudgetScreening
+    );
   } else {
     verdict = "different_model";
-    headline = dict.compareHeadlines.different_model(similarityScore);
-    summary = dict.compareSummaries.different_model(distPrimary, effTauMid, pVal);
+    headline = dict.compareHeadlines.different_model(similarityScore, lowBudgetScreening);
+    summary = dict.compareSummaries.different_model(
+      distPrimary,
+      effTauMid,
+      pVal,
+      compareMode,
+      lowBudgetScreening
+    );
   }
 
   const anomalies = detectQueryAnomalies(options.samplesB, {
@@ -1147,11 +1415,14 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
     queryCells: cellsB,
     aggMetrics: agg.metrics,
     tauMid: effTauMid,
+    plannedCalls: plannedCallsB,
   });
 
   return {
     locale,
+    compareMode,
     verdict,
+    ...(lowBudgetScreening ? { lowBudgetScreening: true } : {}),
     similarityScore,
     headline,
     summary,
@@ -1159,7 +1430,9 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
     metrics: agg.metrics,
     permutationPValue: pVal,
     thresholdTauMid: effTauMid,
+    thresholdDriftMax: driftMax,
     thresholdMetric: effMetricKey,
+    samplingStats,
     anomalies,
   };
 }

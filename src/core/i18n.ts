@@ -2,11 +2,44 @@ import type {
   ApiProtocol,
   AttributionGateResult,
   AttributionMode,
+  CompareMode,
+  CompareSamplingStats,
   CompareVerdictLevel,
   Locale,
   NormalizedProtocol,
+  Stage2Recommendation,
   VerdictLevel,
 } from "./types.js";
+
+function formatStage2Suffix(
+  locale: Locale,
+  recS2: boolean | undefined,
+  plan?: Stage2Recommendation,
+  actionWarning = false
+): string {
+  if (!recS2) return "";
+  const mode = plan?.mode ?? (actionWarning ? "independent" : "append");
+  const calls = plan?.calls ?? (mode === "independent" ? 60 : 30);
+  if (locale === "zh-CN") {
+    const verb = mode === "independent" ? "执行独立复核" : "加测复核";
+    const tail = actionWarning ? "后再做停用或切换决策。" : "确认。";
+    return `建议${verb}（+${calls} 题）${tail}`;
+  }
+  const verb = mode === "independent" ? "Run an independent re-check" : "Run a re-check";
+  const tail = actionWarning ? "to confirm before taking action." : "to confirm.";
+  return ` ${verb} (+${calls} calls) ${tail}`;
+}
+
+function formatCrossProviderLowBudgetSuffix(
+  locale: Locale,
+  mode?: CompareMode,
+  lowBudget?: boolean
+): string {
+  if (mode !== "cross_provider" || !lowBudget) return "";
+  return locale === "zh-CN"
+    ? " 注：本次跨供应商对照仅覆盖不超过 12 组共同题目（低预算初筛），误判风险较高；建议改用标准（60 次/侧起）或深度模式（120 次/侧）复核后再下明确结论。"
+    : " Note: this cross-provider run covered <=12 shared prompts (low-budget screening) with higher error rates; re-run Standard (60+/side) or Deep (120/side) before drawing a definitive conclusion.";
+}
 
 export interface I18nDictionary {
   locale: Locale;
@@ -30,22 +63,23 @@ export interface I18nDictionary {
     unknownModel: (claimed: string, top: string | null) => string;
     unknownModelLowNeighbors: (claimed: string) => string;
     unknownStealthMissing: (claimed: string) => string;
+    insufficientReference: (claimed: string) => string;
     insufficientData: () => string;
   };
   verdictSummaries: {
     match: (claimed: string, energy: number, tau: number, pVal: number | null) => string;
     matchWithSurfaceDrift: (claimed: string, energy: number, tau: number, hexJsd: number) => string;
-    suspicious: (claimed: string, energy: number, tau: number, top: string, recommendStage2: boolean) => string;
-    suspiciousLowNeighbors: (claimed: string, energy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult) => string;
-    suspiciousTightUnlisted: (claimed: string, energy: number, tau: number, cutoff: number, excessDispersion: number, recommendStage2: boolean) => string;
-    sameModelVariant: (claimed: string, top: string, claimedDist: number, tau: number, topEnergy: number, recommendStage2: boolean, unlistedClaimed?: boolean) => string;
-    mismatchSwap: (claimed: string, top: string, topScore: number, claimedEnergy: number, topEnergy: number) => string;
-    mismatchDowngrade: (claimed: string, top: string, family: string, claimedEnergy: number, topEnergy: number) => string;
-    mismatchNearNeighborClue: (claimed: string, claimedEnergy: number, tau: number, top: string, topScore: number, gap12: number, cutoff: number, sameFamily: boolean, recommendStage2: boolean) => string;
-    mismatchTightUnlisted: (claimed: string, claimedEnergy: number, tau: number, cutoff: number, excessDispersion: number, recommendStage2: boolean) => string;
-    mismatchTentative: (claimed: string, claimedEnergy: number, tau: number, top: string) => string;
+    suspicious: (claimed: string, energy: number, tau: number, top: string, recommendStage2: boolean, stage2Plan?: Stage2Recommendation) => string;
+    suspiciousLowNeighbors: (claimed: string, energy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult, stage2Plan?: Stage2Recommendation) => string;
+    suspiciousTightUnlisted: (claimed: string, energy: number, tau: number, cutoff: number, excessDispersion: number, recommendStage2: boolean, stage2Plan?: Stage2Recommendation) => string;
+    sameModelVariant: (claimed: string, top: string, claimedDist: number, tau: number, topEnergy: number, recommendStage2: boolean, unlistedClaimed?: boolean, stage2Plan?: Stage2Recommendation) => string;
+    mismatchSwap: (claimed: string, top: string, topScore: number, claimedEnergy: number, topEnergy: number, recommendStage2?: boolean, stage2Plan?: Stage2Recommendation) => string;
+    mismatchDowngrade: (claimed: string, top: string, family: string, claimedEnergy: number, topEnergy: number, recommendStage2?: boolean, stage2Plan?: Stage2Recommendation) => string;
+    mismatchNearNeighborClue: (claimed: string, claimedEnergy: number, tau: number, top: string, topScore: number, gap12: number, cutoff: number, sameFamily: boolean, recommendStage2: boolean, stage2Plan?: Stage2Recommendation) => string;
+    mismatchTightUnlisted: (claimed: string, claimedEnergy: number, tau: number, cutoff: number, excessDispersion: number, recommendStage2: boolean, stage2Plan?: Stage2Recommendation) => string;
+    mismatchTentative: (claimed: string, claimedEnergy: number, tau: number, top: string, stage2Plan?: Stage2Recommendation) => string;
     mismatchNoMatch: (claimed: string, claimedEnergy: number, tau: number) => string;
-    mismatchLowNeighbors: (claimed: string, claimedEnergy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult) => string;
+    mismatchLowNeighbors: (claimed: string, claimedEnergy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult, stage2Plan?: Stage2Recommendation) => string;
     stealthSmallBaselineHint: (claimed: string, refMedianN: number) => string;
     standardSmallBaselineHint: (claimed: string, refMedianN: number) => string;
     suspiciousSmallBaselineTop1: (
@@ -54,24 +88,41 @@ export interface I18nDictionary {
       tau: number,
       hexJsd: number,
       refMedianN: number,
-      recommendStage2: boolean
+      recommendStage2: boolean,
+      stage2Plan?: Stage2Recommendation
     ) => string;
     unknownModel: (claimed: string, top: string | null, topScore: number | null) => string;
     unknownModelLowNeighbors: (claimed: string, gate?: AttributionGateResult) => string;
     unknownStealthMissing: (claimed: string, top: string | null, topScore: number | null, lowNeighbors?: boolean, gate?: AttributionGateResult) => string;
-    insufficientData: (validCells: number) => string;
+    insufficientReference: (
+      claimed: string,
+      sharedCells: number,
+      jointQualifiedCells: number,
+      minRequiredCells: number,
+      isCustom: boolean
+    ) => string;
+    insufficientData: (
+      validCells: number,
+      detail?: {
+        plannedCalls: number;
+        completedResponses: number;
+        validResponses: number;
+        failedCalls: number;
+        qualifiedCells: number;
+      }
+    ) => string;
   };
   compareHeadlines: {
-    same_model: (score: number) => string;
-    drifted: (score: number) => string;
-    different_model: (score: number) => string;
+    same_model: (score: number, lowBudget?: boolean) => string;
+    drifted: (score: number, lowBudget?: boolean) => string;
+    different_model: (score: number, lowBudget?: boolean) => string;
     insufficient_data: () => string;
   };
   compareSummaries: {
-    same_model: (energy: number, tau: number, pVal: number | null) => string;
-    drifted: (energy: number, tau: number, hexJsd: number, pVal: number | null) => string;
-    different_model: (energy: number, tau: number, pVal: number | null) => string;
-    insufficient_data: (shared: number) => string;
+    same_model: (energy: number, tau: number, pVal: number | null, mode?: CompareMode, lowBudget?: boolean) => string;
+    drifted: (energy: number, tau: number, hexJsd: number, pVal: number | null, mode?: CompareMode, lowBudget?: boolean) => string;
+    different_model: (energy: number, tau: number, pVal: number | null, mode?: CompareMode, lowBudget?: boolean) => string;
+    insufficient_data: (shared: number, stats?: CompareSamplingStats) => string;
   };
   anomalies: {
     unrequested_reasoning_traces: { title: string; detail: (count: number, pct: string) => string };
@@ -145,8 +196,8 @@ const EN_US: I18nDictionary = {
     suspiciousLowNeighbors: (claimed) =>
       `Borderline match for ${claimed} — No close model in library / gateway uses mixed routing`,
     sameModelVariant: (_claimed, top) => `Same model (suspected variant): closer to ${top}`,
-    mismatchSwap: (_claimed, top) => `Likely swapped to ${top}`,
-    mismatchDowngrade: (_claimed, top) => `Likely substituted with same-family ${top}`,
+    mismatchSwap: (claimed, top) => `Likely swapped to ${top} (declared ${claimed})`,
+    mismatchDowngrade: (claimed, top) => `Likely substituted with same-family ${top} (declared ${claimed})`,
     mismatchNearNeighborClue: (claimed, top) =>
       `Does not match ${claimed} — Core palette close to ${top} (below hard gate)`,
     mismatchTightUnlisted: (claimed) =>
@@ -163,6 +214,7 @@ const EN_US: I18nDictionary = {
         ? `Unlisted model: ${claimed} — No close model in library / gateway uses mixed routing`
         : "No close model in library / gateway uses mixed routing",
     unknownStealthMissing: (claimed) => `No Stealth baseline for ${claimed}`,
+    insufficientReference: (claimed) => `Reference baseline has too few samples: ${claimed}`,
     insufficientData: () => "Insufficient valid responses to verify",
   },
   verdictSummaries: {
@@ -170,36 +222,36 @@ const EN_US: I18nDictionary = {
       `Color distribution aligns with ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `, p=${pVal.toFixed(3)}` : ""}).`,
     matchWithSurfaceDrift: (claimed, energy, tau, hexJsd) =>
       `Core colors match ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}), with minor gateway formatting drift (Hex JSD ${hexJsd.toFixed(3)}).`,
-    suspicious: (claimed, energy, tau, top, recS2) =>
-      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}); closest match is ${top}.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
-    suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate) =>
-      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
-    suspiciousTightUnlisted: (claimed, energy, tau, cutoff, disp, recS2) =>
-      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}). All Top-10 matches scored below ${cutoff} while answers stayed consistent (Δ=${disp.toFixed(3)}).${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
-    sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted) =>
+    suspicious: (claimed, energy, tau, top, recS2, stage2Plan) =>
+      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}); closest match is ${top}.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
+    suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate, stage2Plan) =>
+      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
+    suspiciousTightUnlisted: (claimed, energy, tau, cutoff, disp, recS2, stage2Plan) =>
+      `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}). All Top-10 matches scored below ${cutoff} while answers stayed consistent (Δ=${disp.toFixed(3)}).${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
+    sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted, stage2Plan) =>
       unlisted
-        ? `No separate reference for ${claimed}; results align with its same-family variant ${top} (${claimedDist.toFixed(4)} vs τ ${tau.toFixed(4)}).${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`
-        : `Closer to ${top} (${topEnergy.toFixed(4)}) than ${claimed} (${claimedDist.toFixed(4)} vs τ ${tau.toFixed(4)}); both share the same base model variant.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
-    mismatchSwap: (claimed, top, topScore, claimedEnergy, topEnergy) =>
-      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)}) and closely matches ${top} (${topEnergy.toFixed(4)}, ${topScore}/100).`,
-    mismatchDowngrade: (claimed, top, family, claimedEnergy, topEnergy) =>
-      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)}) and closely matches same-family (${family}) ${top} (${topEnergy.toFixed(4)}).`,
-    mismatchNearNeighborClue: (claimed, claimedEnergy, tau, top, topScore, gap12, cutoff, sameFamily, recS2) =>
-      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). Replies are consistent and closest to ${sameFamily ? "same-family " : ""}${top} (${topScore}/100, +${gap12} ahead of #2), but stayed below the ${cutoff} confirmation bar.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
-    mismatchTightUnlisted: (claimed, claimedEnergy, tau, cutoff, disp, recS2) =>
-      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). All Top-10 matches scored below ${cutoff} while replies stayed consistent (Δ=${disp.toFixed(3)}), pointing to an unlisted model or system-prompt shift.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
-    mismatchTentative: (claimed, claimedEnergy, tau) =>
-      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). Too few samples to identify the exact model yet — run a re-check (+30 calls).`,
+        ? `No separate reference for ${claimed}; results align with its same-family variant ${top} (${claimedDist.toFixed(4)} vs τ ${tau.toFixed(4)}).${formatStage2Suffix("en-US", recS2, stage2Plan)}`
+        : `Closer to ${top} (${topEnergy.toFixed(4)}) than ${claimed} (${claimedDist.toFixed(4)} vs τ ${tau.toFixed(4)}); both share the same base model variant.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
+    mismatchSwap: (claimed, top, topScore, claimedEnergy, topEnergy, recS2, stage2Plan) =>
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)}) and closely matches ${top} (${topEnergy.toFixed(4)}, ${topScore}/100).${formatStage2Suffix("en-US", recS2, stage2Plan, true)}`,
+    mismatchDowngrade: (claimed, top, family, claimedEnergy, topEnergy, recS2, stage2Plan) =>
+      `Declared ${claimed} (${claimedEnergy.toFixed(4)}), but replies align closer to same-family (${family}) ${top} (${topEnergy.toFixed(4)}).${formatStage2Suffix("en-US", recS2, stage2Plan, true)}`,
+    mismatchNearNeighborClue: (claimed, claimedEnergy, tau, top, topScore, gap12, cutoff, sameFamily, recS2, stage2Plan) =>
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). Replies are consistent and closest to ${sameFamily ? "same-family " : ""}${top} (${topScore}/100, +${gap12} ahead of #2), but stayed below the ${cutoff} confirmation bar.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
+    mismatchTightUnlisted: (claimed, claimedEnergy, tau, cutoff, disp, recS2, stage2Plan) =>
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). All Top-10 matches scored below ${cutoff} while replies stayed consistent (Δ=${disp.toFixed(3)}), pointing to an unlisted model or system-prompt shift.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
+    mismatchTentative: (claimed, claimedEnergy, tau, _top, stage2Plan) =>
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}). Too few samples to identify the exact model yet.${formatStage2Suffix("en-US", true, stage2Plan)}`,
     mismatchNoMatch: (claimed, claimedEnergy, tau) =>
       `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}), with no close match in the library.`,
-    mismatchLowNeighbors: (claimed, claimedEnergy, tau, recS2, gate) =>
-      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run a re-check (+30 calls) to confirm." : ""}`,
+    mismatchLowNeighbors: (claimed, claimedEnergy, tau, recS2, gate, stage2Plan) =>
+      `Diverges from ${claimed} (${claimedEnergy.toFixed(4)} > τ ${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
     stealthSmallBaselineHint: (claimed, refMedianN) =>
       ` Note: ${claimed} has a small Stealth reference (~${Math.round(refMedianN)} samples/prompt); run Standard or Deep mode to confirm.`,
     standardSmallBaselineHint: (claimed, refMedianN) =>
       ` Note: ${claimed} has a small reference (~${Math.round(refMedianN)} samples/prompt), which can make the distance reading noisier.`,
-    suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2) =>
-      `${claimed} still ranks #1 across the library with matching colors (Hex JSD ${hexJsd.toFixed(3)}), though distance (${energy.toFixed(4)}) slightly exceeds τ (${tau.toFixed(4)}). Because its reference is small (~${Math.round(refMedianN)} samples/prompt), this is marked borderline instead of mismatch.${recS2 ? " Run a re-check to confirm." : ""}`,
+    suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2, stage2Plan) =>
+      `${claimed} still ranks #1 across the library with matching colors (Hex JSD ${hexJsd.toFixed(3)}), though distance (${energy.toFixed(4)}) slightly exceeds τ (${tau.toFixed(4)}). Because its reference is small (~${Math.round(refMedianN)} samples/prompt), this is marked borderline instead of mismatch.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
     unknownModel: (claimed, top, topScore) =>
       top
         ? `No reference on file for "${claimed}". Closest match: ${top} (${topScore}/100).`
@@ -211,24 +263,52 @@ const EN_US: I18nDictionary = {
       const capReason = reason.charAt(0).toUpperCase() + reason.slice(1);
       return `"${claimed}" has no Stealth reference yet. Switch to Quick, Standard, or Deep mode instead.${lowNeighbors ? ` ${capReason}.` : top ? ` Closest Stealth model: ${top} (${topScore}/100).` : ""}`;
     },
-    insufficientData: (validCells) =>
-      `Only ${validCells} valid prompt group(s) collected; at least 2 are required.`,
+    insufficientReference: (claimed, shared, qualified, minRequired, isCustom) =>
+      `Reference baseline (${claimed}) overlaps on only ${shared} prompt group(s), with ${qualified} meeting repeat requirements on both sides (need at least ${minRequired}). ${
+        isCustom
+          ? "Too few reference samples — enroll more samples into this baseline before verifying."
+          : "Too few reference samples on file to verify reliably."
+      }`,
+    insufficientData: (validCells, detail) =>
+      detail && detail.plannedCalls > 0
+        ? `Only ${detail.validResponses} of ${detail.plannedCalls} planned calls produced a valid color (${detail.completedResponses} responded${detail.failedCalls > 0 ? `, ${detail.failedCalls} failed` : ""}, ${detail.qualifiedCells} prompt group(s) reached required repeats); unable to verify.`
+        : `Only ${validCells} valid prompt group(s) collected; at least 2 are required.`,
   },
   compareHeadlines: {
-    same_model: (score) => `Consistent behavior — likely the same model (${score}/100)`,
-    drifted: (score) => `Moderate drift detected between endpoints (${score}/100)`,
-    different_model: (score) => `Different underlying model behavior (${score}/100)`,
-    insufficient_data: () => "Insufficient shared valid cells to compare",
+    same_model: (score, lowBudget) =>
+      lowBudget
+        ? `Preliminary match — low-budget screening (${score}/100)`
+        : `Consistent behavior — likely the same model (${score}/100)`,
+    drifted: (score, lowBudget) =>
+      lowBudget
+        ? `Preliminary drift — low-budget screening (${score}/100)`
+        : `Moderate drift detected between endpoints (${score}/100)`,
+    different_model: (score, lowBudget) =>
+      lowBudget
+        ? `Preliminary divergence — low-budget screening (${score}/100)`
+        : `Different underlying model behavior (${score}/100)`,
+    insufficient_data: () => "Insufficient valid samples to compare",
   },
   compareSummaries: {
-    same_model: (energy, tau, pVal) =>
-      `Both snapshots share compatible color geometry (energy ${energy.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}).`,
-    drifted: (energy, tau, hexJsd, pVal) =>
-      `Color geometry stays near the threshold (energy ${energy.toFixed(4)} vs ${tau.toFixed(4)}), with discrete drift (Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `, p=${pVal.toFixed(3)}` : ""}), consistent with cross-gateway routing, sampling parameters, or minor checkpoint shifts.`,
-    different_model: (energy, tau, pVal) =>
-      `Color distributions differ (energy ${energy.toFixed(4)} > ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), indicating different model weights or checkpoint changes.`,
-    insufficient_data: (shared) =>
-      `Only ${shared} overlapping valid cell(s) found between the two snapshots.`,
+    same_model: (dist, tau, pVal, mode, lowBudget) =>
+      (mode === "cross_provider"
+        ? `Cross-provider color distributions align under the calibrated hybrid distance (${dist.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}).`
+        : `Both snapshots share compatible color geometry (energy ${dist.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}).`) +
+      formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
+    drifted: (dist, tau, hexJsd, pVal, mode, lowBudget) =>
+      (mode === "cross_provider"
+        ? `Cross-provider hybrid distance (${dist.toFixed(4)} vs ${tau.toFixed(4)}) sits in the borderline cross-host band (Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `, p=${pVal.toFixed(3)}` : ""}), which can reflect serving precision, quantization, or backend differences rather than different weights.`
+        : `Color geometry stays near the threshold (energy ${dist.toFixed(4)} vs ${tau.toFixed(4)}), with discrete drift (Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `, p=${pVal.toFixed(3)}` : ""}), consistent with cross-gateway routing, sampling parameters, or minor checkpoint shifts.`) +
+      formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
+    different_model: (dist, tau, pVal, mode, lowBudget) =>
+      (mode === "cross_provider"
+        ? `Cross-provider hybrid distance exceeds the cross-host band (${dist.toFixed(4)} vs ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), pointing to different underlying weights or checkpoints.`
+        : `Color distributions differ (energy ${dist.toFixed(4)} > ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), indicating different model weights or checkpoint changes.`) +
+      formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
+    insufficient_data: (shared, stats) =>
+      stats
+        ? `Of ${stats.plannedCallsA}/${stats.plannedCallsB} planned calls, Endpoint A yielded ${stats.validResponsesA} valid color(s) (${stats.completedResponsesA} responded) and Endpoint B yielded ${stats.validResponsesB} (${stats.completedResponsesB} responded), with ${stats.qualifiedSharedCells} qualified overlapping group(s) (${shared} total shared); unable to compare.`
+        : `Only ${shared} overlapping valid cell(s) found between the two snapshots.`,
   },
   anomalies: {
     unrequested_reasoning_traces: {
@@ -250,9 +330,9 @@ const EN_US: I18nDictionary = {
         `Identical questions billed different input token counts in ${cellCount}/${totalCells} groups (${examples.join("; ")}), pointing to a changing system prompt or mixed relay wrappers.`,
     },
     mixed_upstream_telemetry: {
-      title: "Mixed channels suspected",
+      title: "Multiple upstream response signatures observed",
       detail: (reasons) =>
-        `Responses in this single run showed traits of multiple upstream channels (${reasons.join("; ")}).`,
+        `Observed multiple response signature patterns within this run (${reasons.join("; ")}). This may reflect multi-provider load balancing or mixed routing.`,
     },
     response_caching_suspect: {
       title: "Cached replies suspected",
@@ -343,8 +423,8 @@ const ZH_CN: I18nDictionary = {
     suspiciousLowNeighbors: (claimed) =>
       `与 ${claimed} 差异临界，指纹库无相近模型/该网关采用混合路由`,
     sameModelVariant: (_claimed, top) => `同模型（疑似变体）：更接近 ${top}`,
-    mismatchSwap: (_claimed, top) => `疑似替换为 ${top}`,
-    mismatchDowngrade: (_claimed, top) => `疑似替换为同家族模型 ${top}`,
+    mismatchSwap: (claimed, top) => `声明 ${claimed}，实测更接近 ${top}`,
+    mismatchDowngrade: (claimed, top) => `声明 ${claimed}，实测更接近同家族模型 ${top}`,
     mismatchNearNeighborClue: (claimed, top) =>
       `与 ${claimed} 不符，核心色板接近 ${top}（未达硬归因门槛）`,
     mismatchTightUnlisted: (claimed) =>
@@ -361,6 +441,7 @@ const ZH_CN: I18nDictionary = {
         ? `未收录模型：${claimed}，指纹库无相近模型/该网关采用混合路由`
         : "指纹库无相近模型/该网关采用混合路由",
     unknownStealthMissing: (claimed) => `${claimed} 缺少隐蔽探针基线`,
+    insufficientReference: (claimed) => `参考样本不足，无法核验：${claimed}`,
     insufficientData: () => "有效颜色样本不足，无法完成校验",
   },
   verdictSummaries: {
@@ -368,36 +449,36 @@ const ZH_CN: I18nDictionary = {
       `色彩分布与 ${claimed} 参考样本吻合（能量距离 ${energy.toFixed(4)} <= 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}）。`,
     matchWithSurfaceDrift: (claimed, energy, tau, hexJsd) =>
       `核心色彩与 ${claimed} 一致（能量距离 ${energy.toFixed(4)} <= ${tau.toFixed(4)}），仅输出格式略有差异（Hex JSD ${hexJsd.toFixed(3)}）。`,
-    suspicious: (claimed, energy, tau, top, recS2) =>
-      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），目前最接近 ${top}。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
-    suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate) =>
-      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），且${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
-    suspiciousTightUnlisted: (claimed, energy, tau, cutoff, disp, recS2) =>
-      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}）。模型库前 10 名均低于 ${cutoff} 分，但回答稳定收敛（Δ=${disp.toFixed(3)}）。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
-    sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted) =>
+    suspicious: (claimed, energy, tau, top, recS2, stage2Plan) =>
+      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），目前最接近 ${top}。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
+    suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate, stage2Plan) =>
+      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），且${formatLowNeighborReason("zh-CN", gate)}。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
+    suspiciousTightUnlisted: (claimed, energy, tau, cutoff, disp, recS2, stage2Plan) =>
+      `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}）。模型库前 10 名均低于 ${cutoff} 分，但回答稳定收敛（Δ=${disp.toFixed(3)}）。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
+    sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted, stage2Plan) =>
       unlisted
-        ? `模型库暂无 ${claimed} 的单独样本，实测结果与同系列变体 ${top} 高度接近（能量距离 ${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`
-        : `实测更接近 ${top}（能量距离 ${topEnergy.toFixed(4)}），与 ${claimed}（${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）属于同一底座的不同变体。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
-    mismatchSwap: (claimed, top, topScore, claimedEnergy, topEnergy) =>
-      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)}），更接近 ${top}（${topEnergy.toFixed(4)}，匹配度 ${topScore}/100）。`,
-    mismatchDowngrade: (claimed, top, family, claimedEnergy, topEnergy) =>
-      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)}），更接近同系列（${family}）的 ${top}（${topEnergy.toFixed(4)}）。`,
-    mismatchNearNeighborClue: (claimed, claimedEnergy, tau, top, topScore, gap12, cutoff, sameFamily, recS2) =>
-      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。回答稳定，最接近${sameFamily ? "同系列 " : ""}${top}（${topScore}/100，领先第 2 名 ${gap12} 分），但未达 ${cutoff} 分确认线。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
-    mismatchTightUnlisted: (claimed, claimedEnergy, tau, cutoff, disp, recS2) =>
-      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。模型库前 10 名均低于 ${cutoff} 分，但回答稳定收敛（Δ=${disp.toFixed(3)}），可能是未收录模型或系统提示词改写导致。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
-    mismatchTentative: (claimed, claimedEnergy, tau) =>
-      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。当前题数较少，建议加测复核（+30 题）进一步确认。`,
+        ? `模型库暂无 ${claimed} 的单独样本，实测结果与同系列变体 ${top} 高度接近（能量距离 ${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`
+        : `实测更接近 ${top}（能量距离 ${topEnergy.toFixed(4)}），与 ${claimed}（${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）属于同一底座的不同变体。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
+    mismatchSwap: (claimed, top, topScore, claimedEnergy, topEnergy, recS2, stage2Plan) =>
+      `声明为 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)}），实测更接近 ${top}（${topEnergy.toFixed(4)}，匹配度 ${topScore}/100）。${formatStage2Suffix("zh-CN", recS2, stage2Plan, true)}`,
+    mismatchDowngrade: (claimed, top, family, claimedEnergy, topEnergy, recS2, stage2Plan) =>
+      `声明为 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)}），实测更接近同系列（${family}）的 ${top}（${topEnergy.toFixed(4)}）。${formatStage2Suffix("zh-CN", recS2, stage2Plan, true)}`,
+    mismatchNearNeighborClue: (claimed, claimedEnergy, tau, top, topScore, gap12, cutoff, sameFamily, recS2, stage2Plan) =>
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。回答稳定，最接近${sameFamily ? "同系列 " : ""}${top}（${topScore}/100，领先第 2 名 ${gap12} 分），但未达 ${cutoff} 分确认线。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
+    mismatchTightUnlisted: (claimed, claimedEnergy, tau, cutoff, disp, recS2, stage2Plan) =>
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。模型库前 10 名均低于 ${cutoff} 分，但回答稳定收敛（Δ=${disp.toFixed(3)}），可能是未收录模型或系统提示词改写导致。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
+    mismatchTentative: (claimed, claimedEnergy, tau, _top, stage2Plan) =>
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。当前题数较少，${formatStage2Suffix("zh-CN", true, stage2Plan)}`,
     mismatchNoMatch: (claimed, claimedEnergy, tau) =>
       `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），模型库中暂无接近的参考样本。`,
-    mismatchLowNeighbors: (claimed, claimedEnergy, tau, recS2, gate) =>
-      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），且${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议加测复核（+30 题）确认。" : ""}`,
+    mismatchLowNeighbors: (claimed, claimedEnergy, tau, recS2, gate, stage2Plan) =>
+      `明显偏离 ${claimed}（能量距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），且${formatLowNeighborReason("zh-CN", gate)}。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
     stealthSmallBaselineHint: (claimed, refMedianN) =>
       ` 注：${claimed} 的伪装参考样本较少（每题约 ${Math.round(refMedianN)} 次），建议补跑标准或深度模式确认。`,
     standardSmallBaselineHint: (claimed, refMedianN) =>
       ` 注：${claimed} 的参考样本偏少（每题约 ${Math.round(refMedianN)} 次），结果波动可能偏大。`,
-    suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2) =>
-      `${claimed} 在全库仍排第 1 且颜色高度吻合（Hex JSD ${hexJsd.toFixed(3)}），仅能量距离（${energy.toFixed(4)}）略超阈值 τ（${tau.toFixed(4)}）。因该模型参考样本偏少（每题约 ${Math.round(refMedianN)} 次），暂按临界处理而非直接判不符。${recS2 ? "建议加测复核确认。" : ""}`,
+    suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2, stage2Plan) =>
+      `${claimed} 在全库仍排第 1 且颜色高度吻合（Hex JSD ${hexJsd.toFixed(3)}），仅能量距离（${energy.toFixed(4)}）略超阈值 τ（${tau.toFixed(4)}）。因该模型参考样本偏少（每题约 ${Math.round(refMedianN)} 次），暂按临界处理而非直接判不符。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
     unknownModel: (claimed, top, topScore) =>
       top
         ? `模型库暂无 "${claimed}" 的参考样本，最接近 ${top}（${topScore}/100）。`
@@ -406,24 +487,52 @@ const ZH_CN: I18nDictionary = {
       `模型库暂无 "${claimed}" 的参考样本，且${formatLowNeighborReason("zh-CN", gate)}。`,
     unknownStealthMissing: (claimed, top, topScore, lowNeighbors, gate) =>
       `"${claimed}" 暂无伪装模式参考样本，请改用快速、标准或深度模式检测。${lowNeighbors ? `${formatLowNeighborReason("zh-CN", gate)}。` : top ? `最接近的伪装模型：${top}（${topScore}/100）。` : ""}`,
-    insufficientData: (validCells) =>
-      `仅收集到 ${validCells} 组有效回答，至少需要 2 组才能比对。`,
+    insufficientReference: (claimed, shared, qualified, minRequired, isCustom) =>
+      `参考侧（${claimed}）仅匹配到 ${shared} 组共同题目、其中 ${qualified} 组双方均达到重复数要求（至少需 ${minRequired} 组）。${
+        isCustom
+          ? "参考样本太少，请补录基线后再核验。"
+          : "参考样本太少，暂时无法可靠核验。"
+      }`,
+    insufficientData: (validCells, detail) =>
+      detail && detail.plannedCalls > 0
+        ? `计划 ${detail.plannedCalls} 次中仅 ${detail.validResponses} 次取得有效颜色（成功响应 ${detail.completedResponses} 次${detail.failedCalls > 0 ? `，失败 ${detail.failedCalls} 次` : ""}，达到所需重复数的题目 ${detail.qualifiedCells} 组），无法核验。`
+        : `仅收集到 ${validCells} 组有效回答，至少需要 2 组才能比对。`,
   },
   compareHeadlines: {
-    same_model: (score) => `两个接口行为一致，为同一模型（${score}/100）`,
-    drifted: (score) => `检测到中等程度的行为漂移（${score}/100）`,
-    different_model: (score) => `底层模型行为差异明显（${score}/100）`,
-    insufficient_data: () => "重合的有效探针单元不足，无法对比",
+    same_model: (score, lowBudget) =>
+      lowBudget
+        ? `初筛结果接近同一模型，低预算待复核（${score}/100）`
+        : `两个接口行为一致，为同一模型（${score}/100）`,
+    drifted: (score, lowBudget) =>
+      lowBudget
+        ? `初筛检测到行为漂移，低预算待复核（${score}/100）`
+        : `检测到中等程度的行为漂移（${score}/100）`,
+    different_model: (score, lowBudget) =>
+      lowBudget
+        ? `初筛差异较大，低预算待复核（${score}/100）`
+        : `底层模型行为差异明显（${score}/100）`,
+    insufficient_data: () => "有效采样不足，无法对比",
   },
   compareSummaries: {
-    same_model: (energy, tau, pVal) =>
-      `两端色彩分布一致（能量距离 ${energy.toFixed(4)} <= 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}）。`,
-    drifted: (energy, tau, hexJsd, pVal) =>
-      `两端能量距离接近阈值 τ（${energy.toFixed(4)} vs ${tau.toFixed(4)}），离散颜色有轻微偏移（Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），常见于不同中转线路或参数差异。`,
-    different_model: (energy, tau, pVal) =>
-      `两端色彩分布差异明显（能量距离 ${energy.toFixed(4)} > 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），底层不是同一个模型或版本不同。`,
-    insufficient_data: (shared) =>
-      `两端仅重合 ${shared} 组有效回答，暂时无法对比。`,
+    same_model: (dist, tau, pVal, mode, lowBudget) =>
+      (mode === "cross_provider"
+        ? `按跨供应商混合距离校准判定，两端色彩分布一致（混合距离 ${dist.toFixed(4)} <= 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}）。`
+        : `两端色彩分布一致（能量距离 ${dist.toFixed(4)} <= 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}）。`) +
+      formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
+    drifted: (dist, tau, hexJsd, pVal, mode, lowBudget) =>
+      (mode === "cross_provider"
+        ? `跨供应商混合距离（${dist.toFixed(4)} vs ${tau.toFixed(4)}）落入跨机房临界区间（Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），可能由不同推理精度、量化或服务栈差异引起，尚不能据此判定为不同模型。`
+        : `两端能量距离接近阈值 τ（${dist.toFixed(4)} vs ${tau.toFixed(4)}），离散颜色有轻微偏移（Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），常见于不同中转线路或参数差异。`) +
+      formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
+    different_model: (dist, tau, pVal, mode, lowBudget) =>
+      (mode === "cross_provider"
+        ? `跨供应商混合距离超出跨机房容差区间（${dist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），底层大概率不是同一个模型或版本不同。`
+        : `两端色彩分布差异明显（能量距离 ${dist.toFixed(4)} > 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），底层不是同一个模型或版本不同。`) +
+      formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
+    insufficient_data: (shared, stats) =>
+      stats
+        ? `计划调用 A ${stats.plannedCallsA} 次 / B ${stats.plannedCallsB} 次，分别取得有效颜色 ${stats.validResponsesA} 次（响应 ${stats.completedResponsesA} 次）与 ${stats.validResponsesB} 次（响应 ${stats.completedResponsesB} 次），达到所需重复数的共同题目仅 ${stats.qualifiedSharedCells} 组（总重合 ${shared} 组），无法对比。`
+        : `两端仅重合 ${shared} 组有效回答，暂时无法对比。`,
   },
   anomalies: {
     unrequested_reasoning_traces: {
@@ -445,9 +554,9 @@ const ZH_CN: I18nDictionary = {
         `有 ${cellCount}/${totalCells} 组完全相同的题目，账单显示的输入 Token 却上下波动（如 ${examples.join("；")}），说明接口可能在动态改写系统提示词或混接了多个渠道。`,
     },
     mixed_upstream_telemetry: {
-      title: "疑似混用多个渠道",
+      title: "观测到多种响应特征",
       detail: (reasons) =>
-        `同一次检测中出现了多种不同上游渠道的响应特征（${reasons.join("；")}），疑似混池或随机切换线路。`,
+        `同一次检测中观测到多种上游响应特征（${reasons.join("；")}）。可能存在多供应商负载均衡或混合路由。`,
     },
     response_caching_suspect: {
       title: "疑似返回固定缓存",

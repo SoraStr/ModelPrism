@@ -8,6 +8,11 @@ import {
   REDIRECT_SAFE_HEADERS,
   setHeaderCaseInsensitive,
 } from "../src/core/customHeaders.js";
+import {
+  executeSocketHttpRequest,
+  needsSocketHttpTransport,
+  type TcpSocketConnectFn,
+} from "./socketHttp.js";
 
 export interface RateLimiterBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -388,6 +393,8 @@ async function readBoundedBytesAsText(
 
 export interface HandleProbeOptions extends PublicUrlValidationOptions {
   upstreamFetch?: typeof fetch;
+  /** Optional Cloudflare Workers TCP socket connector (`cloudflare:sockets` `connect`) for raw IP / custom-port HTTP(S) endpoints. */
+  socketConnect?: TcpSocketConnectFn;
   rateLimitPerMin?: number;
 }
 
@@ -533,13 +540,50 @@ async function executeGuardedRelayFetch(params: {
     let upstreamResp: Response | null = null;
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-      upstreamResp = await fetchImpl(currentUrl.toString(), {
-        method,
-        headers: currentHeaders,
-        body: bodyToSend,
-        redirect: "manual",
-        signal: abortController.signal,
-      });
+      const useSocketFirst = Boolean(
+        options.socketConnect && needsSocketHttpTransport(currentUrl)
+      );
+      if (useSocketFirst && options.socketConnect) {
+        try {
+          upstreamResp = await executeSocketHttpRequest(options.socketConnect, {
+            url: currentUrl,
+            method,
+            headers: currentHeaders,
+            body: bodyToSend,
+            maxResponseBytes: MAX_UPSTREAM_RESPONSE_BYTES,
+            signal: abortController.signal,
+          });
+        } catch (sockErr) {
+          // If the runtime disallows raw sockets on standard ports (80/443), fall back to fetch()
+          const isStdPort =
+            !currentUrl.port ||
+            (currentUrl.protocol === "http:" && currentUrl.port === "80") ||
+            (currentUrl.protocol === "https:" && currentUrl.port === "443");
+          if (
+            isStdPort &&
+            !(sockErr instanceof RangeError) &&
+            !(sockErr instanceof Error && sockErr.name === "AbortError")
+          ) {
+            upstreamResp = await fetchImpl(currentUrl.toString(), {
+              method,
+              headers: currentHeaders,
+              body: bodyToSend,
+              redirect: "manual",
+              signal: abortController.signal,
+            });
+          } else {
+            throw sockErr;
+          }
+        }
+      } else {
+        upstreamResp = await fetchImpl(currentUrl.toString(), {
+          method,
+          headers: currentHeaders,
+          body: bodyToSend,
+          redirect: "manual",
+          signal: abortController.signal,
+        });
+      }
 
       const status = upstreamResp.status;
       const isRedirect =

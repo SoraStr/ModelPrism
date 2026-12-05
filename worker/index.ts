@@ -1,4 +1,21 @@
 import { handleWorkerApiRequest, type WorkerEnv } from "./probeHandler.js";
+import type { TcpSocketConnectFn } from "./socketHttp.js";
+
+let cachedSocketConnect: TcpSocketConnectFn | null | undefined;
+
+async function resolveCloudflareSocketConnect(): Promise<TcpSocketConnectFn | undefined> {
+  if (cachedSocketConnect !== undefined) {
+    return cachedSocketConnect ?? undefined;
+  }
+  try {
+    const mod = await import("cloudflare:sockets");
+    cachedSocketConnect =
+      typeof mod?.connect === "function" ? (mod.connect as TcpSocketConnectFn) : null;
+  } catch {
+    cachedSocketConnect = null;
+  }
+  return cachedSocketConnect ?? undefined;
+}
 
 const HTML_CSP = [
   "default-src 'self'",
@@ -43,7 +60,12 @@ export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-      return handleWorkerApiRequest(request, env);
+      const socketConnect = await resolveCloudflareSocketConnect();
+      return handleWorkerApiRequest(
+        request,
+        env,
+        socketConnect ? { socketConnect } : {}
+      );
     }
 
     if (!env.ASSETS) {

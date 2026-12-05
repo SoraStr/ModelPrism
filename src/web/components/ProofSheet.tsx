@@ -37,7 +37,10 @@ interface ProofSheetProps {
   // Actions
   canStage2?: boolean;
   stage2ExtraCalls?: number;
+  stage2Label?: string;
   onStage2?: () => void;
+  stage2AppendExtraCalls?: number;
+  onStage2Append?: () => void;
   onExportJson?: () => void;
   canSaveBaseline?: boolean;
   baselineSaved?: boolean;
@@ -97,7 +100,10 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
   doneFacts,
   canStage2 = false,
   stage2ExtraCalls = 30,
+  stage2Label,
   onStage2,
+  stage2AppendExtraCalls,
+  onStage2Append,
   onExportJson,
   canSaveBaseline = false,
   baselineSaved = false,
@@ -157,6 +163,11 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
       return { text: locale === "zh-CN" ? "采样中" : "Sampling", cls: "run" };
     }
     if (mode === "verify" && verifyReport) {
+      if (verifyReport.insufficientData) {
+        return locale === "zh-CN"
+          ? { text: "样本不足", cls: "stamped" }
+          : { text: "INSUFFICIENT", cls: "stamped" };
+      }
       const map: Record<VerificationReport["verdict"], { text: string; cls: string }> =
         locale === "zh-CN"
           ? {
@@ -213,22 +224,25 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
             : verifyReport.verdict === "mismatch"
               ? "bad"
               : "ink";
-      return { d, tau, colorVar };
+      return { d, tau, driftMax: tau * 1.35, colorVar };
     }
     if (mode === "compare" && compareReport && compareReport.verdict !== "insufficient_data") {
       const metric = compareReport.thresholdMetric ?? "u_reg_clipped";
       const d =
-        metric === "u_reg_clipped" && compareReport.metrics.u_reg_clipped != null
-          ? compareReport.metrics.u_reg_clipped
-          : compareReport.metrics.energy_reg;
+        metric === "hybrid"
+          ? compareReport.metrics.hybrid
+          : metric === "u_reg_clipped" && compareReport.metrics.u_reg_clipped != null
+            ? compareReport.metrics.u_reg_clipped
+            : compareReport.metrics.energy_reg;
       const tau = compareReport.thresholdTauMid;
+      const driftMax = compareReport.thresholdDriftMax ?? tau * 1.5;
       const colorVar =
         compareReport.verdict === "same_model"
           ? "ok"
           : compareReport.verdict === "drifted"
             ? "warn"
             : "bad";
-      return { d, tau, colorVar };
+      return { d, tau, driftMax, colorVar };
     }
     return null;
   }, [phase, mode, verifyReport, compareReport]);
@@ -277,15 +291,16 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
 
   const renderLinearRuler = () => {
     if (!rulerData) return null;
-    const { d, tau, colorVar } = rulerData;
-    const step0 = Math.max(tau * 3, d * 1.18, 0.1);
+    const { d, tau, driftMax, colorVar } = rulerData;
+    const step0 = Math.max(driftMax * 1.4, tau * 2.2, d * 1.18, 0.1);
     const step = niceStep(step0);
     const max = Math.ceil(step0 / step) * step;
     const pct = (v: number) => Math.max(0, Math.min(100, (v / max) * 100));
     const b1 = pct(tau);
-    const b2 = pct(tau * 1.35);
+    const b2 = pct(driftMax);
     const pinLeft = pinReady ? pct(d) : 0;
-    const zone = d <= tau ? "ok" : d <= tau * 1.35 ? "warn" : "bad";
+    const zone = d <= tau ? "ok" : d <= driftMax ? "warn" : "bad";
+    const driftRatioLabel = `${(driftMax / Math.max(tau, 1e-6)).toFixed(2)} τ`;
 
     const tickValues: number[] = [];
     for (let v = 0; v <= max + 1e-9; v += step) {
@@ -368,11 +383,11 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
           </span>
           <span className="warn">
             <i />
-            {strings.results.gaugeBorderline} ≤ 1.35 τ
+            {strings.results.gaugeBorderline} ≤ {driftRatioLabel}
           </span>
           <span className="bad">
             <i />
-            {strings.results.gaugeMismatch} &gt; 1.35 τ
+            {strings.results.gaugeMismatch} &gt; {driftRatioLabel}
           </span>
         </div>
       </>
@@ -475,7 +490,9 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
           <span
             className="big"
             style={
-              phase === "idle" || (mode === "verify" && verifyReport?.verdict === "unknown")
+              phase === "idle" ||
+              (mode === "verify" && verifyReport?.verdict === "unknown") ||
+              (mode === "compare" && compareReport?.verdict === "insufficient_data")
                 ? { color: "var(--ink-3)" }
                 : undefined
             }
@@ -484,7 +501,8 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
               ? "--"
               : phase === "running"
                 ? String(samples.length)
-                : mode === "verify" && verifyReport?.verdict === "unknown"
+                : (mode === "verify" && verifyReport?.verdict === "unknown") ||
+                    (mode === "compare" && compareReport?.verdict === "insufficient_data")
                   ? "--"
                   : String(animatedScore)}
           </span>
@@ -542,9 +560,18 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
 
         {phase === "done" && canStage2 && onStage2 && (
           <button type="button" className="btn primary" onClick={onStage2}>
-            {strings.results.stage2Btn(stage2ExtraCalls)}
+            {stage2Label ?? strings.results.stage2Btn(stage2ExtraCalls)}
           </button>
         )}
+
+        {phase === "done" &&
+          canStage2 &&
+          onStage2Append &&
+          stage2AppendExtraCalls != null && (
+            <button type="button" className="btn" onClick={onStage2Append}>
+              {strings.results.stage2AppendBtn(stage2AppendExtraCalls)}
+            </button>
+          )}
 
         {phase === "done" && onExportJson && (
           <button type="button" className="btn" onClick={onExportJson}>

@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.3.0";
+export const APP_VERSION = "1.4.0";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,108 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "1.4.0",
+    date: "2026-12-05",
+    headline: {
+      "zh-CN": "核验结论更稳健：采样不足会明确停手，复核更独立，跨供应商对比更准，并支持 HTTP 接口",
+      "en-US": "More reliable verdicts: halt on thin samples, independent re-checks, calibrated cross-provider compare, and HTTP endpoints",
+    },
+    items: [
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "采样不足时明确停在无法核验",
+          "en-US": "Halt at unable-to-verify when samples are thin",
+        },
+        detail: {
+          "zh-CN":
+            "失败请求现在计入有效率分母：例如计划 30 次却只有 2 次取得有效颜色，会直接显示「30 次中仅 2 次取得有效颜色，无法核验」，不再误判与声明模型不符。双端对比同样按两端共同达标的题目数判断，该状态会一路传到简易模式与导出报告。",
+          "en-US":
+            "Failed requests now count in the validity denominator. A run with 30 planned calls but only 2 valid colors now reads unable to verify instead of a false mismatch. Compare mode applies the same rule to shared qualified prompts, and the status carries through Easy Mode and exports.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "快速模式第二阶段改为独立复核",
+          "en-US": "Independent second stage for quick checks",
+        },
+        detail: {
+          "zh-CN":
+            "初筛越界后另取 60 次全新样本，只用新样本复核，与论文流程一致；仍保留更便宜的追加采样选项。统计阈值按实际题数和每题重复数选取，首屏、详情与专业模式按钮显示的复核题数保持一致。",
+          "en-US":
+            "After a flagged screening, a fresh 60-call batch is scored on its own, matching the paper protocol, while the cheaper append option remains. Thresholds follow actual prompt count and repeat depth, and every screen shows the same re-check size.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "双端对比新增同网关复查与跨供应商对照",
+          "en-US": "Same-gateway re-check vs. cross-provider compare",
+        },
+        detail: {
+          "zh-CN":
+            "跨供应商对照使用论文 S2 校准的混合距离，并已把 18 对同声明模型、135 对异声明模型固定为回归样例。简易模式选择该对照时默认升级为标准档（每侧 60 次）；若仍以不超过 12 题低预算运行，结论会标注为初筛，不再直接给出确认结论。",
+          "en-US":
+            "Cross-provider compare uses the S2-calibrated hybrid distance, locked against 18 same-checkpoint and 135 different-checkpoint pairs. Easy Mode now defaults it to the Standard budget (60 calls per side), and runs of 12 prompts or fewer are labeled preliminary screening.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "把观测到的异常与已确认的原因分开",
+          "en-US": "Observations kept apart from confirmed causes",
+        },
+        detail: {
+          "zh-CN":
+            "响应标识分裂或回答分散度偏高现在只提示可能存在多供应商路由，不再直接判定混用不同模型；同家族替换会列出声明型号与最近候选，不再默认判为降级。参考样本过少时提示补录基线，自定义基线录入也提高了最低样本门槛。",
+          "en-US":
+            "Split response signatures or high dispersion now point to possible multi-provider routing rather than proven model mixing, and same-family substitutions list the declared and nearest models without assuming a downgrade. Sparse references ask for more enrollment, and the enrollment minimum is higher.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "连接失败不再显示为模型异常",
+          "en-US": "Connection failures no longer look like model anomalies",
+        },
+        detail: {
+          "zh-CN":
+            "报告首屏把接口请求失败与模型不符分开显示：没有任何模型响应时，会提示检查 API Key、接口地址、模型名称或配额后重试，而不是建议停用模型。",
+          "en-US":
+            "The report headline now separates request failures from model mismatches. When no model replied, it asks you to check the API key, base URL, model ID, or quota instead of suggesting you pause the model.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "Claude 自动协议优先使用 Anthropic Messages",
+          "en-US": "Claude auto protocol tries Anthropic Messages first",
+        },
+        detail: {
+          "zh-CN":
+            "自动识别协议遇到 Claude 系模型时，先尝试 Anthropic Messages，不可用再回退到 OpenAI Chat 兼容；同时新增 HTTP 接口支持，可检测域名、IP 与自定义端口，本地网络可经浏览器直连。",
+          "en-US":
+            "For Claude models the auto protocol first tries Anthropic Messages and falls back to OpenAI Chat compatible. Plain HTTP endpoints (domains, raw IPs, custom ports) are now supported, with browser direct mode for local networks.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "ModelPrism Skill 即将上线",
+          "en-US": "ModelPrism Skill is coming soon",
+        },
+        detail: {
+          "zh-CN":
+            "我们正在准备不依赖本站的独立 Skill 版：支持全链路检测、站点审计、离线取证，以及让智能体用子代理自检底层模型。敬请期待！",
+          "en-US":
+            "A standalone Skill edition is on the way: full-pipeline checks, site audits, offline forensics, and subagent self-audit so an agent can fingerprint its own model. Stay tuned!",
+        },
+      },
+    ],
+  },
+
   {
     version: "1.3.0",
     date: "2026-12-05",

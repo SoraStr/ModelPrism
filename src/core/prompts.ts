@@ -62,6 +62,7 @@ export interface PresetScheduleSpec {
 export const VALID_PROBE_PRESETS: readonly ProbePreset[] = [
   "quick",
   "stage2",
+  "stage2_confirm",
   "standard",
   "deep",
   "stealth",
@@ -95,6 +96,16 @@ export function getPresetScheduleSpec(preset: ProbePreset): PresetScheduleSpec {
         repsT0: 0,
         repStart: 4,
         expectedCalls: 30,
+      };
+    case "stage2_confirm":
+      return {
+        preset,
+        suite: "standard",
+        languages: ["en"],
+        repsT1: 6,
+        repsT0: 0,
+        repStart: 4,
+        expectedCalls: 60,
       };
     case "standard":
       return {
@@ -169,7 +180,8 @@ export function getPresetScheduleSpec(preset: ProbePreset): PresetScheduleSpec {
  */
 export function resolveStage2Preset(
   stage1Preset?: ProbePreset,
-  previousSamples?: readonly ProbeSample[]
+  previousSamples?: readonly ProbeSample[],
+  mode: "independent" | "append" = "independent"
 ): ProbePreset {
   if (previousSamples && previousSamples.length > 0) {
     const isStealth = previousSamples.every((s) => String(s.task_id || "").startsWith("imp_"));
@@ -177,7 +189,7 @@ export function resolveStage2Preset(
     const langs = new Set(previousSamples.map((s) => String(s.lang || "").toLowerCase()));
     if (langs.has("ru") || langs.has("ar")) return "deep_stage2";
     if (langs.has("zh")) return "standard_stage2";
-    return "stage2";
+    return mode === "independent" ? "stage2_confirm" : "stage2";
   }
   switch (stage1Preset) {
     case "stealth":
@@ -190,7 +202,7 @@ export function resolveStage2Preset(
     case "standard_stage2":
       return "standard_stage2";
     default:
-      return "stage2";
+      return mode === "independent" ? "stage2_confirm" : "stage2";
   }
 }
 

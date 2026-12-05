@@ -3,6 +3,7 @@ import { rowsToExtraHeaders, type CustomHeaderRow } from "../../core/customHeade
 import { resolveStage2Preset } from "../../core/prompts.js";
 import type {
   ApiProtocol,
+  CompareMode,
   Locale,
   ProbePreset,
   ProbeSample,
@@ -112,7 +113,7 @@ const EasyHero: React.FC<{
   return (
     <section className="easy-hero">
       <div className="easy-hero-copy">
-        <p className="easy-eyebrow">
+        <p className="easy-eyebrow is-soon">
           <i className="spec-dot" aria-hidden="true" />
           {hero.eyebrow}
         </p>
@@ -279,6 +280,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   const [upgradeToDeep, setUpgradeToDeep] = useState(false);
 
   // Step 3 compare-two state
+  const [compareMode, setCompareMode] = useState<CompareMode>("same_gateway");
   const [endpointA, setEndpointA] = useState<EasyCompareEndpointInput>({
     baseUrl: "https://api.openai.com/v1",
     apiKey: "",
@@ -351,8 +353,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   );
 
   const comparePlan = useMemo(
-    () => buildEasyComparePlan({ suspicions: compareSuspicions }),
-    [compareSuspicions]
+    () => buildEasyComparePlan({ suspicions: compareSuspicions, compareMode }),
+    [compareSuspicions, compareMode]
   );
 
   // Re-localize results cleanly when user toggles zh-CN <-> en-US after completion
@@ -376,6 +378,11 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                       kind: "compare",
                       samplesA: cmp.standardResult.samplesA,
                       samplesB: cmp.standardResult.samplesB,
+                      compareMode: cmp.standardResult.report.compareMode ?? cmp.compareMode ?? compareMode,
+                      plannedCallsA: cmp.standardResult.report.samplingStats?.plannedCallsA,
+                      failedCallsA: cmp.standardResult.report.samplingStats?.failedCallsA,
+                      plannedCallsB: cmp.standardResult.report.samplingStats?.plannedCallsB,
+                      failedCallsB: cmp.standardResult.report.samplingStats?.failedCallsB,
                       locale,
                     })
                   ).report,
@@ -390,6 +397,11 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                       kind: "compare",
                       samplesA: cmp.stealthResult.samplesA,
                       samplesB: cmp.stealthResult.samplesB,
+                      compareMode: cmp.stealthResult.report.compareMode ?? cmp.compareMode ?? compareMode,
+                      plannedCallsA: cmp.stealthResult.report.samplingStats?.plannedCallsA,
+                      failedCallsA: cmp.stealthResult.report.samplingStats?.failedCallsA,
+                      plannedCallsB: cmp.stealthResult.report.samplingStats?.plannedCallsB,
+                      failedCallsB: cmp.stealthResult.report.samplingStats?.failedCallsB,
                       locale,
                     })
                   ).report,
@@ -436,6 +448,9 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                 refModelId: mb?.claimedModelId ?? item.plan.claimedModelId ?? undefined,
                 claimedBinding: mb ? (mb.source === "manual" ? "manual" : "auto") : undefined,
                 stageUsed: res.report.stageUsed,
+                stage2Mode: res.report.stage2Mode,
+                plannedCalls: res.report.queryStats.plannedCalls,
+                failedCalls: res.report.queryStats.failedCalls,
                 locale,
               });
               return { ...res, report: nextReport };
@@ -611,8 +626,11 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   const runSingleRound = async (params: {
     requestModelId: string;
     preset: ProbePreset;
+    stage2Mode?: "independent" | "append";
     claimedModelId?: string | null;
     previousSamples?: ProbeSample[];
+    previousPlannedCalls?: number;
+    previousFailedCalls?: number;
     signal: AbortSignal;
     onStepProgress: (completedDelta: number, latestSample?: ProbeSample) => void;
   }): Promise<AuditResultPayload> => {
@@ -627,11 +645,14 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         model: params.requestModelId,
         protocol,
         preset: params.preset,
+        stage2Mode: params.stage2Mode,
         refModelId: params.claimedModelId ?? undefined,
         claimedBinding: params.claimedModelId ? "auto" : "manual",
         locale,
         concurrency,
         previousSamples: params.previousSamples,
+        previousPlannedCalls: params.previousPlannedCalls,
+        previousFailedCalls: params.previousFailedCalls,
         transport,
         extraHeaders: rowsToExtraHeaders(customHeaders),
       },
@@ -698,17 +719,29 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
       if (
         plan.autoStage2 &&
         !controller.signal.aborted &&
+        !standardResult.report.insufficientData &&
         standardResult.report.stageUsed === "stage1" &&
         (standardResult.report.recommendStage2 ||
-          standardResult.report.verdict === "suspicious")
+          standardResult.report.verdict === "suspicious" ||
+          standardResult.report.verdict === "mismatch")
       ) {
-        const extra = standardResult.samples.length;
+        const stage2Preset = resolveStage2Preset(
+          plan.primaryPreset,
+          standardResult.samples,
+          "independent"
+        );
+        const stage2Mode: "independent" | "append" =
+          stage2Preset === "stage2_confirm" ? "independent" : "append";
+        const extra = estimatePresetCalls(stage2Preset);
         setProgressTotal((prev) => prev + extra);
         standardResult = await runSingleRound({
           requestModelId: plan.requestModelId,
-          preset: resolveStage2Preset(plan.primaryPreset, standardResult.samples),
+          preset: stage2Preset,
+          stage2Mode,
           claimedModelId: plan.claimedModelId,
           previousSamples: standardResult.samples,
+          previousPlannedCalls: standardResult.report.queryStats.plannedCalls,
+          previousFailedCalls: standardResult.report.queryStats.failedCalls,
           signal: controller.signal,
           onStepProgress: onSampleUpdate,
         });
@@ -857,6 +890,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                 extraHeaders: rowsToExtraHeaders(customHeadersB),
               },
               preset: roundPreset,
+              compareMode,
               locale,
               concurrency,
               transport,
@@ -899,6 +933,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
       } finally {
         setCompareOutcome({
           plan: comparePlan,
+          compareMode,
           standardResult: stdRes,
           stealthResult: stlRes,
           error: errMsg,
@@ -1175,6 +1210,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         <EasyStep3CompareCard
           transport={transport}
           onTransportChange={onTransportChange}
+          compareMode={compareMode}
+          onCompareModeChange={setCompareMode}
           endpointA={endpointA}
           endpointB={endpointB}
           onChangeEndpointA={setEndpointA}
@@ -1261,6 +1298,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                 round === "stealth"
                   ? "stealth"
                   : comparePlan.rounds[0] ?? "quick",
+              compareMode: payload.report.compareMode ?? compareMode,
               transport,
             });
           }}

@@ -1,8 +1,11 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDictionary } from "../src/core/i18n.js";
 import { formatBindingLabel } from "../src/core/modelBinding.js";
 import type { VerificationReport } from "../src/core/types.js";
 import { getLibrary, setCustomProbeFetch } from "../src/web/api.js";
+import { EasyReportView } from "../src/web/components/EasyReportView.js";
 import {
   buildModelsCandidateUrls,
   classifyDiscoveredModels,
@@ -151,13 +154,13 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(zhStrings.settings.aboutAuthor).toBe("工具及论文作者: 琦拉铃 (kirarin@kirarin.dev)");
     expect(zhStrings.settings.aboutDoi).toBe("影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930");
     expect(zhStrings.settings.aboutLicense).toBe("本工具采用 MIT 协议。");
-    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.3.0");
+    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.4.0");
 
     expect(enStrings.settings.aboutTitle).toBe("About HuePrint");
     expect(enStrings.settings.aboutAuthor).toBe("Tool & Paper Author: Kirarin (kirarin@kirarin.dev)");
     expect(enStrings.settings.aboutDoi).toBe("HuePrint Preprint DOI: 10.5281/zenodo.24340930");
     expect(enStrings.settings.aboutLicense).toBe("Licensed under the MIT License.");
-    expect(enStrings.settings.aboutVersion).toBe("Version: v1.3.0");
+    expect(enStrings.settings.aboutVersion).toBe("Version: v1.4.0");
 
     // Required Easy Mode user promises
     expect(zhStrings.easy.demoEntryLabel).toContain("演示");
@@ -251,6 +254,19 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(
       buildEasyComparePlan({ suspicions: ["stealth_evasion", "silent_drift"] }).rounds
     ).toEqual(["quick", "stealth"]);
+    // Cross-provider comparison upgrades default budget from quick (30/side) to standard (60/side, 20 prompts)
+    expect(
+      buildEasyComparePlan({
+        suspicions: ["different_weights"],
+        compareMode: "cross_provider",
+      })
+    ).toMatchObject({ rounds: ["standard"], callsPerSide: 60, totalEstimatedCalls: 120 });
+    expect(
+      buildEasyComparePlan({
+        suspicions: ["stealth_evasion", "different_weights"],
+        compareMode: "cross_provider",
+      }).rounds
+    ).toEqual(["standard", "stealth"]);
   });
 
   it("synthesizes dual-round cross-checks and neutral suspicion checklist accurately", () => {
@@ -359,7 +375,9 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     const mixedItem = evalRes.checklist.find((c) => c.id === "mixed_routing");
     expect(cheapItem?.status).toBe("clear");
     expect(cheapItem?.note).toContain("思考预算");
-    expect(mixedItem?.status).toBe("confirmed");
+    expect(mixedItem?.status).toBe("signal");
+    expect(mixedItem?.summary).toContain("观测到");
+    expect(mixedItem?.summary).toContain("尚不能");
     expect(evalRes.accessNotes.some((n) => n.code === "injected_system_prompt")).toBe(true);
 
     // Running checklist: clear items stay in pending wording while signals stay immediate
@@ -394,7 +412,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(runningPartialEval.checklist.find((c) => c.id === "cheap_swap")?.summary).toContain(
       "已完成 1 个模型，暂未发现异常"
     );
-    expect(runningPartialEval.checklist.find((c) => c.id === "mixed_routing")?.status).toBe("confirmed");
+    expect(runningPartialEval.checklist.find((c) => c.id === "mixed_routing")?.status).toBe("signal");
 
     // Case D: Dual-round failure without injection prefers jointResult + surfaces near-neighbor clue + input_token_variance
     const tokenVarPayloadStd = makeFakeAuditPayload({
@@ -577,6 +595,119 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     });
     expect(cmpOneRound.checklist.find((c) => c.id === "different_weights")?.status).toBe("clear");
     expect(cmpOneRound.checklist.find((c) => c.id === "stealth_evasion")?.status).toBe("inconclusive");
+
+    // Compare: verdict === "insufficient_data" must NEVER map to "clear" for any compare suspicion.
+    const cmpInsufficientRes = {
+      report: {
+        verdict: "insufficient_data",
+        headline: "有效采样不足，无法对比",
+        summary: "计划调用 A 30 次 / B 30 次，仅重合 1 组，无法对比。",
+        anomalies: [],
+      },
+    } as unknown as CompareResultPayload;
+    const cmpInsufficientEval = evaluateSuspicionChecklist({
+      scenario: "compare_two",
+      suspicions: ["different_weights", "silent_drift", "stealth_evasion"],
+      modelOutcomes: [],
+      compareOutcome: {
+        plan: comparePlan,
+        standardResult: cmpInsufficientRes,
+        stealthResult: cmpInsufficientRes,
+      },
+      locale: "zh-CN",
+    });
+    for (const item of cmpInsufficientEval.checklist) {
+      expect(item.status).toBe("inconclusive");
+      expect(item.summary).toContain("无法对比");
+    }
+
+    // Single-model: insufficientData stops cleanly at "insufficient_data" and propagates to checklist + export.
+    const insuffPayload = makeFakeAuditPayload({
+      verdict: "unknown",
+      insufficientData: true,
+      matchScore: 0,
+      headline: "有效颜色样本不足，无法完成校验",
+      summary: "计划 30 次中仅 2 次取得有效颜色（成功响应 2 次，失败 28 次，达到所需重复数的题目 0 组），无法核验。",
+      queryStats: {
+        plannedCalls: 30,
+        failedCalls: 28,
+        completedResponses: 2,
+        totalResponses: 2,
+        validResponses: 2,
+        validityRate: 2 / 30,
+        activeCells: 2,
+        qualifiedCells: 0,
+        medianHexEntropyBits: 0,
+        medianVoxelEntropyBits: 0,
+        medianLatencyMs: 500,
+        signatureSwatches: ["#1D4ED8"],
+        reportedModels: ["gpt-4o"],
+      },
+    });
+    const insuffOutcome = synthesizeModelOutcome({
+      plan,
+      standardResult: insuffPayload,
+      locale: "zh-CN",
+    });
+    expect(insuffOutcome.status).toBe("insufficient_data");
+    expect(insuffOutcome.explanation).toContain("计划 30 次中仅 2 次取得有效颜色");
+
+    const insuffEval = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["cheap_swap", "mixed_routing", "unsure"],
+      modelOutcomes: [insuffOutcome],
+      locale: "zh-CN",
+    });
+    for (const item of insuffEval.checklist) {
+      expect(item.status).toBe("inconclusive");
+      expect(item.summary).toContain("有效采样不足");
+    }
+
+    // Observation vs. confirmed cause: telemetry split + excess dispersion stays "signal" (not "confirmed").
+    const bothMixedSignals = synthesizeModelOutcome({
+      plan: { ...plan, includeStealth: false },
+      standardResult: makeFakeAuditPayload({
+        verdict: "mismatch",
+        matchScore: 35,
+        attributionConfirmed: false,
+        attributionGate: {
+          policy: "abg-core",
+          mode: "standard",
+          modeCutoff: 81,
+          passed: false,
+          reason: "excess_dispersion",
+          refMedianN: 6,
+          top1ScoreU: 74,
+          gap12: 5,
+          excessDispersion: 0.14,
+        },
+        anomalies: [
+          {
+            code: "mixed_upstream_telemetry",
+            severity: "warning",
+            title: "观测到多种响应特征",
+            detail: "resp_0 vs resp_",
+          },
+          {
+            code: "response_caching_suspect",
+            severity: "warning",
+            title: "疑似返回固定缓存",
+            detail: "hex_warm|en",
+          },
+        ],
+      }),
+      locale: "zh-CN",
+    });
+    const obsEval = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["mixed_routing", "cache_replay"],
+      modelOutcomes: [bothMixedSignals],
+      locale: "zh-CN",
+    });
+    expect(obsEval.checklist.find((c) => c.id === "mixed_routing")?.status).toBe("signal");
+    expect(obsEval.checklist.find((c) => c.id === "mixed_routing")?.summary).toContain("观测到");
+    expect(obsEval.checklist.find((c) => c.id === "mixed_routing")?.summary).toContain("不必然");
+    expect(obsEval.checklist.find((c) => c.id === "cache_replay")?.status).toBe("signal");
   });
 
   it("normalizes /models URLs, filters non-chat models, ranks library capabilities, and integrates with Worker relay", async () => {
@@ -768,5 +899,167 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(item.standardResult?.queryPointsByCell).toEqual(stdPayload.queryPointsByCell);
     expect(item.stealthResult?.samples).toEqual([fakeSample]);
     expect(item.jointResult?.samples).toEqual([fakeSample]);
+  });
+
+  it("separates connection failures from model anomalies on report hero and guards low-budget cross-provider checklists", () => {
+    const zhStrings = getWebStrings("zh-CN");
+    const plan: EasyModelPlan = {
+      requestModelId: "gpt-4o",
+      claimedModelId: "openai/gpt-4o",
+      blindOnly: false,
+      hasImplicitCanary: true,
+      primaryPreset: "quick",
+      includeStealth: false,
+      autoStage2: true,
+      estimatedCalls: 30,
+    };
+
+    // 1. Single HTTP 401 failure must NOT show "发现不符或异常" or "停用或切换异常模型"
+    const failedOutcome: EasyModelOutcome = {
+      requestModelId: "gpt-4o",
+      plan,
+      status: "failed",
+      headline: "检测失败",
+      explanation: "HTTP 401 Unauthorized: Invalid API key",
+      error: "HTTP 401 Unauthorized: Invalid API key",
+    };
+    const evalFailed = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["cheap_swap"],
+      modelOutcomes: [failedOutcome],
+      locale: "zh-CN",
+    });
+    expect(evalFailed.checklist[0].status).toBe("inconclusive");
+
+    const html401 = renderToStaticMarkup(
+      React.createElement(EasyReportView, {
+        scenario: "third_party_relay",
+        locale: "zh-CN",
+        libraryCount: 203,
+        running: false,
+        aborted: false,
+        progressText: "",
+        progressCurrent: 0,
+        progressTotal: 30,
+        modelOutcomes: [failedOutcome],
+        compareOutcome: null,
+        evaluation: evalFailed,
+        prompts: null,
+        strings: zhStrings,
+        onAbort: () => {},
+        onRetryModel: () => {},
+        onInspectModel: () => {},
+        onOpenAuditInExpert: () => {},
+        onOpenCompareInExpert: () => {},
+        onExportJson: () => {},
+        onRestart: () => {},
+      })
+    );
+    expect(html401).toContain("连接或接口请求失败");
+    expect(html401).toContain("API Key");
+    expect(html401).not.toContain("发现不符或异常");
+    expect(html401).not.toContain("停用或切换异常模型");
+
+    // 2. Stage-1 quick mismatch reads recommendedStage2 (+60) directly onto hero
+    const mismatchOutcome: EasyModelOutcome = {
+      requestModelId: "claude-opus-5-5",
+      plan,
+      status: "mismatch_unattributed",
+      headline: "与 anthropic/claude-opus-5.5 不符",
+      explanation: "明显偏离，建议执行独立复核（+60 题）确认。",
+      standardResult: makeFakeAuditPayload({
+        verdict: "mismatch",
+        stageUsed: "stage1",
+        recommendStage2: true,
+        recommendedStage2: { preset: "stage2_confirm", mode: "independent", calls: 60 },
+      }),
+    };
+    const evalMismatch = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["cheap_swap"],
+      modelOutcomes: [mismatchOutcome],
+      locale: "zh-CN",
+    });
+    const htmlMismatch = renderToStaticMarkup(
+      React.createElement(EasyReportView, {
+        scenario: "third_party_relay",
+        locale: "zh-CN",
+        libraryCount: 203,
+        running: false,
+        aborted: false,
+        progressText: "",
+        progressCurrent: 30,
+        progressTotal: 30,
+        modelOutcomes: [mismatchOutcome],
+        compareOutcome: null,
+        evaluation: evalMismatch,
+        prompts: null,
+        strings: zhStrings,
+        onAbort: () => {},
+        onRetryModel: () => {},
+        onInspectModel: () => {},
+        onOpenAuditInExpert: () => {},
+        onOpenCompareInExpert: () => {},
+        onExportJson: () => {},
+        onRestart: () => {},
+      })
+    );
+    expect(htmlMismatch).toContain("独立复核（+60 题）");
+
+    // 3. Low-budget cross-provider compare caps different_model from confirmed -> signal
+    const lowBudgetCmpPayload: CompareResultPayload = {
+      report: {
+        locale: "zh-CN",
+        compareMode: "cross_provider",
+        verdict: "different_model",
+        lowBudgetScreening: true,
+        similarityScore: 48,
+        headline: "初筛差异较大，低预算待复核（48/100）",
+        summary: "跨供应商混合距离超出容差，但仅覆盖不超过 12 组共同题目。",
+        sharedCells: 10,
+        metrics: {
+          robust_manifold: 0.4,
+          hybrid: 0.62,
+          hybrid_reg: 0.6,
+          soft_voxel_jsd: 0.5,
+          energy_reg: 0.25,
+          voxel_jsd: 0.55,
+          hex_jsd: 0.7,
+          energy_norm: 0.4,
+          energy_raw: 28,
+          w2_norm: 0.4,
+          w2_raw: 22,
+          w2_centroid: 18,
+          w2_cov: 6,
+          side_jsd: 0.1,
+          u_e2: 0.2,
+          u_reg_signed: 0.12,
+          u_reg_clipped: 0.12,
+        },
+        permutationPValue: 0.01,
+        thresholdTauMid: 0.5,
+        thresholdDriftMax: 0.575,
+        thresholdMetric: "hybrid",
+        anomalies: [],
+      },
+      samplesA: [],
+      samplesB: [],
+      pointsAByCell: {},
+      pointsBByCell: {},
+      cellDistancesByCell: {},
+    };
+    const cmpEval = evaluateSuspicionChecklist({
+      scenario: "compare_two",
+      suspicions: ["different_weights", "silent_drift"],
+      modelOutcomes: [],
+      compareOutcome: {
+        plan: { rounds: ["quick"], callsPerSide: 30, totalEstimatedCalls: 60 },
+        compareMode: "cross_provider",
+        standardResult: lowBudgetCmpPayload,
+      },
+      locale: "zh-CN",
+    });
+    expect(cmpEval.checklist.find((i) => i.id === "different_weights")?.status).toBe("signal");
+    expect(cmpEval.checklist.find((i) => i.id === "silent_drift")?.status).toBe("signal");
   });
 });

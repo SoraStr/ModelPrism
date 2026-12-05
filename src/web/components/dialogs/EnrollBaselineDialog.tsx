@@ -16,6 +16,7 @@ import { Select } from "../Select.js";
 import {
   ApiKeyInput,
   CustomHeadersEditor,
+  EndpointHttpHint,
   RunActionButton,
   TransportSwitch,
 } from "../shared/FormControls.js";
@@ -185,6 +186,12 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
             {strings.check.validationUrl}
           </p>
         )}
+        <EndpointHttpHint
+          baseUrl={baseUrl}
+          transport={transport}
+          onSwitchTransport={onTransportChange}
+          strings={strings}
+        />
 
         <label className="fl" htmlFor="enroll-key">
           <span>{strings.check.apiKeyLabel}</span>

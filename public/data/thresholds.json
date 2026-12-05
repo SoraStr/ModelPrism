@@ -134,6 +134,38 @@
       "u_reg_clipped": {
         "tau_mid": 0.06153
       }
+    },
+    "S2_cross_provider_6v6": {
+      "hybrid": {
+        "tau_mid": 0.441,
+        "tau_drift": 0.507,
+        "eer": 0.0574,
+        "auc": 0.9864
+      }
+    },
+    "S2_cross_provider_3v3": {
+      "hybrid": {
+        "tau_mid": 0.519,
+        "tau_drift": 0.597,
+        "eer": 0.1259,
+        "auc": 0.9503
+      }
+    },
+    "S2_cross_provider_10x6": {
+      "hybrid": {
+        "tau_mid": 0.455,
+        "tau_drift": 0.523,
+        "eer": 0.1648,
+        "auc": 0.946
+      }
+    },
+    "S2_cross_provider_10x3": {
+      "hybrid": {
+        "tau_mid": 0.5,
+        "tau_drift": 0.575,
+        "eer": 0.2148,
+        "auc": 0.902
+      }
     }
   },
   "distributions": {

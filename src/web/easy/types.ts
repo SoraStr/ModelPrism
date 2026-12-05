@@ -1,4 +1,4 @@
-import type { ApiProtocol, ProbePreset, TransportMode } from "../../core/types.js";
+import type { ApiProtocol, CompareMode, ProbePreset, TransportMode } from "../../core/types.js";
 import type { AuditResultPayload, CompareResultPayload } from "../types.js";
 
 export type EasyScenario = "third_party_relay" | "official_cloud" | "compare_two";
@@ -59,6 +59,7 @@ export type EasyModelStatus =
   | "mismatch_confirmed"
   | "mismatch_unattributed"
   | "blind_completed"
+  | "insufficient_data"
   | "failed";
 
 export interface EasyModelOutcome {
@@ -75,6 +76,7 @@ export interface EasyModelOutcome {
 
 export interface EasyCompareOutcome {
   plan: EasyComparePlan;
+  compareMode?: CompareMode;
   standardResult?: CompareResultPayload;
   stealthResult?: CompareResultPayload;
   error?: string;
@@ -141,5 +143,6 @@ export interface EasyInjectedCompare {
   endpointA: EasyCompareEndpointInput;
   endpointB: EasyCompareEndpointInput;
   preset: ProbePreset;
+  compareMode?: CompareMode;
   transport: TransportMode;
 }

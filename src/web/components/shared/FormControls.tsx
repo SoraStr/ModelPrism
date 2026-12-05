@@ -1,4 +1,5 @@
 import React from "react";
+import { classifyUrlAddressSpace } from "../../../core/collector.js";
 import {
   isForbiddenCustomHeaderName,
   isValidCustomHeaderName,
@@ -6,7 +7,7 @@ import {
   parsePastedHeaders,
   type CustomHeaderRow,
 } from "../../../core/customHeaders.js";
-import type { ApiProtocol, Locale, ProbePreset, TransportMode } from "../../../core/types.js";
+import type { ApiProtocol, CompareMode, Locale, ProbePreset, TransportMode } from "../../../core/types.js";
 import type { WebStrings } from "../../i18n/webI18n.js";
 
 export type ProviderKey = "openai" | "anthropic" | "openrouter" | "deepseek" | "custom";
@@ -124,6 +125,43 @@ export const TransportSwitch: React.FC<TransportSwitchProps> = ({
       onClick={() => onChange("direct")}
     >
       {strings.check.transportDirect}
+    </button>
+  </div>
+);
+
+interface CompareModeSwitchProps {
+  value: CompareMode;
+  onChange: (next: CompareMode) => void;
+  strings: WebStrings;
+  className?: string;
+}
+
+export const CompareModeSwitch: React.FC<CompareModeSwitchProps> = ({
+  value,
+  onChange,
+  strings,
+  className,
+}) => (
+  <div
+    className={`seg${className ? ` ${className}` : ""}`}
+    role="group"
+    aria-label={strings.compare.compareModeLabel}
+  >
+    <button
+      type="button"
+      aria-pressed={value === "same_gateway"}
+      title={strings.compare.compareModeSameGatewayHint}
+      onClick={() => onChange("same_gateway")}
+    >
+      {strings.compare.compareModeSameGateway}
+    </button>
+    <button
+      type="button"
+      aria-pressed={value === "cross_provider"}
+      title={strings.compare.compareModeCrossProviderHint}
+      onClick={() => onChange("cross_provider")}
+    >
+      {strings.compare.compareModeCrossProvider}
     </button>
   </div>
 );
@@ -525,4 +563,76 @@ export const CustomHeadersEditor: React.FC<CustomHeadersEditorProps> = ({
       <p className="hdr-hint">{strings.check.customHeadersHint}</p>
     </div>
   );
+};
+
+interface EndpointHttpHintProps {
+  baseUrl: string;
+  transport: TransportMode;
+  onSwitchTransport: (next: TransportMode) => void;
+  strings: WebStrings;
+}
+
+export const EndpointHttpHint: React.FC<EndpointHttpHintProps> = ({
+  baseUrl,
+  transport,
+  onSwitchTransport,
+  strings,
+}) => {
+  const trimmed = baseUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed.hostname) return null;
+
+  const addrSpace = classifyUrlAddressSpace(parsed);
+  if (addrSpace !== "public" && transport === "relay") {
+    return (
+      <p className="field-warn" role="note">
+        <span>
+          {strings.check.httpLocalNeedsDirect}
+          <button
+            type="button"
+            className="fl-link"
+            onClick={() => onSwitchTransport("direct")}
+          >
+            {strings.check.httpSwitchToDirect}
+          </button>
+        </span>
+      </p>
+    );
+  }
+
+  const isHttpsPage =
+    typeof window === "undefined" || window.location?.protocol === "https:";
+  if (
+    parsed.protocol === "http:" &&
+    addrSpace === "public" &&
+    transport === "direct" &&
+    isHttpsPage
+  ) {
+    return (
+      <p className="field-warn" role="note">
+        <span>
+          {strings.check.httpPublicNeedsRelay}
+          <button
+            type="button"
+            className="fl-link"
+            onClick={() => onSwitchTransport("relay")}
+          >
+            {strings.check.httpSwitchToRelay}
+          </button>
+        </span>
+      </p>
+    );
+  }
+
+  if (parsed.protocol === "http:" && addrSpace === "public") {
+    return <p className="hdr-hint">{strings.check.httpPlaintextNote}</p>;
+  }
+
+  return null;
 };

@@ -1,12 +1,14 @@
 import React, { useMemo, useRef, useState } from "react";
 import type { CustomHeaderRow } from "../../core/customHeaders.js";
 import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
-import type { ApiProtocol, Locale, TransportMode } from "../../core/types.js";
+import type { ApiProtocol, CompareMode, Locale, TransportMode } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import { Select } from "./Select.js";
 import {
   ApiKeyInput,
+  CompareModeSwitch,
   CustomHeadersEditor,
+  EndpointHttpHint,
   OFFICIAL_PROVIDER_KEYS,
   PROVIDER_PRESETS,
   ProviderPresetChips,
@@ -421,6 +423,12 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
           </button>
         </div>
       </div>
+      <EndpointHttpHint
+        baseUrl={baseUrl}
+        transport={transport}
+        onSwitchTransport={onTransportChange}
+        strings={strings}
+      />
 
       {fetchError && (
         <div className="notice-bar is-warn" role="status" style={{ marginTop: 14 }}>
@@ -659,6 +667,8 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
 interface Step3CompareProps {
   transport: TransportMode;
   onTransportChange: (next: TransportMode) => void;
+  compareMode: CompareMode;
+  onCompareModeChange: (next: CompareMode) => void;
   endpointA: EasyCompareEndpointInput;
   endpointB: EasyCompareEndpointInput;
   onChangeEndpointA: (next: EasyCompareEndpointInput) => void;
@@ -684,6 +694,8 @@ interface Step3CompareProps {
 export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
   transport,
   onTransportChange,
+  compareMode,
+  onCompareModeChange,
   endpointA,
   endpointB,
   onChangeEndpointA,
@@ -767,6 +779,12 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
       {params.needUrl && !params.ep.baseUrl.trim() && (
         <p className="field-err">{strings.easy.compareNeedUrl}</p>
       )}
+      <EndpointHttpHint
+        baseUrl={params.ep.baseUrl}
+        transport={transport}
+        onSwitchTransport={onTransportChange}
+        strings={strings}
+      />
 
       <label className="easy-label" htmlFor={`easy-cmp-key-${params.idPrefix}`}>
         {strings.check.apiKeyLabel}
@@ -855,6 +873,14 @@ export const EasyStep3CompareCard: React.FC<Step3CompareProps> = ({
           <TransportSwitch
             value={transport}
             onChange={onTransportChange}
+            strings={strings}
+          />
+        </div>
+        <div>
+          <span className="easy-label">{strings.compare.compareModeLabel}</span>
+          <CompareModeSwitch
+            value={compareMode}
+            onChange={onCompareModeChange}
             strings={strings}
           />
         </div>

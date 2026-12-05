@@ -7,6 +7,7 @@ import {
 import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
 import type {
   ApiProtocol,
+  CompareMode,
   CrossSignatureCheckResult,
   Locale,
   ProbePreset,
@@ -36,7 +37,9 @@ import {
 import {
   ApiKeyInput,
   CloseIcon,
+  CompareModeSwitch,
   CustomHeadersEditor,
+  EndpointHttpHint,
   PROVIDER_PRESETS,
   PresetModeGrid,
   ProviderPresetChips,
@@ -135,6 +138,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   });
 
   const [preset, setPreset] = useState<ProbePreset>("quick");
+  const [compareMode, setCompareMode] = useState<CompareMode>("same_gateway");
   const [running, setRunning] = useState(false);
   const [samplesA, setSamplesA] = useState<ProbeSample[]>([]);
   const [samplesB, setSamplesB] = useState<ProbeSample[]>([]);
@@ -207,6 +211,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       modelInvalid: false,
     });
     setPreset(injectedCompare.preset);
+    setCompareMode(injectedCompare.compareMode ?? injectedCompare.payload.report.compareMode ?? "same_gateway");
     onTransportChange(injectedCompare.transport);
     setComparedLabels({
       a: injectedCompare.endpointA.model,
@@ -226,10 +231,16 @@ export const CompareView: React.FC<CompareViewProps> = ({
     let cancelled = false;
     (async () => {
       try {
+        const stats = result.report.samplingStats;
         const { report: nextReport } = await reanalyzeCompare({
           kind: "compare",
           samplesA: result.samplesA,
           samplesB: result.samplesB,
+          compareMode: result.report.compareMode ?? compareMode,
+          plannedCallsA: stats?.plannedCallsA,
+          failedCallsA: stats?.failedCallsA,
+          plannedCallsB: stats?.plannedCallsB,
+          failedCallsB: stats?.failedCallsB,
           locale,
         });
         if (!cancelled) {
@@ -319,6 +330,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             extraHeaders: rowsToExtraHeaders(sideB.customHeaders),
           },
           preset,
+          compareMode,
           locale,
           concurrency,
           transport,
@@ -424,6 +436,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
               urlInvalid: ok ? false : s.urlInvalid,
             }));
           }}
+        />
+        <EndpointHttpHint
+          baseUrl={state.baseUrl}
+          transport={transport}
+          onSwitchTransport={onTransportChange}
+          strings={strings}
         />
 
         <label className="fl" htmlFor={`${prefix}-key`}>
@@ -564,12 +582,29 @@ export const CompareView: React.FC<CompareViewProps> = ({
     const rep = result.report;
     const metric = rep.thresholdMetric ?? "u_reg_clipped";
     const dVal =
-      metric === "u_reg_clipped" && rep.metrics.u_reg_clipped != null
-        ? rep.metrics.u_reg_clipped
-        : rep.metrics.energy_reg;
-    const validA = result.samplesA.filter((s) => s.parsed?.status === "valid").length;
-    const validB = result.samplesB.filter((s) => s.parsed?.status === "valid").length;
-    return [
+      metric === "hybrid"
+        ? rep.metrics.hybrid
+        : metric === "u_reg_clipped" && rep.metrics.u_reg_clipped != null
+          ? rep.metrics.u_reg_clipped
+          : rep.metrics.energy_reg;
+    const stats = rep.samplingStats;
+    const validA =
+      stats?.validResponsesA ?? result.samplesA.filter((s) => s.parsed?.status === "valid").length;
+    const validB =
+      stats?.validResponsesB ?? result.samplesB.filter((s) => s.parsed?.status === "valid").length;
+    const respA = stats?.completedResponsesA ?? result.samplesA.length;
+    const respB = stats?.completedResponsesB ?? result.samplesB.length;
+    const planA = stats?.plannedCallsA ?? respA;
+    const planB = stats?.plannedCallsB ?? respB;
+    const out: FactEntry[] = [
+      {
+        label: strings.compare.compareModeLabel,
+        plain: true,
+        value:
+          (rep.compareMode ?? compareMode) === "cross_provider"
+            ? strings.compare.compareModeCrossProvider
+            : strings.compare.compareModeSameGateway,
+      },
       { label: locale === "zh-CN" ? "统计量" : "Statistic", value: metric },
       { label: "d", value: dVal.toFixed(4) },
       { label: "τ", value: rep.thresholdTauMid.toFixed(4) },
@@ -577,10 +612,17 @@ export const CompareView: React.FC<CompareViewProps> = ({
         label: locale === "zh-CN" ? "置换 p" : "Perm p",
         value: rep.permutationPValue != null ? rep.permutationPValue.toFixed(3) : "—",
       },
-      { label: "A", value: `${validA}/${result.samplesA.length}` },
-      { label: "B", value: `${validB}/${result.samplesB.length}` },
+      { label: "A", value: `${validA}/${respA}/${planA}` },
+      { label: "B", value: `${validB}/${respB}/${planB}` },
     ];
-  }, [result, locale]);
+    if (stats) {
+      out.push({
+        label: locale === "zh-CN" ? "达标共同题" : "Qualified Shared",
+        value: `${stats.qualifiedSharedCells}/${stats.sharedCells}`,
+      });
+    }
+    return out;
+  }, [result, locale, compareMode, strings]);
 
   const handleExportCompareJson = () => {
     if (!result) return;
@@ -696,6 +738,18 @@ export const CompareView: React.FC<CompareViewProps> = ({
               {strings.compare.samplingTitle}
             </h3>
 
+            <div className="fl">
+              <span>{strings.compare.compareModeLabel}</span>
+            </div>
+            <CompareModeSwitch
+              value={compareMode}
+              onChange={setCompareMode}
+              strings={strings}
+            />
+
+            <div className="fl">
+              <span>{strings.check.modeLabel}</span>
+            </div>
             <PresetModeGrid
               name="cmp-preset"
               value={preset}

@@ -22,6 +22,42 @@ import type {
   TransportMode,
 } from "./types.js";
 
+export function isClaudeFamilyModel(model: string): boolean {
+  return /(?:^|[^a-z])claude(?:[^a-z]|$)/i.test(model.trim());
+}
+
+/**
+ * Returns true when `protocol` is `"auto"` (or empty), the model belongs to the Claude family,
+ * and `baseUrl` does not already pin an explicit endpoint path/provider — meaning auto mode
+ * should try Anthropic Messages (`/messages`) first and fall back to OpenAI Chat Completions
+ * (`/chat/completions`) if the relay does not support Anthropic Messages.
+ */
+export function shouldAutoFallbackAnthropicToChat(
+  protocol: ApiProtocol | string | undefined,
+  baseUrl = "",
+  model = ""
+): boolean {
+  const raw = (protocol ?? "auto").trim().toLowerCase().replace(/_/g, "-");
+  if (raw !== "auto" && raw !== "") return false;
+  const urlLower = baseUrl.trim().toLowerCase().replace(/\/+$/, "");
+  const modelLower = model.trim().toLowerCase();
+  if (!urlLower || !isClaudeFamilyModel(modelLower)) return false;
+  if (
+    urlLower.includes("/ai/run") ||
+    modelLower.startsWith("@cf/") ||
+    urlLower.includes("/responses") ||
+    urlLower.includes("/chat/completions") ||
+    urlLower.includes("/ai/v1") ||
+    urlLower.includes("api.anthropic.com") ||
+    urlLower.endsWith("/messages") ||
+    /\/openai$/i.test(urlLower) ||
+    urlLower.includes("/compatible-mode")
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function normalizeProtocol(
   protocol: ApiProtocol | string | undefined,
   baseUrl = "",
@@ -29,8 +65,8 @@ export function normalizeProtocol(
 ): NormalizedProtocol {
   const raw = (protocol ?? "auto").trim().toLowerCase().replace(/_/g, "-");
   if (raw === "auto" || raw === "") {
-    const urlLower = baseUrl.toLowerCase();
-    const modelLower = model.toLowerCase();
+    const urlLower = baseUrl.trim().toLowerCase().replace(/\/+$/, "");
+    const modelLower = model.trim().toLowerCase();
     if (urlLower.includes("/ai/run") || modelLower.startsWith("@cf/")) {
       return "cloudflare";
     }
@@ -46,8 +82,14 @@ export function normalizeProtocol(
     if (
       urlLower.includes("api.anthropic.com") ||
       urlLower.endsWith("/messages") ||
-      (baseUrl.trim() === "" && modelLower.startsWith("claude-") && !modelLower.includes("/"))
+      (baseUrl.trim() === "" && isClaudeFamilyModel(modelLower))
     ) {
+      return "anthropic-messages";
+    }
+    if (/\/openai$/i.test(urlLower) || urlLower.includes("/compatible-mode")) {
+      return "openai-chat";
+    }
+    if (isClaudeFamilyModel(modelLower)) {
       return "anthropic-messages";
     }
     return "openai-chat";
@@ -1217,8 +1259,13 @@ async function callModelEndpoint(
           !outerSignal?.aborted &&
           !timeoutController.signal.aborted
         ) {
-          const hint =
-            addrSpace !== "public"
+          const isMixedPublicHttp =
+            window.location?.protocol === "https:" &&
+            targetUrlObj.protocol === "http:" &&
+            addrSpace === "public";
+          const hint = isMixedPublicHttp
+            ? "Browser Direct cannot reach a public HTTP endpoint from an HTTPS page (browser Mixed Content restriction) — switch transport to Edge Relay."
+            : addrSpace !== "public"
               ? "Browser Direct connection to local/LAN endpoint failed — ensure your local server is running, allows CORS (`Access-Control-Allow-Origin`), and Local Network Access permission is granted in browser site settings."
               : "Browser Direct fetch was blocked (likely CORS restriction on target API) — switch transport to Stateless Edge Relay.";
           throw new Error(hint);
@@ -1281,11 +1328,18 @@ async function callModelEndpoint(
 export async function collectProbes(options: CollectOptions): Promise<CollectResult> {
   const battery = options.promptsBattery ?? (await loadPrompts());
   const preset = options.preset ?? "quick";
-  const protocol = normalizeProtocol(
+  const initialProtocol = normalizeProtocol(
     options.target.protocol,
     options.target.baseUrl,
     options.target.model
   );
+  const canFallbackToOpenAiChat = shouldAutoFallbackAnthropicToChat(
+    options.target.protocol,
+    options.target.baseUrl,
+    options.target.model
+  );
+  let activeProtocol: NormalizedProtocol = initialProtocol;
+  let protocolFallbackFrom: NormalizedProtocol | undefined;
 
   const jobs = buildProbeJobs(battery, {
     preset,
@@ -1295,7 +1349,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
     repsT0: options.repsT0,
     repStart: options.repStart,
     seed: options.seed,
-    targetId: `${protocol}:${options.target.model}`,
+    targetId: `${activeProtocol}:${options.target.model}`,
   });
 
   const concurrency = Math.min(64, Math.max(1, Math.floor(options.concurrency ?? 6)));
@@ -1321,14 +1375,296 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
 
   const canAdaptReasoning =
     options.target.reasoningMode == null || options.target.reasoningMode === "disabled";
-  const adaptive = {
+  const makeAdaptiveState = () => ({
     minimalReasoning: false,
     omitReasoning: options.target.reasoningMode === "auto",
     omitTemperature: false,
     maxTokensOverride: options.target.maxTokens ?? (null as number | null),
     useMaxCompletionTokens: false,
     useAdaptiveThinking: false,
+  });
+  let adaptive = makeAdaptiveState();
+
+  const rewriteJobTrialKeys = (fromProto: NormalizedProtocol, toProto: NormalizedProtocol) => {
+    const oldPrefix = `${fromProto}:${options.target.model}|`;
+    const newPrefix = `${toProto}:${options.target.model}|`;
+    for (const j of jobs) {
+      if (j.trialKey.startsWith(oldPrefix)) {
+        j.trialKey = newPrefix + j.trialKey.slice(oldPrefix.length);
+      }
+    }
   };
+
+  const executeJob = async (
+    job: (typeof jobs)[number],
+    proto: NormalizedProtocol,
+    mode: { isAnthropicHandshake: boolean }
+  ): Promise<{ completed: boolean; aborted: boolean; lastErr: unknown }> => {
+    let lastErr: unknown = null;
+    let completed = false;
+    let adaptedAttempts = 0;
+    const attemptLimit = mode.isAnthropicHandshake ? Math.min(maxRetries, 2) : maxRetries;
+
+    for (let attempt = 1; attempt <= attemptLimit; attempt++) {
+      if (options.signal?.aborted) {
+        return { completed: false, aborted: true, lastErr };
+      }
+      const sentFlags = {
+        minimalReasoning: adaptive.minimalReasoning,
+        omitReasoning: adaptive.omitReasoning,
+        omitTemperature: adaptive.omitTemperature,
+        maxTokensOverride: adaptive.maxTokensOverride,
+        useMaxCompletionTokens: adaptive.useMaxCompletionTokens,
+        useAdaptiveThinking: adaptive.useAdaptiveThinking,
+      };
+      try {
+        const temp =
+          options.target.temperature != null ? options.target.temperature : job.temperature;
+        const res = await callModelEndpoint(
+          options.target,
+          proto,
+          job.systemPrompt,
+          job.userPrompt,
+          temp,
+          maxTokensDefault,
+          timeoutMs,
+          options.signal,
+          sentFlags,
+          transportConfig
+        );
+        const parsed = parseColorResponse(
+          res.raw_text,
+          job.format,
+          res.explicit_reasoning
+        );
+
+        const hasDetectedThinking =
+          parsed.has_reasoning_trace ||
+          (res.usage.reasoning_tokens ?? 0) > 0 ||
+          Boolean(res.anthropic_telemetry?.has_thinking_block);
+
+        if (
+          adaptedAttempts < 2 &&
+          parsed.status === "empty" &&
+          (res.finish_reason === "length" ||
+            res.finish_reason === "max_tokens" ||
+            res.finish_reason === "max_output_tokens" ||
+            res.finish_reason === "incomplete" ||
+            hasDetectedThinking) &&
+          options.target.maxTokens == null &&
+          (sentFlags.maxTokensOverride ?? maxTokensDefault) < 1024
+        ) {
+          if (canAdaptReasoning) {
+            adaptive.omitReasoning = true;
+          }
+          adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 1024);
+          adaptedAttempts++;
+          attempt--;
+          continue;
+        }
+
+        // During auto-mode Anthropic Messages handshake, reject empty non-Messages JSON envelopes
+        // (e.g. HTTP 200 `{"error": ...}` from OpenAI-only relays) so we cleanly fall back to Chat.
+        if (mode.isAnthropicHandshake) {
+          const hasUsableAnthropicPayload =
+            res.raw_text.trim().length > 0 ||
+            res.explicit_reasoning.trim().length > 0 ||
+            Boolean(res.anthropic_telemetry) ||
+            (res.usage.output_tokens ?? 0) > 0 ||
+            (res.usage.reasoning_tokens ?? 0) > 0;
+          if (!hasUsableAnthropicPayload) {
+            lastErr = new Error(
+              "Anthropic Messages endpoint returned an empty or unrecognized response"
+            );
+            break;
+          }
+        }
+
+        // Proactively raise session max_tokens once hidden thinking is observed so later samples don't truncate at 64 tokens
+        if (
+          hasDetectedThinking &&
+          options.target.maxTokens == null &&
+          (adaptive.maxTokensOverride ?? maxTokensDefault) < 512
+        ) {
+          adaptive.maxTokensOverride = 512;
+        }
+
+        const sample: ProbeSample = {
+          trial_key: job.trialKey,
+          timestamp_utc: new Date().toISOString(),
+          target_id: `${proto}:${options.target.model}`,
+          protocol: proto,
+          claimed_model: options.target.model,
+          reported_model: res.reported_model,
+          provider: res.provider,
+          task_id: job.taskId,
+          condition: job.condition,
+          format: job.format,
+          lang: job.lang,
+          temperature: temp,
+          temperature_sent: res.temperature_sent,
+          rep: job.rep,
+          parity: job.parity,
+          latency_ms: res.latency_ms,
+          response_id: res.response_id,
+          finish_reason: res.finish_reason,
+          usage: res.usage,
+          ...(res.anthropic_telemetry ? { anthropic_telemetry: res.anthropic_telemetry } : {}),
+          raw_text: res.raw_text,
+          explicit_reasoning: res.explicit_reasoning,
+          parsed,
+        };
+
+        samples.push(sample);
+        if (parsed.status === "valid") validCount++;
+        else invalidCount++;
+
+        const inTok = res.usage.input_tokens ?? 55;
+        const outTok = res.usage.output_tokens ?? 8;
+        inputTokens += inTok;
+        outputTokens += outTok;
+        reasoningTokens += res.usage.reasoning_tokens ?? 0;
+
+        const progress: CollectorProgress = {
+          completed: validCount + invalidCount + failedCount,
+          total: jobs.length,
+          valid: validCount,
+          invalid: invalidCount,
+          failed: failedCount,
+          latestSample: sample,
+          elapsedMs: Math.round(performance.now() - tStart),
+          estimatedInputTokens: inputTokens,
+          estimatedOutputTokens: outputTokens,
+        };
+        options.onSample?.(sample, progress);
+        completed = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (options.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+          return { completed: false, aborted: true, lastErr };
+        }
+        if (
+          !sentFlags.useMaxCompletionTokens &&
+          proto === "openai-chat" &&
+          adaptedAttempts < 3 &&
+          err instanceof HttpStatusError &&
+          err.status === 400 &&
+          /max_completion_tokens|unsupported.*max_tokens/i.test(err.message)
+        ) {
+          adaptive.useMaxCompletionTokens = true;
+          adaptedAttempts++;
+          attempt--;
+          continue;
+        }
+        if (
+          !sentFlags.omitTemperature &&
+          adaptedAttempts < 3 &&
+          err instanceof HttpStatusError &&
+          err.status === 400 &&
+          /temperature/i.test(err.message)
+        ) {
+          adaptive.omitTemperature = true;
+          adaptedAttempts++;
+          attempt--;
+          continue;
+        }
+        if (
+          !sentFlags.useAdaptiveThinking &&
+          proto === "anthropic-messages" &&
+          adaptedAttempts < 3 &&
+          err instanceof HttpStatusError &&
+          err.status === 400 &&
+          /requires adaptive thinking|budget_tokens.*not supported|use thinking\.type=adaptive/i.test(
+            err.message
+          )
+        ) {
+          adaptive.useAdaptiveThinking = true;
+          if (options.target.maxTokens == null) {
+            adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 512);
+          }
+          adaptedAttempts++;
+          attempt--;
+          continue;
+        }
+        if (
+          canAdaptReasoning &&
+          !sentFlags.omitReasoning &&
+          adaptedAttempts < 3 &&
+          err instanceof HttpStatusError &&
+          err.status === 400 &&
+          /reason|think/i.test(err.message)
+        ) {
+          if (
+            options.target.baseUrl.includes("openrouter.ai") &&
+            !sentFlags.minimalReasoning &&
+            !adaptive.omitReasoning
+          ) {
+            adaptive.minimalReasoning = true;
+            if (options.target.maxTokens == null) {
+              adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 512);
+            }
+          } else {
+            adaptive.omitReasoning = true;
+            if (options.target.maxTokens == null) {
+              adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 1024);
+            }
+          }
+          adaptedAttempts++;
+          attempt--;
+          continue;
+        }
+        // During the Anthropic handshake probe, only retry a stray 429 once; all other errors
+        // (404/401/403/405/422/500/502/CORS/non-JSON) immediately fall back to Chat Completions.
+        const shouldRetry = mode.isAnthropicHandshake
+          ? attempt < attemptLimit && err instanceof HttpStatusError && err.status === 429
+          : attempt < attemptLimit && isRetryableError(err);
+        if (shouldRetry) {
+          const backoff = Math.pow(1.5, attempt) * 250 + Math.random() * 150;
+          try {
+            await sleepWithAbort(backoff, options.signal);
+          } catch {
+            return { completed: false, aborted: true, lastErr };
+          }
+        } else {
+          break;
+        }
+      }
+    }
+
+    return { completed, aborted: Boolean(options.signal?.aborted), lastErr };
+  };
+
+  const reportFailure = (job: (typeof jobs)[number], lastErr: unknown) => {
+    failedCount++;
+    const rawErr =
+      lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "Unknown collector error"));
+    const scrubbedMsg = redactSecrets(rawErr.message, targetSecrets);
+    const errObj = scrubbedMsg === rawErr.message ? rawErr : new Error(scrubbedMsg);
+    options.onError?.(errObj, job.trialKey);
+  };
+
+  // Single-flight handshake on Job 0 when auto mode tries Anthropic Messages for a Claude-family
+  // model on a generic URL, so we never mix protocols or waste parallel calls on unsupported relays.
+  if (canFallbackToOpenAiChat && jobs.length > 0 && !options.signal?.aborted) {
+    const firstJob = jobs[0];
+    nextIdx = 1;
+    const handshake = await executeJob(firstJob, "anthropic-messages", {
+      isAnthropicHandshake: true,
+    });
+    if (!handshake.completed && !handshake.aborted && !options.signal?.aborted) {
+      protocolFallbackFrom = "anthropic-messages";
+      activeProtocol = "openai-chat";
+      adaptive = makeAdaptiveState();
+      rewriteJobTrialKeys("anthropic-messages", "openai-chat");
+      const fallbackAttempt = await executeJob(firstJob, "openai-chat", {
+        isAnthropicHandshake: false,
+      });
+      if (!fallbackAttempt.completed && !fallbackAttempt.aborted && !options.signal?.aborted) {
+        reportFailure(firstJob, fallbackAttempt.lastErr);
+      }
+    }
+  }
 
   const runWorker = async () => {
     while (true) {
@@ -1336,231 +1672,24 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
       const idx = nextIdx++;
       if (idx >= jobs.length) return;
       const job = jobs[idx];
-
-      let lastErr: unknown = null;
-      let completed = false;
-      let adaptedAttempts = 0;
-
-      for (let attempt = 1; attempt <= maxRetries; attempt++) {
-        if (options.signal?.aborted) return;
-        const sentFlags = {
-          minimalReasoning: adaptive.minimalReasoning,
-          omitReasoning: adaptive.omitReasoning,
-          omitTemperature: adaptive.omitTemperature,
-          maxTokensOverride: adaptive.maxTokensOverride,
-          useMaxCompletionTokens: adaptive.useMaxCompletionTokens,
-          useAdaptiveThinking: adaptive.useAdaptiveThinking,
-        };
-        try {
-          const temp =
-            options.target.temperature != null ? options.target.temperature : job.temperature;
-          const res = await callModelEndpoint(
-            options.target,
-            protocol,
-            job.systemPrompt,
-            job.userPrompt,
-            temp,
-            maxTokensDefault,
-            timeoutMs,
-            options.signal,
-            sentFlags,
-            transportConfig
-          );
-          const parsed = parseColorResponse(
-            res.raw_text,
-            job.format,
-            res.explicit_reasoning
-          );
-
-          const hasDetectedThinking =
-            parsed.has_reasoning_trace ||
-            (res.usage.reasoning_tokens ?? 0) > 0 ||
-            Boolean(res.anthropic_telemetry?.has_thinking_block);
-
-          if (
-            adaptedAttempts < 2 &&
-            parsed.status === "empty" &&
-            (res.finish_reason === "length" ||
-              res.finish_reason === "max_tokens" ||
-              res.finish_reason === "max_output_tokens" ||
-              res.finish_reason === "incomplete" ||
-              hasDetectedThinking) &&
-            options.target.maxTokens == null &&
-            (sentFlags.maxTokensOverride ?? maxTokensDefault) < 1024
-          ) {
-            if (canAdaptReasoning) {
-              adaptive.omitReasoning = true;
-            }
-            adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 1024);
-            adaptedAttempts++;
-            attempt--;
-            continue;
-          }
-
-          // Proactively raise session max_tokens once hidden thinking is observed so later samples don't truncate at 64 tokens
-          if (
-            hasDetectedThinking &&
-            options.target.maxTokens == null &&
-            (adaptive.maxTokensOverride ?? maxTokensDefault) < 512
-          ) {
-            adaptive.maxTokensOverride = 512;
-          }
-
-          const sample: ProbeSample = {
-            trial_key: job.trialKey,
-            timestamp_utc: new Date().toISOString(),
-            target_id: `${protocol}:${options.target.model}`,
-            protocol,
-            claimed_model: options.target.model,
-            reported_model: res.reported_model,
-            provider: res.provider,
-            task_id: job.taskId,
-            condition: job.condition,
-            format: job.format,
-            lang: job.lang,
-            temperature: temp,
-            temperature_sent: res.temperature_sent,
-            rep: job.rep,
-            parity: job.parity,
-            latency_ms: res.latency_ms,
-            response_id: res.response_id,
-            finish_reason: res.finish_reason,
-            usage: res.usage,
-            ...(res.anthropic_telemetry ? { anthropic_telemetry: res.anthropic_telemetry } : {}),
-            raw_text: res.raw_text,
-            explicit_reasoning: res.explicit_reasoning,
-            parsed,
-          };
-
-          samples.push(sample);
-          if (parsed.status === "valid") validCount++;
-          else invalidCount++;
-
-          const inTok = res.usage.input_tokens ?? 55;
-          const outTok = res.usage.output_tokens ?? 8;
-          inputTokens += inTok;
-          outputTokens += outTok;
-          reasoningTokens += res.usage.reasoning_tokens ?? 0;
-
-          const progress: CollectorProgress = {
-            completed: validCount + invalidCount + failedCount,
-            total: jobs.length,
-            valid: validCount,
-            invalid: invalidCount,
-            failed: failedCount,
-            latestSample: sample,
-            elapsedMs: Math.round(performance.now() - tStart),
-            estimatedInputTokens: inputTokens,
-            estimatedOutputTokens: outputTokens,
-          };
-          options.onSample?.(sample, progress);
-          completed = true;
-          break;
-        } catch (err) {
-          lastErr = err;
-          if (options.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
-            return;
-          }
-          if (
-            !sentFlags.useMaxCompletionTokens &&
-            protocol === "openai-chat" &&
-            adaptedAttempts < 3 &&
-            err instanceof HttpStatusError &&
-            err.status === 400 &&
-            /max_completion_tokens|unsupported.*max_tokens/i.test(err.message)
-          ) {
-            adaptive.useMaxCompletionTokens = true;
-            adaptedAttempts++;
-            attempt--;
-            continue;
-          }
-          if (
-            !sentFlags.omitTemperature &&
-            adaptedAttempts < 3 &&
-            err instanceof HttpStatusError &&
-            err.status === 400 &&
-            /temperature/i.test(err.message)
-          ) {
-            adaptive.omitTemperature = true;
-            adaptedAttempts++;
-            attempt--;
-            continue;
-          }
-          if (
-            !sentFlags.useAdaptiveThinking &&
-            protocol === "anthropic-messages" &&
-            adaptedAttempts < 3 &&
-            err instanceof HttpStatusError &&
-            err.status === 400 &&
-            /requires adaptive thinking|budget_tokens.*not supported|use thinking\.type=adaptive/i.test(
-              err.message
-            )
-          ) {
-            adaptive.useAdaptiveThinking = true;
-            if (options.target.maxTokens == null) {
-              adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 512);
-            }
-            adaptedAttempts++;
-            attempt--;
-            continue;
-          }
-          if (
-            canAdaptReasoning &&
-            !sentFlags.omitReasoning &&
-            adaptedAttempts < 3 &&
-            err instanceof HttpStatusError &&
-            err.status === 400 &&
-            /reason|think/i.test(err.message)
-          ) {
-            if (
-              options.target.baseUrl.includes("openrouter.ai") &&
-              !sentFlags.minimalReasoning &&
-              !adaptive.omitReasoning
-            ) {
-              adaptive.minimalReasoning = true;
-              if (options.target.maxTokens == null) {
-                adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 512);
-              }
-            } else {
-              adaptive.omitReasoning = true;
-              if (options.target.maxTokens == null) {
-                adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 1024);
-              }
-            }
-            adaptedAttempts++;
-            attempt--;
-            continue;
-          }
-          if (attempt < maxRetries && isRetryableError(err)) {
-            const backoff = Math.pow(1.5, attempt) * 250 + Math.random() * 150;
-            try {
-              await sleepWithAbort(backoff, options.signal);
-            } catch {
-              return;
-            }
-          } else {
-            break;
-          }
-        }
-      }
-
-      if (!completed && !options.signal?.aborted) {
-        failedCount++;
-        const rawErr =
-          lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "Unknown collector error"));
-        const scrubbedMsg = redactSecrets(rawErr.message, targetSecrets);
-        const errObj = scrubbedMsg === rawErr.message ? rawErr : new Error(scrubbedMsg);
-        options.onError?.(errObj, job.trialKey);
+      const outcome = await executeJob(job, activeProtocol, { isAnthropicHandshake: false });
+      if (outcome.aborted || options.signal?.aborted) return;
+      if (!outcome.completed) {
+        reportFailure(job, outcome.lastErr);
       }
     }
   };
 
-  const workerCount = Math.min(concurrency, Math.max(1, jobs.length));
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  const remainingJobs = Math.max(0, jobs.length - nextIdx);
+  const workerCount = Math.min(concurrency, remainingJobs);
+  if (workerCount > 0 && !options.signal?.aborted) {
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  }
 
   return {
     samples,
-    protocolUsed: protocol,
+    protocolUsed: activeProtocol,
+    ...(protocolFallbackFrom ? { protocolFallbackFrom } : {}),
     totalCalls: jobs.length,
     validCount,
     invalidCount,
@@ -1665,13 +1794,40 @@ async function sendAnthropicMessagesRaw(
       body = typeof relayParsed.body === "string" ? relayParsed.body : "";
     } else {
       headers["anthropic-dangerous-direct-browser-access"] = "true";
-      const resp = await fetchImpl(targetUrlObj.toString(), {
+      const directInit: RequestInit & { targetAddressSpace?: "local" | "loopback" } = {
         method: "POST",
         headers,
         body: serializedBody,
         redirect: "follow",
         signal: timeoutController.signal,
-      });
+      };
+      if (
+        typeof window !== "undefined" &&
+        window.location?.protocol === "https:" &&
+        targetUrlObj.protocol === "http:" &&
+        (addrSpace === "loopback" || addrSpace === "local")
+      ) {
+        directInit.targetAddressSpace = addrSpace;
+      }
+      let resp: Response;
+      try {
+        resp = await fetchImpl(targetUrlObj.toString(), directInit);
+      } catch (fetchErr) {
+        if (
+          typeof window !== "undefined" &&
+          fetchErr instanceof TypeError &&
+          !options.signal?.aborted &&
+          !timeoutController.signal.aborted &&
+          window.location?.protocol === "https:" &&
+          targetUrlObj.protocol === "http:" &&
+          addrSpace === "public"
+        ) {
+          throw new Error(
+            "Browser Direct cannot reach a public HTTP endpoint from an HTTPS page (browser Mixed Content restriction) — switch transport to Edge Relay."
+          );
+        }
+        throw fetchErr;
+      }
       status = resp.status;
       ok = resp.ok;
       body = await readBoundedResponseText(resp, MAX_UPSTREAM_RESPONSE_BYTES);

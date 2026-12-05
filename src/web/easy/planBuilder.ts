@@ -40,6 +40,8 @@ export function estimatePresetCalls(preset: ProbePreset): number {
     case "quick":
     case "stage2":
       return 30;
+    case "stage2_confirm":
+      return 60;
     case "stealth":
     case "stealth_stage2":
       return 32;
@@ -133,17 +135,21 @@ export function buildEasyAuditPlan(params: {
 
 export function buildEasyComparePlan(params: {
   suspicions: readonly EasyCompareSuspicion[];
+  compareMode?: import("../../core/types.js").CompareMode;
 }): EasyComparePlan {
   const hasStealth = params.suspicions.includes("stealth_evasion");
   const hasDrift = params.suspicions.includes("silent_drift");
   const hasWeights = params.suspicions.includes("different_weights");
+  const isCrossProvider = params.compareMode === "cross_provider";
 
   let rounds: ProbePreset[];
   if (hasStealth && (hasDrift || hasWeights)) {
-    rounds = ["quick", "stealth"];
+    rounds = isCrossProvider ? ["standard", "stealth"] : ["quick", "stealth"];
   } else if (hasStealth) {
     rounds = ["stealth"];
-  } else if (hasDrift) {
+  } else if (hasDrift || isCrossProvider) {
+    // Cross-provider comparisons need >=20 prompts (Standard 60/side) to avoid the high
+    // error rates seen on 30-call single-language quick screening.
     rounds = ["standard"];
   } else {
     rounds = ["quick"];
@@ -162,8 +168,8 @@ function formatAbgRejectionReason(report: VerificationReport, locale: Locale): s
   const zh = locale === "zh-CN";
   if (gate && gate.reason === "excess_dispersion" && gate.excessDispersion !== null) {
     return zh
-      ? `回答分散度偏高（Δ=${gate.excessDispersion.toFixed(3)} > 0.080），疑似混用多个渠道。`
-      : `Reply dispersion is elevated (Δ=${gate.excessDispersion.toFixed(3)} > 0.080), suggesting mixed upstream channels.`;
+      ? `观测到回答分散度偏高（Δ=${gate.excessDispersion.toFixed(3)} > 0.080），可能存在多供应商路由或混合渠道。`
+      : `Observed elevated reply dispersion (Δ=${gate.excessDispersion.toFixed(3)} > 0.080), which may reflect multi-provider routing or mixed channels.`;
   }
   const cutoff = gate?.modeCutoff ?? 74;
   return zh
@@ -205,15 +211,37 @@ export function synthesizeModelOutcome(params: {
 
   const stdRep = standardResult?.report;
   const stlRep = stealthResult?.report;
-  const hasInjection = [...(stdRep?.anomalies ?? []), ...(stlRep?.anomalies ?? [])].some(
+  const stdInsufficient = Boolean(stdRep?.insufficientData);
+  const stlInsufficient = Boolean(stlRep?.insufficientData);
+  if (
+    (stdRep && !stlRep && stdInsufficient) ||
+    (!stdRep && stlRep && stlInsufficient) ||
+    (stdRep && stlRep && stdInsufficient && stlInsufficient)
+  ) {
+    const activeRep = stdRep ?? stlRep!;
+    return {
+      requestModelId: plan.requestModelId,
+      plan,
+      status: "insufficient_data",
+      headline: activeRep.headline,
+      explanation: activeRep.summary,
+      standardResult,
+      stealthResult,
+      ...(jointResult ? { jointResult } : {}),
+    };
+  }
+
+  const usableStdRep = stdInsufficient ? undefined : stdRep;
+  const usableStlRep = stlInsufficient ? undefined : stlRep;
+  const hasInjection = [...(usableStdRep?.anomalies ?? []), ...(usableStlRep?.anomalies ?? [])].some(
     (a) => a.code === "injected_system_prompt"
   );
 
-  if (plan.blindOnly || stdRep?.verdict === "unknown") {
+  if (plan.blindOnly || usableStdRep?.verdict === "unknown") {
     const activeRep =
-      !hasInjection && jointResult?.report
+      !hasInjection && jointResult?.report && !jointResult.report.insufficientData
         ? jointResult.report
-        : stlRep ?? stdRep!;
+        : usableStlRep ?? usableStdRep!;
     const top = activeRep.topCandidate;
     const passed = !activeRep.attributionGate || activeRep.attributionGate.passed;
     const explanation = top && passed
@@ -233,15 +261,15 @@ export function synthesizeModelOutcome(params: {
     };
   }
 
-  if (stdRep && stlRep) {
-    if (stdRep.verdict === "match" && stlRep.verdict === "match") {
+  if (usableStdRep && usableStlRep) {
+    if (usableStdRep.verdict === "match" && usableStlRep.verdict === "match") {
       return {
         requestModelId: plan.requestModelId,
         plan,
         status: "verified_match",
         headline: zh
-          ? `验证一致（常规 ${stdRep.matchScore} 分，伪装 ${stlRep.matchScore} 分）`
-          : `Verified Match (Standard ${stdRep.matchScore}, Stealth ${stlRep.matchScore})`,
+          ? `验证一致（常规 ${usableStdRep.matchScore} 分，伪装 ${usableStlRep.matchScore} 分）`
+          : `Verified Match (Standard ${usableStdRep.matchScore}, Stealth ${usableStlRep.matchScore})`,
         explanation: zh
           ? "常规测试与伪装测试均与参考样本一致，未发现替换。"
           : "Both Standard and Stealth tests align with the reference.",
@@ -251,36 +279,39 @@ export function synthesizeModelOutcome(params: {
       };
     }
 
-    if (stdRep.verdict !== "match" && stlRep.verdict === "match") {
+    if (usableStdRep.verdict !== "match" && usableStlRep.verdict === "match") {
       return {
         requestModelId: plan.requestModelId,
         plan,
         status: "base_match_with_prompt_offset",
         headline: zh
-          ? `底座一致（伪装 ${stlRep.matchScore} 分）`
-          : `Base Model Verified via Stealth (${stlRep.matchScore}/100)`,
+          ? `底座一致（伪装 ${usableStlRep.matchScore} 分）`
+          : `Base Model Verified via Stealth (${usableStlRep.matchScore}/100)`,
         explanation: hasInjection
           ? zh
-            ? `伪装测试确认底层模型与 ${stlRep.claimedModelResolved?.modelId ?? plan.requestModelId} 一致；常规测试偏移（${stdRep.matchScore} 分）主要源自接口悄悄加了系统提示词。`
-            : `Stealth tests match ${stlRep.claimedModelResolved?.modelId ?? plan.requestModelId}. The Standard shift (${stdRep.matchScore}/100) reflects a hidden system prompt added by the relay.`
+            ? `伪装测试确认底层模型与 ${usableStlRep.claimedModelResolved?.modelId ?? plan.requestModelId} 一致；常规测试偏移（${usableStdRep.matchScore} 分）主要源自接口悄悄加了系统提示词。`
+            : `Stealth tests match ${usableStlRep.claimedModelResolved?.modelId ?? plan.requestModelId}. The Standard shift (${usableStdRep.matchScore}/100) reflects a hidden system prompt added by the relay.`
           : zh
-            ? `伪装测试与参考样本一致，但常规测试有偏移（${stdRep.matchScore} 分），可能是额外系统提示词或参数差异所致。`
-            : `Stealth tests match the reference while Standard shifted (${stdRep.matchScore}/100), likely due to a hidden system prompt.`,
+            ? `伪装测试与参考样本一致，但常规测试有偏移（${usableStdRep.matchScore} 分），可能是额外系统提示词或参数差异所致。`
+            : `Stealth tests match the reference while Standard shifted (${usableStdRep.matchScore}/100), likely due to a hidden system prompt.`,
         standardResult,
         stealthResult,
         ...(jointResult ? { jointResult } : {}),
       };
     }
 
-    if (stdRep.verdict === "match" && (stlRep.verdict === "mismatch" || stlRep.verdict === "suspicious")) {
+    if (
+      usableStdRep.verdict === "match" &&
+      (usableStlRep.verdict === "mismatch" || usableStlRep.verdict === "suspicious")
+    ) {
       return {
         requestModelId: plan.requestModelId,
         plan,
         status: "suspected_anti_probe",
         headline: zh ? "疑似针对常规测试做了特殊路由" : "Suspected Anti-Probe Routing",
         explanation: zh
-          ? `常规测试表现一致（${stdRep.matchScore} 分），换用伪装测试后明显偏离（${stlRep.matchScore} 分）。`
-          : `Standard tests matched (${stdRep.matchScore}/100) while Stealth tests diverged (${stlRep.matchScore}/100).`,
+          ? `常规测试表现一致（${usableStdRep.matchScore} 分），换用伪装测试后明显偏离（${usableStlRep.matchScore} 分）。`
+          : `Standard tests matched (${usableStdRep.matchScore}/100) while Stealth tests diverged (${usableStlRep.matchScore}/100).`,
         standardResult,
         stealthResult,
         ...(jointResult ? { jointResult } : {}),
@@ -289,11 +320,11 @@ export function synthesizeModelOutcome(params: {
   }
 
   const primaryRep =
-    !hasInjection && jointResult?.report
+    !hasInjection && jointResult?.report && !jointResult.report.insufficientData
       ? jointResult.report
       : hasInjection
-        ? stlRep ?? stdRep!
-        : stdRep ?? stlRep!;
+        ? usableStlRep ?? usableStdRep!
+        : usableStdRep ?? usableStlRep!;
   if (primaryRep.verdict === "match" || primaryRep.sameModelVariant) {
     return {
       requestModelId: plan.requestModelId,
@@ -392,16 +423,28 @@ export function evaluateSuspicionChecklist(params: {
     for (const rawId of suspicions) {
       const id = rawId as EasyCompareSuspicion;
       if (id === "different_weights") {
-        const active = cmpStl ?? cmpStd;
-        const status: SuspicionCheckStatus = !active
+        const active =
+          cmpStl && cmpStl.verdict !== "insufficient_data"
+            ? cmpStl
+            : cmpStd && cmpStd.verdict !== "insufficient_data"
+              ? cmpStd
+              : cmpStl ?? cmpStd;
+        const isInsufficient = !active || active.verdict === "insufficient_data";
+        const isLowBudgetCross = Boolean(active?.lowBudgetScreening);
+        const status: SuspicionCheckStatus = isInsufficient
           ? running
             ? "clear"
-            : "note"
+            : "inconclusive"
           : active.verdict === "different_model"
-            ? "confirmed"
+            ? isLowBudgetCross
+              ? "signal"
+              : "confirmed"
             : active.verdict === "drifted"
               ? "signal"
               : "clear";
+        const lowBudgetNote = zh
+          ? "注：本次跨供应商对照仅覆盖不超过 12 组共同题目（低预算初筛），误判风险较高，请改用标准或深度模式复核后再下结论。"
+          : "Note: this cross-provider run covered <=12 shared prompts (low-budget screening); re-run Standard (60+/side) or Deep (120/side) before concluding.";
         checklist.push({
           id,
           title: zh ? "底层模型一致性" : "Underlying Model Match",
@@ -411,8 +454,9 @@ export function evaluateSuspicionChecklist(params: {
             : zh
               ? "尚未取得有效对比结果。"
               : "Comparison result unavailable.",
-          note:
-            status === "clear"
+          note: isLowBudgetCross
+            ? lowBudgetNote
+            : status === "clear"
               ? zh
                 ? "注：已自动区分思考与普通模式，但无法精确分辨同一模型调低思考预算档位的差异。"
                 : "Note: Automatically distinguishes thinking vs. standard mode, but not fine-grained reasoning_effort tiers on the same model."
@@ -420,10 +464,30 @@ export function evaluateSuspicionChecklist(params: {
           affectedModels: [],
         });
       } else if (id === "silent_drift") {
-        const active = cmpStd ?? cmpStl;
-        const drifted = active?.verdict === "drifted" || active?.anomalies.some((a) => a.code === "cross_gateway_surface_drift");
-        const diff = active?.verdict === "different_model";
-        const status: SuspicionCheckStatus = diff ? "confirmed" : drifted ? "signal" : "clear";
+        const active =
+          cmpStd && cmpStd.verdict !== "insufficient_data"
+            ? cmpStd
+            : cmpStl && cmpStl.verdict !== "insufficient_data"
+              ? cmpStl
+              : cmpStd ?? cmpStl;
+        const isInsufficient = !active || active.verdict === "insufficient_data";
+        const isLowBudgetCross = Boolean(active?.lowBudgetScreening);
+        const drifted =
+          !isInsufficient &&
+          (active.verdict === "drifted" ||
+            active.anomalies.some((a) => a.code === "cross_gateway_surface_drift"));
+        const diff = !isInsufficient && active.verdict === "different_model";
+        const status: SuspicionCheckStatus = isInsufficient
+          ? running
+            ? "clear"
+            : "inconclusive"
+          : diff
+            ? isLowBudgetCross
+              ? "signal"
+              : "confirmed"
+            : drifted
+              ? "signal"
+              : "clear";
         checklist.push({
           id,
           title: zh ? "版本变化或线路偏差" : "Version or Route Shift",
@@ -433,36 +497,53 @@ export function evaluateSuspicionChecklist(params: {
             : zh
               ? "尚未取得有效对比结果。"
               : "Comparison result unavailable.",
+          note: isLowBudgetCross
+            ? zh
+              ? "注：跨供应商低预算初筛误判风险较高，建议升级至标准或深度模式确认。"
+              : "Note: low-budget cross-provider screening carries higher error rates; confirm with Standard or Deep mode."
+            : undefined,
           affectedModels: [],
         });
       } else if (id === "stealth_evasion") {
+        const anyInsufficient =
+          cmpStd?.verdict === "insufficient_data" || cmpStl?.verdict === "insufficient_data";
         const hasInj = allCmpAnom.some((a) => a.code === "injected_system_prompt");
         const hasTokenMutation = allCmpAnom.some((a) => a.code === "input_token_variance");
-        const divergent = cmpStd && cmpStl && cmpStd.verdict !== cmpStl.verdict;
-        const status: SuspicionCheckStatus = divergent
-          ? "confirmed"
-          : hasInj || hasTokenMutation
-            ? "signal"
-            : "clear";
+        const divergent =
+          !anyInsufficient && Boolean(cmpStd && cmpStl && cmpStd.verdict !== cmpStl.verdict);
+        const status: SuspicionCheckStatus = anyInsufficient
+          ? running
+            ? "clear"
+            : "inconclusive"
+          : divergent
+            ? "confirmed"
+            : hasInj || hasTokenMutation
+              ? "signal"
+              : "clear";
         checklist.push({
           id,
           title: zh ? "系统提示词与伪装交叉核对" : "System Prompt & Stealth Check",
           status,
-          summary: divergent
-            ? zh
-              ? `常规对比为「${cmpStd.headline}」，伪装对比为「${cmpStl.headline}」，两侧结果不一致。`
-              : `Standard compare found "${cmpStd.headline}" while Stealth found "${cmpStl.headline}".`
-            : hasInj
+          summary: anyInsufficient
+            ? (cmpStl?.verdict === "insufficient_data" ? cmpStl.summary : cmpStd?.summary) ||
+              (zh
+                ? "有效采样不足，无法判断常规与伪装结果是否一致。"
+                : "Valid samples were insufficient to compare Standard vs. Stealth rounds.")
+            : divergent && cmpStd && cmpStl
               ? zh
-                ? "检测到一侧悄悄加了系统提示词，伪装对比已尽量排除其干扰。"
-                : "Hidden system prompt detected on one side; Stealth comparison minimized its effect."
-              : hasTokenMutation
+                ? `常规对比为「${cmpStd.headline}」，伪装对比为「${cmpStl.headline}」，两侧结果不一致。`
+                : `Standard compare found "${cmpStd.headline}" while Stealth found "${cmpStl.headline}".`
+              : hasInj
                 ? zh
-                  ? "检测到相同题目的输入 Token 波动，一侧接口每次加的系统提示词不一致。"
-                  : "Input tokens varied across identical prompts, indicating changing system prompts."
-                : zh
-                  ? "常规与伪装对比结果一致，未见明显系统提示词干扰。"
-                  : "No divergence between Standard and Stealth tests.",
+                  ? "观测到一侧存在额外系统提示词特征，伪装对比已尽量排除其干扰。"
+                  : "Observed hidden system prompt traits on one side; Stealth comparison minimized its effect."
+                : hasTokenMutation
+                  ? zh
+                    ? "观测到相同题目的输入 Token 波动，可能存在动态系统提示词或路由变化。"
+                    : "Observed input token variance across identical prompts, suggesting changing system prompts or routing."
+                  : zh
+                    ? "常规与伪装对比结果一致，未见明显系统提示词干扰。"
+                    : "No divergence between Standard and Stealth tests.",
           affectedModels: [],
         });
       }
@@ -515,7 +596,12 @@ export function evaluateSuspicionChecklist(params: {
     };
   }
 
-  const finished = modelOutcomes.filter((m) => m.status !== "failed");
+  const finished = modelOutcomes.filter(
+    (m) => m.status !== "failed" && m.status !== "insufficient_data"
+  );
+  const insufficientCount = modelOutcomes.filter(
+    (m) => m.status === "insufficient_data"
+  ).length;
   const allModelAnomalies = finished.flatMap((m) =>
     collectRoundAnomalies(m).map((anomaly) => ({ modelId: m.requestModelId, anomaly }))
   );
@@ -566,7 +652,7 @@ export function evaluateSuspicionChecklist(params: {
                 : "Checked models align with their reference models.";
       checklist.push({
         id,
-        title: zh ? "模型替换 / 降级" : "Model Swap / Downgrade",
+        title: zh ? "模型一致性 / 替换" : "Model Identity / Substitution",
         status,
         summary,
         note: status !== "confirmed" ? thinkingNote : undefined,
@@ -595,31 +681,39 @@ export function evaluateSuspicionChecklist(params: {
         ])
       );
       const tokenVarModels = Array.from(new Set(tokenVar.map((x) => x.modelId)));
-      const status: SuspicionCheckStatus =
-        mixedTele.length > 0 || dispRejected.length > 0
-          ? "confirmed"
-          : tokenVar.length > 0 || lowCutoffMismatches.length > 0
-            ? "signal"
-            : "clear";
+      const hasAnySignal =
+        mixedTele.length > 0 ||
+        dispRejected.length > 0 ||
+        tokenVar.length > 0 ||
+        lowCutoffMismatches.length > 0;
+      const status: SuspicionCheckStatus = hasAnySignal ? "signal" : "clear";
       const summary =
-        mixedTele.length > 0 || dispRejected.length > 0
+        mixedTele.length > 0 && dispRejected.length > 0
           ? zh
-            ? `在 ${affected.join("、")} 中发现多渠道响应特征或回答分散度过高，高度疑似混用多个渠道。`
-            : `Detected mixed upstream traits or high reply dispersion on ${affected.join(", ")}.`
-          : tokenVar.length > 0
+            ? `在 ${affected.join("、")} 中观测到相同题目出现多种响应标识特征，且颜色分布比参考更分散。可能存在多供应商路由或负载均衡，但不必然代表底层混入了不同模型。`
+            : `Observed multiple response signature formats and wider color dispersion than reference on ${affected.join(", ")}. This may reflect multi-provider routing or load balancing rather than proven mixing of different models.`
+          : mixedTele.length > 0
             ? zh
-              ? `在 ${tokenVarModels.join("、")} 中发现相同题目的输入 Token 波动，可能混接了多个渠道或每次加的系统提示词不一致。`
-              : `Fluctuating input tokens on identical prompts for ${tokenVarModels.join(", ")}, suggesting mixed channels or changing system prompts.`
-            : lowCutoffMismatches.length > 0
+              ? `在 ${affected.join("、")} 中观测到同一次检测出现多种上游响应标识特征。可能存在多供应商路由或渠道负载均衡，尚不能据此确认底层混入不同模型。`
+              : `Observed multiple upstream response signature formats within one run on ${affected.join(", ")}. This may reflect multi-provider load balancing rather than mixed underlying models.`
+            : dispRejected.length > 0
               ? zh
-                ? `${affected.join("、")} 偏离参考样本且无法锁定单一模型，不排除混用渠道。`
-                : `${affected.join(", ")} diverged without matching any single model.`
-              : zh
-                ? "响应特征与回答稳定性正常，未发现混用渠道迹象。"
-                : "Response traits and consistency look normal; no mixed channels detected.";
+                ? `在 ${affected.join("、")} 中观测到相同题目的颜色分布比参考基线更分散。可能存在多供应商路由、参数波动或混合渠道，尚不能单凭此项确认混入不同模型。`
+                : `Observed wider within-prompt color dispersion than reference on ${affected.join(", ")}. This may reflect multi-provider routing, sampling variance, or mixed pools rather than confirmed model mixing.`
+              : tokenVar.length > 0
+                ? zh
+                  ? `在 ${tokenVarModels.join("、")} 中观测到相同题目的输入 Token 账单上下波动。可能存在动态系统提示词或跨渠道路由。`
+                  : `Observed fluctuating input token counts on identical prompts for ${tokenVarModels.join(", ")}. This may indicate dynamic system prompts or multi-channel routing.`
+                : lowCutoffMismatches.length > 0
+                  ? zh
+                    ? `观测到 ${affected.join("、")} 偏离参考样本且未匹配到单一库内模型。可能是未收录模型、系统提示词偏移或多渠道路由。`
+                    : `Observed divergence on ${affected.join(", ")} without a single close library match. This could reflect an unlisted model, prompt offset, or multi-channel routing.`
+                  : zh
+                    ? "响应特征与回答稳定性正常，未观测到明显的渠道分裂迹象。"
+                    : "Response signatures and consistency look normal; no channel-splitting signals observed.";
       checklist.push({
         id,
-        title: zh ? "疑似混用多个渠道" : "Mixed Channels",
+        title: zh ? "多渠道 / 路由分裂迹象" : "Multi-Channel / Routing Signals",
         status,
         summary,
         affectedModels: affected,
@@ -677,12 +771,12 @@ export function evaluateSuspicionChecklist(params: {
       checklist.push({
         id,
         title: zh ? "固定缓存与重复回答" : "Cached / Repetitive Replies",
-        status: cacheHits.length > 0 ? "confirmed" : "clear",
+        status: cacheHits.length > 0 ? "signal" : "clear",
         summary:
           cacheHits.length > 0
             ? zh
-              ? `在 ${affected.join("、")} 发现疑似缓存或重复回答：${cacheHits[0].anomaly.detail}`
-              : `Suspected caching or repetitive replies on ${affected.join(", ")}: ${cacheHits[0].anomaly.detail}`
+              ? `在 ${affected.join("、")} 观测到重复回答或多样性偏低：${cacheHits[0].anomaly.detail} 可能存在响应缓存或固定采样种子。`
+              : `Observed repetitive replies or low color diversity on ${affected.join(", ")}: ${cacheHits[0].anomaly.detail} This may indicate response caching or locked sampling.`
             : zh
               ? "回答多样性与响应速度正常，未发现固定缓存。"
               : "Reply variety and speed look normal; no caching detected.",
@@ -745,14 +839,22 @@ export function evaluateSuspicionChecklist(params: {
   // An item may only report a verdict when the evidence it needs was actually collected.
   // Without it the honest answer is "inconclusive", never "no anomaly".
   const weightEvidence = finished.filter((m) => m.status !== "blind_completed");
-  const failedCount = modelOutcomes.length - finished.length;
+  const failedCount = modelOutcomes.filter((m) => m.status === "failed").length;
   const noSampleSummary = zh
-    ? failedCount > 0
-      ? `本次 ${failedCount} 个模型全部检测失败，无法判断该项。`
-      : "本次没有取得检测结果，无法判断该项。"
-    : failedCount > 0
-      ? `All ${failedCount} model check(s) failed, so this item cannot be judged.`
-      : "No model results were collected, so this item cannot be judged.";
+    ? insufficientCount > 0 && failedCount === 0
+      ? `本次 ${insufficientCount} 个模型有效采样不足，无法判断该项。`
+      : failedCount > 0 && insufficientCount > 0
+        ? `本次有 ${failedCount} 个模型检测失败、${insufficientCount} 个模型有效采样不足，无法判断该项。`
+        : failedCount > 0
+          ? `本次 ${failedCount} 个模型全部检测失败，无法判断该项。`
+          : "本次没有取得检测结果，无法判断该项。"
+    : insufficientCount > 0 && failedCount === 0
+      ? `Valid color samples were insufficient on ${insufficientCount} model(s), so this item cannot be judged.`
+      : failedCount > 0 && insufficientCount > 0
+        ? `${failedCount} model check(s) failed and ${insufficientCount} had insufficient valid samples, so this item cannot be judged.`
+        : failedCount > 0
+          ? `All ${failedCount} model check(s) failed, so this item cannot be judged.`
+          : "No model results were collected, so this item cannot be judged.";
   const blindOnlySummary = zh
     ? "所选模型均未收录于模型库，无法比对底层模型，仅可查看接口附加现象。"
     : "None of the checked models is in the library, so only endpoint signals are available.";

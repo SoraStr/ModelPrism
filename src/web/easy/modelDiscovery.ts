@@ -1,6 +1,7 @@
 import {
   assertSafeEndpointUrl,
   autoBindClaimedModel,
+  classifyUrlAddressSpace,
   collectHeaderSecrets,
   redactSecrets,
   sanitizeExtraHeaders,
@@ -296,14 +297,41 @@ export async function discoverEndpointModels(
         status = relayData?.status ?? relayResp.status;
         bodyText = relayData?.body ?? "";
       } else {
-        const directResp = await fetchImpl(targetUrl, {
+        const parsedTarget = new URL(targetUrl);
+        const addrSpace = classifyUrlAddressSpace(parsedTarget);
+        const directInit: RequestInit & { targetAddressSpace?: "local" | "loopback" } = {
           method: "GET",
           headers: forwardHeaders,
           signal: options.signal,
-        });
-        ok = directResp.ok;
-        status = directResp.status;
-        bodyText = await directResp.text();
+        };
+        if (
+          typeof window !== "undefined" &&
+          window.location?.protocol === "https:" &&
+          parsedTarget.protocol === "http:" &&
+          (addrSpace === "loopback" || addrSpace === "local")
+        ) {
+          directInit.targetAddressSpace = addrSpace;
+        }
+        try {
+          const directResp = await fetchImpl(targetUrl, directInit);
+          ok = directResp.ok;
+          status = directResp.status;
+          bodyText = await directResp.text();
+        } catch (fetchErr) {
+          if (
+            typeof window !== "undefined" &&
+            fetchErr instanceof TypeError &&
+            !options.signal?.aborted &&
+            window.location?.protocol === "https:" &&
+            parsedTarget.protocol === "http:" &&
+            addrSpace === "public"
+          ) {
+            throw new Error(
+              "Browser Direct cannot reach a public HTTP endpoint from an HTTPS page (browser Mixed Content restriction) — switch transport to Edge Relay."
+            );
+          }
+          throw fetchErr;
+        }
       }
 
       if (!ok) {

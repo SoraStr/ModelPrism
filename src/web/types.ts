@@ -57,6 +57,8 @@ export type PointCloudMap = Record<string, [number, number, number][]>;
 export interface AuditResultPayload {
   report: VerificationReport;
   samples: ProbeSample[];
+  /** Preserved Stage-1 samples when Stage 2 ran as an independent confirmation batch. */
+  stage1Samples?: ProbeSample[];
   referencePointsByCell: PointCloudMap;
   queryPointsByCell: PointCloudMap;
   cellDistancesByCell?: Record<string, number>;

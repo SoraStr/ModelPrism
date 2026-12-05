@@ -22,6 +22,7 @@ import {
   resolveStage2Preset,
   samplesToReferenceModel,
   sanitizeExtraHeaders,
+  shouldAutoFallbackAnthropicToChat,
   summarizeReferenceCell,
   type ModelBinding,
   VALID_PROBE_PRESETS,
@@ -32,6 +33,7 @@ import type {
   ApiProtocol,
   CollectorProgress,
   CollectorTarget,
+  CompareMode,
   CompareReport,
   CrossSignatureCheckResult,
   Locale,
@@ -386,7 +388,17 @@ function resolveBrowserTarget(
     const normalizedProto = normalizeProtocol(protocolRaw, baseUrl, model);
     const fullUrl = buildEndpointUrl(baseUrl, normalizedProto, model, accountId ?? "");
     // Direct browser mode supports loopback/LAN (Local Network Access); Relay mode requires public targets
-    assertSafeEndpointUrl(fullUrl, { allowLoopback: transport === "direct" });
+    assertSafeEndpointUrl(fullUrl, {
+      allowLoopback: transport === "direct",
+      allowPrivateNetwork: transport === "direct",
+    });
+    if (shouldAutoFallbackAnthropicToChat(protocolRaw, baseUrl, model)) {
+      const fallbackUrl = buildEndpointUrl(baseUrl, "openai-chat", model, accountId ?? "");
+      assertSafeEndpointUrl(fallbackUrl, {
+        allowLoopback: transport === "direct",
+        allowPrivateNetwork: transport === "direct",
+      });
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Invalid target endpoint configuration";
     throw new Error(redactSecrets(msg, [apiKey, accountId, ...collectHeaderSecrets(extraHeaders)]));
@@ -444,6 +456,21 @@ export async function getThresholds(): Promise<ThresholdsData> {
   return loadThresholds();
 }
 
+function assertSufficientBaselineModel(refModel: ReferenceModel): void {
+  const allCells = [
+    ...Object.values(refModel.cells ?? {}),
+    ...Object.values(refModel.implicitCells ?? {}),
+  ];
+  const validCellCount = allCells.filter((c) => c.rgb.length > 0).length;
+  const qualifiedCellCount = allCells.filter((c) => c.rgb.length >= 2).length;
+  const totalValidSamples = allCells.reduce((sum, c) => sum + c.rgb.length, 0);
+  if (validCellCount < 4 || qualifiedCellCount < 3 || totalValidSamples < 8) {
+    throw new Error(
+      `Enrollment failed: collected only ${validCellCount} valid prompt group(s), ${qualifiedCellCount} with >= 2 repeats, and ${totalValidSamples} valid color(s) (need at least 4 groups, 3 groups with >= 2 repeats, and 8 valid colors). Baseline not saved.`
+    );
+  }
+}
+
 export async function saveBaseline(
   payload:
     | { model: ReferenceModel }
@@ -476,6 +503,7 @@ export async function saveBaseline(
       aliases: payload.meta.aliases,
       isCustom: true,
     });
+    assertSufficientBaselineModel(toSave);
   } else {
     throw new Error("Request must provide `{ model }` or `{ samples, meta }`");
   }
@@ -617,6 +645,10 @@ export async function runAuditStream(
     locale: Locale;
     concurrency?: number;
     previousSamples?: ProbeSample[];
+    previousPlannedCalls?: number;
+    previousFailedCalls?: number;
+    /** "independent" scores only the fresh Stage-2 batch (paper protocol); "append" merges onto Stage-1 samples. */
+    stage2Mode?: "independent" | "append";
     transport?: TransportMode;
     foldSystemIntoUser?: boolean;
     extraHeaders?: Record<string, string>;
@@ -625,19 +657,45 @@ export async function runAuditStream(
   signal?: AbortSignal
 ): Promise<void> {
   const transport: TransportMode = body.transport ?? "relay";
-  const target = resolveBrowserTarget(body, transport);
-  const model = target.model;
+  const resolvedTarget = resolveBrowserTarget(body, transport);
+  const model = resolvedTarget.model;
   const previousSamples = body.previousSamples ?? [];
-  const isStage2 = body.preset === "stage2" || previousSamples.length > 0;
+  // Keep Stage 2 consistent with the protocol resolved during Stage 1 when protocol is "auto"
+  const prevSampleProto = previousSamples[0]?.protocol;
+  const validLockedProtos = new Set([
+    "openai-chat",
+    "openai-responses",
+    "anthropic-messages",
+    "cloudflare",
+    "cloudflare-gateway",
+  ]);
+  const target: CollectorTarget =
+    (resolvedTarget.protocol ?? "auto") === "auto" &&
+    previousSamples.length > 0 &&
+    previousSamples[0]?.claimed_model === model &&
+    typeof prevSampleProto === "string" &&
+    validLockedProtos.has(prevSampleProto)
+      ? { ...resolvedTarget, protocol: prevSampleProto as ApiProtocol }
+      : resolvedTarget;
   const requestedPreset = (body.preset ?? "").trim();
   if (requestedPreset && !isValidProbePreset(requestedPreset)) {
     throw new Error(
       `Invalid preset "${requestedPreset}". Expected one of: ${VALID_PROBE_PRESETS.join(", ")}.`
     );
   }
+  const isStage2Preset =
+    requestedPreset === "stage2" ||
+    requestedPreset === "stage2_confirm" ||
+    requestedPreset === "stealth_stage2" ||
+    requestedPreset === "standard_stage2" ||
+    requestedPreset === "deep_stage2";
+  const isStage2 = isStage2Preset || previousSamples.length > 0;
+  const effectiveStage2Mode: "independent" | "append" | undefined = isStage2
+    ? body.stage2Mode ?? (requestedPreset === "stage2_confirm" ? "independent" : "append")
+    : undefined;
   const preset: ProbePreset =
     isStage2 && (!requestedPreset || requestedPreset === "stage2")
-      ? resolveStage2Preset(undefined, previousSamples)
+      ? resolveStage2Preset(undefined, previousSamples, effectiveStage2Mode ?? "append")
       : ((requestedPreset || "quick") as ProbePreset);
   const rawRefModelId = (body.refModelId ?? "").trim();
   const rawClaimedBinding = body.claimedBinding;
@@ -665,7 +723,8 @@ export async function runAuditStream(
   callbacks.onStart?.({
     claimedModel: initialClaimedModel,
     total: jobCount,
-    totalSamples: previousSamples.length + jobCount,
+    totalSamples:
+      effectiveStage2Mode === "independent" ? jobCount : previousSamples.length + jobCount,
   });
 
   let firstError: Error | null = null;
@@ -702,7 +761,17 @@ export async function runAuditStream(
     await yieldToBrowser();
     if (signal?.aborted) return;
 
-    const allSamples = mergeSampleLists(previousSamples, collectRes.samples);
+    const isIndependentStage2 = effectiveStage2Mode === "independent";
+    const scoredSamples = isIndependentStage2
+      ? collectRes.samples
+      : mergeSampleLists(previousSamples, collectRes.samples);
+    const plannedCalls = isIndependentStage2
+      ? collectRes.totalCalls
+      : (body.previousPlannedCalls ?? previousSamples.length) + collectRes.totalCalls;
+    const failedCalls = isIndependentStage2
+      ? collectRes.failedCount
+      : (body.previousFailedCalls ?? 0) + collectRes.failedCount;
+
     const [{ library }, thresholds] = await Promise.all([
       getMergedBrowserLibrary(),
       loadThresholds(),
@@ -721,27 +790,28 @@ export async function runAuditStream(
     const report = await verifyEndpoint({
       claimedModel: effectiveClaimedModel,
       modelBinding,
-      samples: allSamples,
+      samples: scoredSamples,
+      plannedCalls,
+      failedCalls,
+      ...(effectiveStage2Mode ? { stage2Mode: effectiveStage2Mode } : {}),
       locale: body.locale,
       library,
       thresholds,
-      stage:
-        previousSamples.length > 0 ||
-        preset === "stage2" ||
-        preset === "stealth_stage2" ||
-        preset === "standard_stage2" ||
-        preset === "deep_stage2"
-          ? "stage2"
-          : "auto",
+      stage: isStage2 ? "stage2" : "auto",
     });
 
-    const clouds = buildVerificationPointClouds(report, allSamples, library);
+    const clouds = buildVerificationPointClouds(report, scoredSamples, library);
     const usageSummary =
-      previousSamples.length > 0 ? computeUsageSummary(allSamples) : collectRes.usageSummary;
+      !isIndependentStage2 && previousSamples.length > 0
+        ? computeUsageSummary(scoredSamples)
+        : collectRes.usageSummary;
 
     callbacks.onResult?.({
       report,
-      samples: allSamples,
+      samples: scoredSamples,
+      ...(isIndependentStage2 && previousSamples.length > 0
+        ? { stage1Samples: previousSamples }
+        : {}),
       ...clouds,
       usageSummary,
     });
@@ -777,6 +847,7 @@ export async function runCompareStream(
       extraHeaders?: Record<string, string>;
     };
     preset: ProbePreset;
+    compareMode?: CompareMode;
     locale: Locale;
     concurrency?: number;
     transport?: TransportMode;
@@ -874,6 +945,11 @@ export async function runCompareStream(
     const report = await compareEndpoints({
       samplesA: resA.samples,
       samplesB: resB.samples,
+      compareMode: body.compareMode ?? "same_gateway",
+      plannedCallsA: resA.totalCalls,
+      failedCallsA: resA.failedCount,
+      plannedCallsB: resB.totalCalls,
+      failedCallsB: resB.failedCount,
       locale: body.locale,
       thresholds,
     });
@@ -1006,12 +1082,10 @@ export async function runEnrollStream(
       isCustom: true,
     });
 
-    const validCellCount =
-      Object.keys(refModel.cells).length + Object.keys(refModel.implicitCells ?? {}).length;
-    if (validCellCount < 2) {
-      callbacks.onError?.(
-        `Enrollment failed: only ${validCellCount} valid probe cell(s) collected (need at least 2). Baseline not saved.`
-      );
+    try {
+      assertSufficientBaselineModel(refModel);
+    } catch (err) {
+      callbacks.onError?.(err instanceof Error ? err.message : String(err));
       return;
     }
 
@@ -1042,6 +1116,9 @@ export async function reanalyzeVerify(body: {
   refModelId?: string;
   claimedBinding?: "auto" | "manual";
   stageUsed?: "stage1" | "stage2" | "custom";
+  stage2Mode?: "independent" | "append";
+  plannedCalls?: number;
+  failedCalls?: number;
   locale: Locale;
 }): Promise<{ report: VerificationReport }> {
   const refModelId = (body.refModelId ?? "").trim();
@@ -1072,6 +1149,9 @@ export async function reanalyzeVerify(body: {
     claimedModel,
     ...(modelBinding ? { modelBinding } : {}),
     samples: body.samples,
+    ...(body.plannedCalls != null ? { plannedCalls: body.plannedCalls } : {}),
+    ...(body.failedCalls != null ? { failedCalls: body.failedCalls } : {}),
+    ...(body.stage2Mode ? { stage2Mode: body.stage2Mode } : {}),
     locale: body.locale,
     library,
     thresholds,
@@ -1084,12 +1164,22 @@ export async function reanalyzeCompare(body: {
   kind: "compare";
   samplesA: readonly ProbeSample[];
   samplesB: readonly ProbeSample[];
+  compareMode?: CompareMode;
+  plannedCallsA?: number;
+  failedCallsA?: number;
+  plannedCallsB?: number;
+  failedCallsB?: number;
   locale: Locale;
 }): Promise<{ report: CompareReport }> {
   const thresholds = await loadThresholds();
   const report = await compareEndpoints({
     samplesA: body.samplesA,
     samplesB: body.samplesB,
+    compareMode: body.compareMode ?? "same_gateway",
+    ...(body.plannedCallsA != null ? { plannedCallsA: body.plannedCallsA } : {}),
+    ...(body.failedCallsA != null ? { failedCallsA: body.failedCallsA } : {}),
+    ...(body.plannedCallsB != null ? { plannedCallsB: body.plannedCallsB } : {}),
+    ...(body.failedCallsB != null ? { failedCallsB: body.failedCallsB } : {}),
     locale: body.locale,
     thresholds,
   });

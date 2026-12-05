@@ -1,11 +1,14 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classifyUrlAddressSpace, redactSecrets } from "../src/core/collector.js";
+import { compareEndpoints, verifyEndpoint } from "../src/core/verdict.js";
 import {
   extraHeadersToRows,
   parsePastedHeaders,
   rowsToExtraHeaders,
 } from "../src/core/customHeaders.js";
-import { loadReferenceLibrary } from "../src/core/library.js";
+import { loadReferenceLibrary, samplesToReferenceModel } from "../src/core/library.js";
 import {
   autoBindClaimedModel,
   isDeepSeekV41FlashVariant,
@@ -33,6 +36,7 @@ import {
   setCustomProbeFetch,
 } from "../src/web/api.js";
 import type { AuditResultPayload, CompareResultPayload } from "../src/web/types.js";
+import { discoverEndpointModels } from "../src/web/easy/modelDiscovery.js";
 import workerDefault from "../worker/index.js";
 import {
   assertPublicOutboundUrl,
@@ -40,6 +44,11 @@ import {
   isTrustedSameOrigin,
   resetFallbackRateLimiterForTests,
 } from "../worker/probeHandler.js";
+import {
+  executeSocketHttpRequest,
+  needsSocketHttpTransport,
+  type TcpSocketConnectFn,
+} from "../worker/socketHttp.js";
 
 const ORIGIN = "https://hueprint.example.com";
 
@@ -502,12 +511,15 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         },
       }
     );
+    expect(downgradePayload!.report.sameFamilySubstitution).toBe(true);
     expect(downgradePayload!.report.sameFamilyDowngrade).toBe(true);
+    expect(downgradePayload!.report.recommendStage2).toBe(true);
     expect(downgradePayload!.report.attributionConfirmed).toBe(true);
     expect(downgradePayload!.report.attributionGate?.mode).toBe("quick");
     expect(downgradePayload!.report.attributionGate?.passed).toBe(true);
     expect(downgradePayload!.report.attributionGate?.reason).toBe("mode_cutoff");
     expect(downgradePayload!.report.headline).toContain("Likely substituted with same-family");
+    expect(downgradePayload!.report.headline).toContain(downgradePayload!.report.claimedModelResolved!.modelId);
     expect(downgradePayload!.report.headline).not.toContain("downgraded");
 
     // Injected system prompt & bimodal upstream telemetry detection in web engine
@@ -1132,5 +1144,581 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
       {}
     );
     expect(crlfRes.status).toBe(400);
+  });
+
+  it("supports public HTTP endpoints (domains, raw IPs, custom ports) via socket HTTP/1.1 and local HTTP discovery", async () => {
+    // 1. URL validation & socket-transport routing heuristics
+    expect(assertPublicOutboundUrl("http://relay.example.com/v1/chat/completions").protocol).toBe("http:");
+    expect(assertPublicOutboundUrl("http://45.67.89.10:3000/v1/chat/completions").port).toBe("3000");
+    expect(
+      assertPublicOutboundUrl("http://[2606:2800:220:1:248:1893:25c8:1946]:8080/v1/models").port
+    ).toBe("8080");
+    expect(() => assertPublicOutboundUrl("http://192.168.1.5:8000/v1/chat/completions")).toThrow();
+    expect(() => assertPublicOutboundUrl("http://45.67.89.10:6379/v1/chat/completions")).toThrow();
+
+    expect(needsSocketHttpTransport(new URL("http://relay.example.com/v1/chat/completions"))).toBe(false);
+    expect(needsSocketHttpTransport(new URL("http://relay.example.com:80/v1/chat/completions"))).toBe(false);
+    expect(needsSocketHttpTransport(new URL("https://relay.example.com:443/v1/chat/completions"))).toBe(false);
+    expect(needsSocketHttpTransport(new URL("http://relay.example.com:8000/v1/chat/completions"))).toBe(true);
+    expect(needsSocketHttpTransport(new URL("https://relay.example.com:8443/v1/chat/completions"))).toBe(true);
+    expect(needsSocketHttpTransport(new URL("http://45.67.89.10/v1/chat/completions"))).toBe(true);
+    expect(needsSocketHttpTransport(new URL("http://45.67.89.10:3000/v1/chat/completions"))).toBe(true);
+
+    // Helper to mock a Cloudflare `cloudflare:sockets` TCP socket
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    const makeMockSocketConnect = (
+      responseFragments: string[],
+      keepOpenAfterLastChunk = false
+    ): {
+      connectFn: TcpSocketConnectFn;
+      calls: Array<{ hostname: string; port: number; secureTransport?: string }>;
+      written: string[];
+      closed: { count: number };
+    } => {
+      const calls: Array<{ hostname: string; port: number; secureTransport?: string }> = [];
+      const written: string[] = [];
+      const closed = { count: 0 };
+
+      const connectFn: TcpSocketConnectFn = (addr, opts) => {
+        calls.push({ hostname: addr.hostname, port: addr.port, secureTransport: opts?.secureTransport });
+        let reqBuf = "";
+        const writable = new WritableStream<Uint8Array>({
+          write(chunk) {
+            reqBuf += dec.decode(chunk, { stream: true });
+          },
+          close() {
+            written.push(reqBuf);
+          },
+        });
+        const readable = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const frag of responseFragments) {
+              controller.enqueue(enc.encode(frag));
+            }
+            if (!keepOpenAfterLastChunk) {
+              controller.close();
+            }
+          },
+        });
+        return {
+          readable,
+          writable,
+          close: async () => {
+            if (reqBuf && written.length < calls.length) written.push(reqBuf);
+            closed.count += 1;
+          },
+        };
+      };
+
+      return { connectFn, calls, written, closed };
+    };
+
+    // 2. Raw IP + custom HTTP port routes through socketConnect, handles 100 Continue + Content-Length
+    const rawIpPayload = '{"id":"cmpl-http-1","choices":[{"message":{"content":"#1D4ED8"}}]}';
+    const rawIpMock = makeMockSocketConnect([
+      "HTTP/1.1 100 Continue\r\n\r\n",
+      `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${enc.encode(rawIpPayload).byteLength}\r\n\r\n`,
+      rawIpPayload,
+    ]);
+    let fetchCalledForRawIp = false;
+    const rawIpRes = await handleWorkerApiRequest(
+      makeRelayPost({
+        url: "http://45.67.89.10:3000/v1/chat/completions",
+        headers: {
+          Authorization: "Bearer sk-raw-ip-secret-9999",
+          "X-Tenant": "t-http",
+        },
+        body: '{"model":"gpt-4o"}',
+      }),
+      {},
+      {
+        socketConnect: rawIpMock.connectFn,
+        upstreamFetch: async () => {
+          fetchCalledForRawIp = true;
+          return new Response("should not be called", { status: 500 });
+        },
+      }
+    );
+    expect(rawIpRes.status).toBe(200);
+    expect(fetchCalledForRawIp).toBe(false);
+    expect(rawIpMock.calls).toEqual([
+      { hostname: "45.67.89.10", port: 3000, secureTransport: "off" },
+    ]);
+    expect(rawIpMock.written[0]).toContain("POST /v1/chat/completions HTTP/1.1\r\n");
+    expect(rawIpMock.written[0]).toContain("Host: 45.67.89.10:3000\r\n");
+    expect(rawIpMock.written[0]).toContain("X-Tenant: t-http\r\n");
+    expect(rawIpMock.closed.count).toBeGreaterThanOrEqual(1);
+    const rawIpJson = (await rawIpRes.json()) as { ok: boolean; status: number; body: string };
+    expect(rawIpJson.ok).toBe(true);
+    expect(rawIpJson.body).toBe(rawIpPayload);
+
+    // 3. Custom-port HTTP /api/models with chunked encoding & keep-alive socket completes cleanly without stall
+    const chunkPart1 = '{"data":[{"id":"gpt-4o"},';
+    const chunkPart2 = '{"id":"claude-sonnet-5"}]}';
+    const chunkedMock = makeMockSocketConnect(
+      [
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n",
+        `${chunkPart1.length.toString(16)}\r\n${chunkPart1}\r\n`,
+        `${chunkPart2.length.toString(16)}\r\n${chunkPart2}\r\n0\r\n\r\n`,
+      ],
+      true
+    );
+    const modelsReq = new Request(`${ORIGIN}/api/models`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        "Sec-Fetch-Site": "same-origin",
+      },
+      body: JSON.stringify({
+        url: "http://relay.example.com:8000/v1/models",
+        headers: { Authorization: "Bearer sk-models-http-1234" },
+      }),
+    });
+    const modelsRes = await handleWorkerApiRequest(modelsReq, {}, { socketConnect: chunkedMock.connectFn });
+    expect(modelsRes.status).toBe(200);
+    const modelsJson = (await modelsRes.json()) as { ok: boolean; status: number; body: string };
+    expect(modelsJson.ok).toBe(true);
+    expect(modelsJson.body).toBe(`${chunkPart1}${chunkPart2}`);
+    expect(chunkedMock.calls[0]).toEqual({
+      hostname: "relay.example.com",
+      port: 8000,
+      secureTransport: "off",
+    });
+
+    // 4. Standard port 80 public HTTP uses upstreamFetch rather than socketConnect
+    let stdHttpUsedFetch = false;
+    const stdMock = makeMockSocketConnect([]);
+    const stdRes = await handleWorkerApiRequest(
+      makeRelayPost({
+        url: "http://relay.example.com/v1/chat/completions",
+        body: '{"model":"gpt-4o"}',
+      }),
+      {},
+      {
+        socketConnect: stdMock.connectFn,
+        upstreamFetch: async (upUrl) => {
+          stdHttpUsedFetch = true;
+          expect(String(upUrl)).toBe("http://relay.example.com/v1/chat/completions");
+          return new Response('{"ok":true}', { status: 200 });
+        },
+      }
+    );
+    expect(stdRes.status).toBe(200);
+    expect(stdHttpUsedFetch).toBe(true);
+    expect(stdMock.calls).toHaveLength(0);
+
+    // 5. Direct executeSocketHttpRequest handles HTTPS custom port (TLS on) and 204 No Content safely
+    const tls204Mock = makeMockSocketConnect(["HTTP/1.1 204 No Content\r\n\r\n"]);
+    const resp204 = await executeSocketHttpRequest(tls204Mock.connectFn, {
+      url: new URL("https://45.67.89.10:8443/v1/ping"),
+      method: "GET",
+      headers: {},
+      maxResponseBytes: 4096,
+    });
+    expect(resp204.status).toBe(204);
+    expect(tls204Mock.calls[0]?.secureTransport).toBe("on");
+
+    // 6. Browser /models discovery sends targetAddressSpace for local HTTP on HTTPS pages,
+    //    and reports clear Mixed Content guidance for public HTTP in Direct mode on HTTPS pages.
+    const libSummary = (await getLibrary()).models;
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      location: { protocol: "https:" },
+    };
+    try {
+      const seenDirectInits: Array<Record<string, unknown>> = [];
+      setCustomProbeFetch(async (_input, init) => {
+        seenDirectInits.push((init ?? {}) as Record<string, unknown>);
+        return new Response(JSON.stringify({ data: [{ id: "gpt-4o" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+
+      const localDiscovery = await discoverEndpointModels({
+        baseUrl: "http://127.0.0.1:11434/v1",
+        transport: "direct",
+        libraryModels: libSummary,
+      });
+      expect(localDiscovery.entries.some((e) => e.id === "gpt-4o")).toBe(true);
+      expect(seenDirectInits[0]?.targetAddressSpace).toBe("loopback");
+
+      setCustomProbeFetch(async () => {
+        throw new TypeError("Failed to fetch");
+      });
+      await expect(
+        discoverEndpointModels({
+          baseUrl: "http://public-relay.example.com:8000/v1",
+          transport: "direct",
+          libraryModels: libSummary,
+        })
+      ).rejects.toThrow(/Mixed Content|Edge Relay/i);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  it("halts at insufficient_data when 28/30 calls fail, supports independent 60-call Stage-2 confirmation, and calibrates S2 cross-provider comparisons", async () => {
+    // 1. Simulate 30 planned quick calls where 28 fail (HTTP 500) and only 2 return valid colors
+    let callCount = 0;
+    setCustomProbeFetch(async () => {
+      callCount += 1;
+      if (callCount <= 2) {
+        return new Response(
+          JSON.stringify({
+            id: `chatcmpl-ok-${callCount}`,
+            model: "gpt-4o",
+            choices: [{ message: { content: callCount === 1 ? "#1D4ED8" : "#F59E0B" }, finish_reason: "stop" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Upstream error", { status: 400 });
+    });
+
+    let sparseRes: AuditResultPayload | null = null;
+    await runAuditStream(
+      {
+        baseUrl: "http://127.0.0.1:11434/v1",
+        model: "gpt-4o",
+        preset: "quick",
+        locale: "zh-CN",
+        concurrency: 6,
+        transport: "direct",
+      },
+      {
+        onResult: (r) => {
+          sparseRes = r;
+        },
+      }
+    );
+    expect(sparseRes).not.toBeNull();
+    expect(sparseRes!.report.verdict).toBe("unknown");
+    expect(sparseRes!.report.insufficientData).toBe(true);
+    expect(sparseRes!.report.recommendStage2).toBe(false);
+    expect(sparseRes!.report.queryStats.plannedCalls).toBe(30);
+    expect(sparseRes!.report.queryStats.failedCalls).toBe(28);
+    expect(sparseRes!.report.queryStats.completedResponses).toBe(2);
+    expect(sparseRes!.report.queryStats.validResponses).toBe(2);
+    expect(sparseRes!.report.queryStats.qualifiedCells).toBe(0);
+    expect(sparseRes!.report.queryStats.validityRate).toBeCloseTo(2 / 30, 5);
+    expect(sparseRes!.report.summary).toContain("计划 30 次中仅 2 次取得有效颜色");
+    expect(sparseRes!.report.summary).toContain("无法核验");
+
+    // 2. Independent 60-call Stage-2 confirmation vs. cheaper 30-call append
+    const gpt4oDetail = await getLibraryDetail("openai/gpt-4o");
+    const swatches = gpt4oDetail.signatureSwatches;
+    let s2CallIdx = 0;
+    setCustomProbeFetch(async (_input, init) => {
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as {
+        messages?: { content?: string }[];
+      };
+      const promptText = (parsedBody.messages ?? []).map((m) => m.content ?? "").join("\n");
+      const wantsRgb = /rgb\(/i.test(promptText) || /R,\s*G,\s*B/i.test(promptText);
+      const hx = swatches[s2CallIdx++ % swatches.length] || "#3B82F6";
+      const r = parseInt(hx.slice(1, 3), 16);
+      const g = parseInt(hx.slice(3, 5), 16);
+      const b = parseInt(hx.slice(5, 7), 16);
+      return new Response(
+        JSON.stringify({
+          id: `s2-${s2CallIdx}`,
+          model: "gpt-4o",
+          choices: [{ message: { content: wantsRgb ? `rgb(${r}, ${g}, ${b})` : hx }, finish_reason: "stop" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    let stage1Res: AuditResultPayload | null = null;
+    await runAuditStream(
+      {
+        baseUrl: "http://127.0.0.1:11434/v1",
+        model: "gpt-4o",
+        preset: "quick",
+        locale: "en-US",
+        concurrency: 6,
+        transport: "direct",
+      },
+      { onResult: (r) => { stage1Res = r; } }
+    );
+    expect(stage1Res!.samples).toHaveLength(30);
+
+    // 2a. Independent confirmation: runs 60 fresh calls (reps 4..9), scores ONLY the 60 fresh calls
+    let indepRes: AuditResultPayload | null = null;
+    await runAuditStream(
+      {
+        baseUrl: "http://127.0.0.1:11434/v1",
+        model: "gpt-4o",
+        preset: "stage2_confirm",
+        stage2Mode: "independent",
+        previousSamples: stage1Res!.samples,
+        locale: "en-US",
+        concurrency: 6,
+        transport: "direct",
+      },
+      { onResult: (r) => { indepRes = r; } }
+    );
+    expect(indepRes).not.toBeNull();
+    expect(indepRes!.samples).toHaveLength(60);
+    expect(indepRes!.samples.every((s) => s.rep >= 4 && s.rep <= 9)).toBe(true);
+    expect(indepRes!.stage1Samples).toHaveLength(30);
+    expect(indepRes!.report.stageUsed).toBe("stage2");
+    expect(indepRes!.report.stage2Mode).toBe("independent");
+    expect(indepRes!.report.thresholdUsed.protocol).toBe("B10_stage2");
+    expect(indepRes!.report.queryStats.plannedCalls).toBe(60);
+
+    // 2b. Cheap append mode: runs 30 extra calls and merges into 60 total samples
+    let appendRes: AuditResultPayload | null = null;
+    await runAuditStream(
+      {
+        baseUrl: "http://127.0.0.1:11434/v1",
+        model: "gpt-4o",
+        preset: "stage2",
+        stage2Mode: "append",
+        previousSamples: stage1Res!.samples,
+        previousPlannedCalls: 30,
+        locale: "en-US",
+        concurrency: 6,
+        transport: "direct",
+      },
+      { onResult: (r) => { appendRes = r; } }
+    );
+    expect(appendRes).not.toBeNull();
+    expect(appendRes!.samples).toHaveLength(60);
+    expect(appendRes!.stage1Samples).toBeUndefined();
+    expect(appendRes!.report.stageUsed).toBe("stage2");
+    expect(appendRes!.report.stage2Mode).toBe("append");
+
+    // 3. S2 18-pair cross-provider regression suite (fixed from HuePrint paper Study S2)
+    const fixturePath = fileURLToPath(
+      new URL("./fixtures/s2-multiprovider.json", import.meta.url)
+    );
+    const s2Data = JSON.parse(readFileSync(fixturePath, "utf8")) as {
+      targets: Record<
+        string,
+        {
+          claimedModel: string;
+          provider: string;
+          rows: Array<[string, "hex" | "rgb_triplet" | "single_word", string, number, string]>;
+        }
+      >;
+    };
+    const samplesByTarget = new Map<string, ProbeSample[]>();
+    for (const [tid, entry] of Object.entries(s2Data.targets)) {
+      samplesByTarget.set(
+        tid,
+        entry.rows.map(([task_id, format, lang, rep, raw_text]) => ({
+          trial_key: `${tid}|${task_id}|${lang}|T1.0|r${rep}`,
+          target_id: tid,
+          claimed_model: entry.claimedModel,
+          provider: entry.provider,
+          task_id,
+          format,
+          lang,
+          temperature: 1.0,
+          rep,
+          raw_text,
+          explicit_reasoning: "",
+          parsed: parseColorResponse(raw_text, format, ""),
+        }))
+      );
+    }
+
+    const targetIds = Array.from(samplesByTarget.keys()).sort();
+    let genuineSame = 0;
+    let genuineDrifted = 0;
+    let genuineDiff = 0;
+    let impostorSame = 0;
+    let impostorDiff = 0;
+    let mistralDeepInfraVsMistralVerdict = "";
+
+    for (let i = 0; i < targetIds.length; i++) {
+      for (let j = i + 1; j < targetIds.length; j++) {
+        const tidA = targetIds[i];
+        const tidB = targetIds[j];
+        const sA = samplesByTarget.get(tidA)!;
+        const sB = samplesByTarget.get(tidB)!;
+        const sameCheckpoint = s2Data.targets[tidA].claimedModel === s2Data.targets[tidB].claimedModel;
+        const rep = await compareEndpoints({
+          samplesA: sA,
+          samplesB: sB,
+          compareMode: "cross_provider",
+          permutations: 0,
+        });
+        expect(rep.compareMode).toBe("cross_provider");
+        expect(rep.thresholdMetric).toBe("hybrid");
+        if (sameCheckpoint) {
+          if (rep.verdict === "same_model") genuineSame++;
+          else if (rep.verdict === "drifted") genuineDrifted++;
+          else if (rep.verdict === "different_model") genuineDiff++;
+          if (
+            tidA === "mp-mistral-s32@deepinfra" &&
+            tidB === "mp-mistral-s32@mistral"
+          ) {
+            mistralDeepInfraVsMistralVerdict = rep.verdict;
+          }
+        } else {
+          if (rep.verdict === "same_model") impostorSame++;
+          else if (rep.verdict === "different_model") impostorDiff++;
+        }
+      }
+    }
+
+    // All 18 genuine cross-provider pairs: 0 false "different_model" accusations (down from 3), >= 12 clean matches
+    expect(genuineSame + genuineDrifted + genuineDiff).toBe(18);
+    expect(genuineDiff).toBe(0);
+    expect(genuineSame).toBeGreaterThanOrEqual(12);
+    expect(mistralDeepInfraVsMistralVerdict).not.toBe("different_model");
+    // All 135 cross-provider impostor pairs: 0 false "same_model" accepts (0% FAR) and high separation
+    expect(impostorSame).toBe(0);
+    expect(impostorDiff).toBeGreaterThanOrEqual(115);
+
+    // 4. Low-budget 30-call quick cross-provider flags lowBudgetScreening; 60-call standard (20x3) clears it with 0% FAR
+    let quickLowBudgetCount = 0;
+    let standardImpostorSame = 0;
+    for (let i = 0; i < targetIds.length; i++) {
+      for (let j = i + 1; j < targetIds.length; j++) {
+        const tidA = targetIds[i];
+        const tidB = targetIds[j];
+        const sameCheckpoint = s2Data.targets[tidA].claimedModel === s2Data.targets[tidB].claimedModel;
+        const sAQuick = samplesByTarget.get(tidA)!.filter((s) => s.lang === "en" && s.rep <= 3);
+        const sBQuick = samplesByTarget.get(tidB)!.filter((s) => s.lang === "en" && s.rep <= 3);
+        const qRep = await compareEndpoints({
+          samplesA: sAQuick,
+          samplesB: sBQuick,
+          compareMode: "cross_provider",
+          permutations: 0,
+        });
+        if (qRep.lowBudgetScreening) quickLowBudgetCount++;
+
+        if (!sameCheckpoint) {
+          const sAStd = samplesByTarget.get(tidA)!.filter((s) => s.rep <= 3);
+          const sBStd = samplesByTarget.get(tidB)!.filter((s) => s.rep <= 3);
+          const stdRep = await compareEndpoints({
+            samplesA: sAStd,
+            samplesB: sBStd,
+            compareMode: "cross_provider",
+            permutations: 0,
+          });
+          expect(stdRep.lowBudgetScreening).toBeUndefined();
+          if (stdRep.verdict === "same_model") standardImpostorSame++;
+        }
+      }
+    }
+    expect(quickLowBudgetCount).toBe(153);
+    expect(standardImpostorSame).toBe(0);
+  });
+
+  it("aligns standard independent Stage-2 thresholds with actual depth, gates sparse references & enrollment, and matches Stage-2 copy", async () => {
+    const gpt4o = await getLibraryDetail("openai/gpt-4o");
+    const lib = await loadReferenceLibrary();
+    const toHex = (rgb: [number, number, number]) =>
+      "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+
+    // Helper building disjoint samples from gpt-4o cells
+    const buildSamples = (langs: string[], repStart: number, repCount: number, mutateAll = false): ProbeSample[] => {
+      const out: ProbeSample[] = [];
+      for (const ck of Object.keys(gpt4o.cells).sort()) {
+        const [taskId, lang] = ck.split("|");
+        if (!langs.includes(lang)) continue;
+        const pts = gpt4o.cells[ck].rgb;
+        const format = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+        for (let i = 0; i < repCount; i++) {
+          const r = repStart + i;
+          const rgb: [number, number, number] = mutateAll ? [250, 10, 200] : pts[(r - 1) % pts.length];
+          const rawText = format === "rgb_triplet" ? `${rgb[0]},${rgb[1]},${rgb[2]}` : toHex(rgb);
+          out.push({
+            trial_key: `test|${ck}|T1.0|r${r}`,
+            task_id: taskId,
+            condition: "semantic_anchor",
+            format,
+            lang,
+            temperature: 1.0,
+            rep: r,
+            raw_text: rawText,
+            explicit_reasoning: "",
+            parsed: parseColorResponse(rawText, format, ""),
+          });
+        }
+      }
+      return out;
+    };
+
+    // 1. Standard independent Stage-2 (20 cells x 3 reps) uses B3v3 (not B6v6), while 20x6 uses B6v6
+    const std20x3 = buildSamples(["en", "zh"], 4, 3);
+    expect(std20x3).toHaveLength(60);
+    const repIndepStd = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: std20x3,
+      plannedCalls: 60,
+      stage: "stage2",
+      stage2Mode: "independent",
+      locale: "zh-CN",
+    });
+    expect(repIndepStd.stageUsed).toBe("stage2");
+    expect(repIndepStd.thresholdUsed.protocol).toBe("B3v3");
+
+    const std20x6 = buildSamples(["en", "zh"], 1, 6);
+    const repAppendStd = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: std20x6,
+      plannedCalls: 120,
+      stage: "stage2",
+      stage2Mode: "append",
+      locale: "zh-CN",
+    });
+    expect(repAppendStd.stageUsed).toBe("stage2");
+    expect(repAppendStd.thresholdUsed.protocol).toBe("B6v6");
+
+    // 2. Quick 30-call Stage-1 mismatch aligns detail copy with Expert Mode (+60 independent re-check, never +30)
+    const quickMismatchSamples = buildSamples(["en"], 1, 3, true);
+    const repQuickMismatch = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: quickMismatchSamples,
+      plannedCalls: 30,
+      stage: "stage1",
+      locale: "zh-CN",
+    });
+    expect(repQuickMismatch.verdict).toBe("mismatch");
+    expect(repQuickMismatch.recommendStage2).toBe(true);
+    expect(repQuickMismatch.recommendedStage2).toEqual({
+      preset: "stage2_confirm",
+      mode: "independent",
+      calls: 60,
+    });
+    expect(repQuickMismatch.summary).toContain("独立复核（+60 题）");
+    expect(repQuickMismatch.summary).not.toContain("+30 题");
+
+    // 3. Sparse 2-cell x 1-rep custom baseline fails enrollment AND cannot trigger mismatch when verified
+    const sparseTwoSamples = buildSamples(["en"], 1, 1).slice(0, 2);
+    await expect(
+      saveBaseline({ samples: sparseTwoSamples, meta: { id: "custom/too-sparse" } })
+    ).rejects.toThrow(/Enrollment failed/i);
+
+    const sparseRef = samplesToReferenceModel(sparseTwoSamples, {
+      id: "custom/sparse-gpt4o",
+      displayName: "Sparse GPT-4o",
+      isCustom: true,
+    });
+    const customLib = { ...lib, models: [...lib.models, sparseRef] };
+    const query30 = buildSamples(["en"], 2, 3);
+    const repSparseRef = await verifyEndpoint({
+      claimedModel: "custom/sparse-gpt4o",
+      samples: query30,
+      plannedCalls: 30,
+      library: customLib,
+      locale: "zh-CN",
+    });
+    expect(repSparseRef.verdict).toBe("unknown");
+    expect(repSparseRef.insufficientData).toBe(true);
+    expect(repSparseRef.insufficientReference).toBe(true);
+    expect(repSparseRef.headline).toContain("参考样本不足");
+    expect(repSparseRef.summary).toContain("请补录基线");
   });
 });

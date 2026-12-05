@@ -7,7 +7,10 @@ import {
   extractCompletion,
   flipOneBitInSignature,
   isAnthropicAdaptiveOnlyModel,
+  isClaudeFamilyModel,
+  normalizeProtocol,
   parseColorResponse,
+  shouldAutoFallbackAnthropicToChat,
   verifyEndpoint,
   verifyEndpointThinkingSignature,
   type ProbeSample,
@@ -357,15 +360,15 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
   });
 
   it("triggers What's New release notes automatically on every version update", () => {
-    expect(APP_VERSION).toBe("1.3.0");
+    expect(APP_VERSION).toBe("1.4.0");
     expect(RELEASE_NOTES.length).toBeGreaterThanOrEqual(2);
     expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
 
     expect(shouldShowReleaseNotes(null)).toBe(true);
     expect(shouldShowReleaseNotes("")).toBe(true);
-    expect(shouldShowReleaseNotes("1.2.1")).toBe(true);
-    expect(shouldShowReleaseNotes("1.3.0")).toBe(false);
-    expect(shouldShowReleaseNotes("1.3.0", "1.3.1")).toBe(true);
+    expect(shouldShowReleaseNotes("1.3.0")).toBe(true);
+    expect(shouldShowReleaseNotes("1.4.0")).toBe(false);
+    expect(shouldShowReleaseNotes("1.4.0", "1.4.1")).toBe(true);
 
     for (const rel of RELEASE_NOTES) {
       expect(rel.headline["zh-CN"].length).toBeGreaterThan(0);
@@ -378,5 +381,367 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
         expect(item.detail["en-US"].length).toBeGreaterThan(0);
       }
     }
+  });
+});
+
+describe("Auto protocol for Claude-family models (Anthropic Messages first, Chat fallback)", () => {
+  it("detects Claude-family model IDs and chooses Anthropic-first with fallback only for ambiguous auto URLs", () => {
+    expect(isClaudeFamilyModel("claude-opus-5-5")).toBe(true);
+    expect(isClaudeFamilyModel("anthropic/claude-fable-5.2")).toBe(true);
+    expect(isClaudeFamilyModel("[次]claude-sonnet-4-6")).toBe(true);
+    expect(isClaudeFamilyModel("claude35-sonnet")).toBe(true);
+    expect(isClaudeFamilyModel("gpt-4o")).toBe(false);
+    expect(isClaudeFamilyModel("gemini-3.8-flash")).toBe(false);
+    expect(isClaudeFamilyModel("claudette-7b")).toBe(false);
+
+    // Ambiguous relay URL + auto + Claude model -> Anthropic Messages with Chat fallback
+    expect(normalizeProtocol("auto", "https://relay.example.com/v1", "claude-opus-5-5")).toBe(
+      "anthropic-messages"
+    );
+    expect(
+      shouldAutoFallbackAnthropicToChat("auto", "https://relay.example.com/v1", "claude-opus-5-5")
+    ).toBe(true);
+    expect(
+      shouldAutoFallbackAnthropicToChat("auto", "https://relay.example.com", "anthropic/claude-sonnet-5.5")
+    ).toBe(true);
+
+    // Non-Claude model on relay -> stays openai-chat without Anthropic handshake
+    expect(normalizeProtocol("auto", "https://relay.example.com/v1", "gpt-4o")).toBe("openai-chat");
+    expect(shouldAutoFallbackAnthropicToChat("auto", "https://relay.example.com/v1", "gpt-4o")).toBe(
+      false
+    );
+
+    // Explicit URL paths / official Anthropic / OpenAI-only prefixes do not trigger fallback
+    expect(
+      normalizeProtocol("auto", "https://relay.example.com/v1/chat/completions", "claude-opus-5-5")
+    ).toBe("openai-chat");
+    expect(
+      shouldAutoFallbackAnthropicToChat(
+        "auto",
+        "https://relay.example.com/v1/chat/completions",
+        "claude-opus-5-5"
+      )
+    ).toBe(false);
+    expect(normalizeProtocol("auto", "https://api.anthropic.com", "claude-opus-5-5")).toBe(
+      "anthropic-messages"
+    );
+    expect(shouldAutoFallbackAnthropicToChat("auto", "https://api.anthropic.com", "claude-opus-5-5")).toBe(
+      false
+    );
+    expect(
+      normalizeProtocol("auto", "https://relay.example.com/v1/messages", "claude-opus-5-5")
+    ).toBe("anthropic-messages");
+    expect(
+      shouldAutoFallbackAnthropicToChat("auto", "https://relay.example.com/v1/messages", "claude-opus-5-5")
+    ).toBe(false);
+    expect(
+      normalizeProtocol("auto", "https://dashscope.aliyuncs.com/compatible-mode/v1", "claude-opus-5-5")
+    ).toBe("openai-chat");
+    expect(
+      normalizeProtocol("auto", "https://generativelanguage.googleapis.com/v1beta/openai", "claude-opus-5-5")
+    ).toBe("openai-chat");
+
+    // Explicit user protocol selection never auto-falls back
+    expect(
+      shouldAutoFallbackAnthropicToChat("anthropic-messages", "https://relay.example.com/v1", "claude-opus-5-5")
+    ).toBe(false);
+    expect(
+      shouldAutoFallbackAnthropicToChat("openai-chat", "https://relay.example.com/v1", "claude-opus-5-5")
+    ).toBe(false);
+  });
+
+  it("uses Anthropic Messages when relay supports /v1/messages under auto protocol", async () => {
+    const calledUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      calledUrls.push(url);
+      expect(url).toBe("https://relay.example.com/v1/messages");
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      expect(headers["x-api-key"]).toBe("sk-relay-test");
+      expect(headers["anthropic-version"]).toBe("2023-06-01");
+      return new Response(
+        JSON.stringify({
+          id: "msg_011ChiGDPi3B3wZs3yruSS7v",
+          model: "claude-opus-5-5",
+          stop_reason: "end_turn",
+          content: [
+            { type: "thinking", thinking: "", signature: "CAQS" + "A".repeat(80) },
+            { type: "text", text: "#3A7FC4" },
+          ],
+          usage: {
+            input_tokens: 84,
+            output_tokens: 30,
+            output_tokens_details: { thinking_tokens: 21 },
+            service_tier: "standard",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const res = await collectProbes({
+      target: {
+        baseUrl: "https://relay.example.com/v1",
+        apiKey: "sk-relay-test",
+        model: "claude-opus-5-5",
+        protocol: "auto",
+      },
+      tasks: ["hex_calm", "hex_warm"],
+      languages: ["en"],
+      repsT1: 2,
+      repsT0: 0,
+      concurrency: 4,
+      transport: "direct",
+      customFetch: mockFetch,
+    });
+
+    expect(res.protocolUsed).toBe("anthropic-messages");
+    expect(res.protocolFallbackFrom).toBeUndefined();
+    expect(res.validCount).toBe(4);
+    expect(res.failedCount).toBe(0);
+    expect(calledUrls).toHaveLength(4);
+    expect(calledUrls.every((u) => u.endsWith("/v1/messages"))).toBe(true);
+    expect(res.samples.every((s) => s.protocol === "anthropic-messages")).toBe(true);
+    expect(res.samples.every((s) => s.trial_key.startsWith("anthropic-messages:claude-opus-5-5|"))).toBe(true);
+    expect(res.samples[0].anthropic_telemetry?.thinking_signature_kind).toBe("anthropic_proto");
+  });
+
+  it("probes /v1/messages once and cleanly falls back to /v1/chat/completions on 404/401/500/empty-JSON", async () => {
+    const failureCases: Array<{
+      name: string;
+      failResponse: () => Promise<Response> | Response;
+    }> = [
+      {
+        name: "HTTP 404",
+        failResponse: () => new Response(JSON.stringify({ error: "Not found" }), { status: 404 }),
+      },
+      {
+        name: "HTTP 401 x-api-key rejected",
+        failResponse: () => new Response(JSON.stringify({ error: "Bearer token required" }), { status: 401 }),
+      },
+      {
+        name: "HTTP 502 bad gateway on messages",
+        failResponse: () => new Response("Bad Gateway", { status: 502 }),
+      },
+      {
+        name: "HTTP 200 HTML page",
+        failResponse: () => new Response("<!doctype html><html>Not Found</html>", { status: 200 }),
+      },
+      {
+        name: "HTTP 200 JSON error envelope",
+        failResponse: () =>
+          new Response(JSON.stringify({ error: { message: "Unsupported endpoint" } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      },
+      {
+        name: "Network/CORS TypeError on /messages",
+        failResponse: () => Promise.reject(new TypeError("Failed to fetch")),
+      },
+    ];
+
+    for (const tc of failureCases) {
+      let messagesCalls = 0;
+      let chatCalls = 0;
+      const errors: Error[] = [];
+
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/v1/messages")) {
+          messagesCalls++;
+          return tc.failResponse();
+        }
+        if (url.endsWith("/v1/chat/completions")) {
+          chatCalls++;
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          expect(headers.Authorization).toBe("Bearer sk-relay-test");
+          return new Response(
+            JSON.stringify({
+              id: "chatcmpl-fallback",
+              model: "claude-sonnet-5-5",
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: { role: "assistant", content: "#3FA7C9" },
+                },
+              ],
+              usage: { prompt_tokens: 80, completion_tokens: 8 },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        throw new Error(`Unexpected URL in ${tc.name}: ${url}`);
+      };
+
+      const res = await collectProbes({
+        target: {
+          baseUrl: "https://relay.example.com/v1",
+          apiKey: "sk-relay-test",
+          model: "claude-sonnet-5-5",
+          protocol: "auto",
+        },
+        tasks: ["hex_calm", "hex_warm"],
+        languages: ["en"],
+        repsT1: 2,
+        repsT0: 0,
+        concurrency: 4,
+        transport: "direct",
+        customFetch: mockFetch,
+        onError: (err) => errors.push(err),
+      });
+
+      expect(messagesCalls, `${tc.name}: single-flight /messages probe`).toBe(1);
+      expect(chatCalls, `${tc.name}: all 4 jobs run on /chat/completions`).toBe(4);
+      expect(res.protocolUsed, tc.name).toBe("openai-chat");
+      expect(res.protocolFallbackFrom, tc.name).toBe("anthropic-messages");
+      expect(res.validCount, tc.name).toBe(4);
+      expect(res.failedCount, tc.name).toBe(0);
+      expect(errors, tc.name).toHaveLength(0);
+      expect(res.samples.every((s) => s.protocol === "openai-chat"), tc.name).toBe(true);
+      expect(
+        res.samples.every((s) => s.trial_key.startsWith("openai-chat:claude-sonnet-5-5|")),
+        tc.name
+      ).toBe(true);
+    }
+  });
+
+  it("does NOT fall back to Chat when user explicitly selects anthropic-messages", async () => {
+    let chatCalls = 0;
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/chat/completions")) chatCalls++;
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    };
+
+    const res = await collectProbes({
+      target: {
+        baseUrl: "https://relay.example.com/v1",
+        apiKey: "sk-test",
+        model: "claude-opus-5-5",
+        protocol: "anthropic-messages",
+      },
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 1,
+      repsT0: 0,
+      transport: "direct",
+      customFetch: mockFetch,
+    });
+
+    expect(chatCalls).toBe(0);
+    expect(res.protocolUsed).toBe("anthropic-messages");
+    expect(res.protocolFallbackFrom).toBeUndefined();
+    expect(res.failedCount).toBe(1);
+  });
+
+  it("keeps Anthropic Messages when Job-0 truncates inside thinking and recovers on max_tokens retry, and skips handshake for non-Claude models", async () => {
+    let claudeAttempts = 0;
+    let claudeChatCalls = 0;
+    const claudeFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/chat/completions")) {
+        claudeChatCalls++;
+        return new Response("unexpected", { status: 500 });
+      }
+      claudeAttempts++;
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      if (claudeAttempts === 1) {
+        expect(body.max_tokens).toBe(64);
+        return new Response(
+          JSON.stringify({
+            id: "msg_011ChiGDPi3B3wZs3yruSS7v",
+            model: "claude-fable-5-2",
+            stop_reason: "max_tokens",
+            content: [{ type: "thinking", thinking: "", signature: "CAQS" + "B".repeat(90) }],
+            usage: {
+              input_tokens: 84,
+              output_tokens: 64,
+              output_tokens_details: { thinking_tokens: 64 },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      expect(Number(body.max_tokens)).toBeGreaterThanOrEqual(1024);
+      return new Response(
+        JSON.stringify({
+          id: "msg_011ChiGDQonE1WvsFzQRrXvR",
+          model: "claude-fable-5-2",
+          stop_reason: "end_turn",
+          content: [
+            { type: "thinking", thinking: "", signature: "CAQS" + "C".repeat(90) },
+            { type: "text", text: "#4A90E2" },
+          ],
+          usage: {
+            input_tokens: 84,
+            output_tokens: 180,
+            output_tokens_details: { thinking_tokens: 171 },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const claudeRes = await collectProbes({
+      target: {
+        baseUrl: "https://relay.example.com/v1",
+        apiKey: "sk-test",
+        model: "claude-fable-5-2",
+        protocol: "auto",
+      },
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 2,
+      repsT0: 0,
+      concurrency: 2,
+      transport: "direct",
+      customFetch: claudeFetch,
+    });
+
+    expect(claudeChatCalls).toBe(0);
+    expect(claudeRes.protocolUsed).toBe("anthropic-messages");
+    expect(claudeRes.protocolFallbackFrom).toBeUndefined();
+    expect(claudeRes.validCount).toBe(2);
+    // Job 0 took 2 attempts (64 -> 1024); Job 1 started directly at 1024 without truncating!
+    expect(claudeAttempts).toBe(3);
+
+    // Non-Claude model under auto goes straight to /v1/chat/completions
+    let messagesCalls = 0;
+    let gptChatCalls = 0;
+    const gptFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/messages")) messagesCalls++;
+      if (url.endsWith("/chat/completions")) gptChatCalls++;
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl-1",
+          model: "gpt-4o",
+          choices: [{ finish_reason: "stop", message: { role: "assistant", content: "#87CEEB" } }],
+          usage: { prompt_tokens: 60, completion_tokens: 7 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const gptRes = await collectProbes({
+      target: {
+        baseUrl: "https://relay.example.com/v1",
+        apiKey: "sk-test",
+        model: "gpt-4o",
+        protocol: "auto",
+      },
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 2,
+      repsT0: 0,
+      transport: "direct",
+      customFetch: gptFetch,
+    });
+
+    expect(messagesCalls).toBe(0);
+    expect(gptChatCalls).toBe(2);
+    expect(gptRes.protocolUsed).toBe("openai-chat");
+    expect(gptRes.protocolFallbackFrom).toBeUndefined();
   });
 });

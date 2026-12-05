@@ -54,6 +54,7 @@ import {
   ApiKeyInput,
   CloseIcon,
   CustomHeadersEditor,
+  EndpointHttpHint,
   PROVIDER_PRESETS,
   PresetModeGrid,
   ProviderPresetChips,
@@ -95,13 +96,23 @@ const DEMO_SHORT_EN: Record<string, string> = {
   drift: "Cross-Gateway Drift",
 };
 
-function estimateStage2Calls(samples: readonly ProbeSample[]): number {
-  if (samples.length === 0) return 30;
+function estimateStage2Calls(
+  samples: readonly ProbeSample[],
+  mode: "independent" | "append" = "independent"
+): number {
+  if (samples.length === 0) return mode === "independent" ? 60 : 30;
   if (samples.every((s) => String(s.task_id || "").startsWith("imp_"))) return 32;
   const langs = new Set(samples.map((s) => String(s.lang || "").toLowerCase()));
   if (langs.has("ru") || langs.has("ar")) return 120;
   if (langs.has("zh")) return 60;
-  return 30;
+  return mode === "independent" ? 60 : 30;
+}
+
+function isQuick10CellSamples(samples: readonly ProbeSample[]): boolean {
+  if (samples.length === 0) return true;
+  if (samples.every((s) => String(s.task_id || "").startsWith("imp_"))) return false;
+  const langs = new Set(samples.map((s) => String(s.lang || "").toLowerCase()));
+  return !langs.has("zh") && !langs.has("ru") && !langs.has("ar");
 }
 
 function modelCellsToPointCloud(
@@ -294,6 +305,9 @@ export const CheckView: React.FC<CheckViewProps> = ({
           refModelId: mb ? mb.claimedModelId ?? undefined : effectiveClaimedId || undefined,
           claimedBinding: mb ? (mb.source === "manual" ? "manual" : "auto") : undefined,
           stageUsed: result.report.stageUsed,
+          stage2Mode: result.report.stage2Mode,
+          plannedCalls: result.report.queryStats.plannedCalls,
+          failedCalls: result.report.queryStats.failedCalls,
           locale,
         });
         if (!cancelled) {
@@ -474,10 +488,18 @@ export const CheckView: React.FC<CheckViewProps> = ({
 
   const runLiveStage2Internal = async (
     stage1Samples: ProbeSample[],
-    controller: AbortController
+    controller: AbortController,
+    stage2Mode: "independent" | "append" = "independent",
+    prevStats?: { plannedCalls?: number; failedCalls?: number }
   ) => {
-    const baseCount = stage1Samples.length;
-    const extra = estimateStage2Calls(stage1Samples);
+    const isQuick10 = isQuick10CellSamples(stage1Samples);
+    const effectiveMode: "independent" | "append" =
+      stage2Mode === "independent" && isQuick10 ? "independent" : "append";
+    const baseCount = effectiveMode === "independent" ? 0 : stage1Samples.length;
+    const extra = estimateStage2Calls(stage1Samples, effectiveMode);
+    if (effectiveMode === "independent") {
+      setSamples([]);
+    }
     setTotalCalls(baseCount + extra);
 
     await runAuditStream(
@@ -487,12 +509,15 @@ export const CheckView: React.FC<CheckViewProps> = ({
         model: model.trim(),
         protocol,
         accountId: accountId.trim() || undefined,
-        preset: "stage2",
+        preset: effectiveMode === "independent" ? "stage2_confirm" : "stage2",
+        stage2Mode: effectiveMode,
         refModelId: effectiveClaimedId || undefined,
         claimedBinding: claimedManual ? "manual" : "auto",
         locale,
         concurrency,
         previousSamples: stage1Samples,
+        previousPlannedCalls: prevStats?.plannedCalls,
+        previousFailedCalls: prevStats?.failedCalls,
         transport,
         foldSystemIntoUser,
         extraHeaders: rowsToExtraHeaders(customHeaders),
@@ -500,8 +525,12 @@ export const CheckView: React.FC<CheckViewProps> = ({
       {
         onStart: (d) => {
           const nextTotal =
-            d.totalSamples ??
-            (typeof d.total === "number" && d.total > 0 ? baseCount + d.total : 0);
+            effectiveMode === "independent"
+              ? typeof d.total === "number" && d.total > 0
+                ? d.total
+                : extra
+              : d.totalSamples ??
+                (typeof d.total === "number" && d.total > 0 ? baseCount + d.total : 0);
           if (nextTotal > 0) setTotalCalls(nextTotal);
         },
         onSample: (d) => {
@@ -602,16 +631,20 @@ export const CheckView: React.FC<CheckViewProps> = ({
       );
       noteAbort(controller, seq);
 
-      // Automatic Stage-2 confirmation when borderline & autoStage2 enabled
+      // Automatic Stage-2 confirmation when borderline or Stage-1 mismatch & autoStage2 enabled
       const s1 = stage1Payload as AuditResultPayload | null;
       if (
         autoStage2 &&
         s1 &&
         !controller.signal.aborted &&
+        !s1.report.insufficientData &&
         s1.report.recommendStage2 &&
         s1.report.stageUsed === "stage1"
       ) {
-        await runLiveStage2Internal(s1.samples, controller);
+        await runLiveStage2Internal(s1.samples, controller, "independent", {
+          plannedCalls: s1.report.queryStats.plannedCalls,
+          failedCalls: s1.report.queryStats.failedCalls,
+        });
         noteAbort(controller, seq);
       }
     } catch (err) {
@@ -629,7 +662,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     }
   };
 
-  const handleStage2 = async () => {
+  const handleStage2 = async (stage2Mode: "independent" | "append" = "independent") => {
     if (activeDemoId) {
       await handleRunDemo(activeDemoId, 2);
       return;
@@ -643,7 +676,10 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setAborted(false);
     setErrorMsg(null);
     try {
-      await runLiveStage2Internal(samples, controller);
+      await runLiveStage2Internal(samples, controller, stage2Mode, {
+        plannedCalls: result.report.queryStats.plannedCalls,
+        failedCalls: result.report.queryStats.failedCalls,
+      });
       noteAbort(controller, seq);
     } catch (err) {
       if (runSeqRef.current !== seq) return;
@@ -868,10 +904,33 @@ export const CheckView: React.FC<CheckViewProps> = ({
       label: locale === "zh-CN" ? "置换 p" : "Perm p",
       value: rep.permutationPValue != null ? rep.permutationPValue.toFixed(3) : "—",
     });
+    const qs = rep.queryStats;
+    const planned = qs.plannedCalls ?? qs.totalResponses;
+    const responded = qs.completedResponses ?? qs.totalResponses;
     items.push({
-      label: locale === "zh-CN" ? "有效" : "Valid",
-      value: `${rep.queryStats.validResponses}/${rep.queryStats.totalResponses}`,
+      label: locale === "zh-CN" ? "有效 / 响应 / 计划" : "Valid / Resp / Plan",
+      value: `${qs.validResponses} / ${responded} / ${planned}`,
     });
+    if (qs.qualifiedCells != null) {
+      items.push({
+        label: locale === "zh-CN" ? "达标题目" : "Qualified Groups",
+        value: `${qs.qualifiedCells}/${qs.activeCells}`,
+      });
+    }
+    if (rep.stage2Mode) {
+      items.push({
+        label: locale === "zh-CN" ? "复核方式" : "Re-check Mode",
+        plain: true,
+        value:
+          rep.stage2Mode === "independent"
+            ? locale === "zh-CN"
+              ? "独立复核"
+              : "Independent"
+            : locale === "zh-CN"
+              ? "追加合并"
+              : "Appended",
+      });
+    }
     if (rep.reasoningProfileUsed) {
       const cotPct =
         rep.observedCotRate != null ? ` (${Math.round(rep.observedCotRate * 100)}%)` : "";
@@ -923,18 +982,23 @@ export const CheckView: React.FC<CheckViewProps> = ({
 
   const canStage2 = Boolean(
     result &&
+      !result.report.insufficientData &&
       result.report.stageUsed === "stage1" &&
       (result.report.recommendStage2 ||
         result.report.verdict === "suspicious" ||
+        result.report.verdict === "mismatch" ||
         (activeDemoId && ["swap", "downgrade"].includes(activeDemoId)))
   );
 
   const validRatio = result
-    ? result.report.queryStats.validResponses /
-      Math.max(1, result.report.queryStats.totalResponses)
+    ? result.report.queryStats.validityRate
     : 1;
   const showPartial = Boolean(
-    result && !running && !result.report.recommendStage2 && validRatio < 0.8
+    result &&
+      !running &&
+      !result.report.insufficientData &&
+      !result.report.recommendStage2 &&
+      validRatio < 0.8
   );
 
   const stealthMissing =
@@ -1051,6 +1115,12 @@ export const CheckView: React.FC<CheckViewProps> = ({
               }}
             />
             {urlError && <p className="field-err">{urlError}</p>}
+            <EndpointHttpHint
+              baseUrl={baseUrl}
+              transport={transport}
+              onSwitchTransport={onTransportChange}
+              strings={strings}
+            />
 
             <label className="fl" htmlFor="check-key">
               <span>{strings.check.apiKeyLabel}</span>
@@ -1380,7 +1450,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
             <span>
               {strings.results.partialWarn(
                 result.report.queryStats.validResponses,
-                result.report.queryStats.totalResponses
+                result.report.queryStats.plannedCalls ?? result.report.queryStats.totalResponses
               )}
             </span>
           </div>
@@ -1433,8 +1503,25 @@ export const CheckView: React.FC<CheckViewProps> = ({
           verifyReport={result?.report}
           doneFacts={doneFacts}
           canStage2={canStage2}
-          stage2ExtraCalls={estimateStage2Calls(result?.samples ?? samples)}
-          onStage2={() => void handleStage2()}
+          stage2ExtraCalls={
+            activeDemoId
+              ? estimateStage2Calls(result?.samples ?? samples, "append")
+              : estimateStage2Calls(result?.samples ?? samples, "independent")
+          }
+          stage2Label={
+            !activeDemoId && isQuick10CellSamples(result?.samples ?? samples)
+              ? strings.results.stage2IndependentBtn(60)
+              : undefined
+          }
+          onStage2={() => void handleStage2("independent")}
+          stage2AppendExtraCalls={
+            !activeDemoId && isQuick10CellSamples(result?.samples ?? samples) ? 30 : undefined
+          }
+          onStage2Append={
+            !activeDemoId && isQuick10CellSamples(result?.samples ?? samples)
+              ? () => void handleStage2("append")
+              : undefined
+          }
           onExportJson={
             result
               ? () =>

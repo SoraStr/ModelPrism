@@ -16,13 +16,15 @@ import { MatchRanking } from "./MatchRanking.js";
 
 type Tone = "ok" | "warn" | "bad" | "info";
 
-function statusTone(status: EasyModelStatus): "ok" | "warn" | "bad" {
+function statusTone(status: EasyModelStatus): Tone {
   switch (status) {
     case "verified_match":
       return "ok";
     case "base_match_with_prompt_offset":
     case "blind_completed":
       return "warn";
+    case "insufficient_data":
+      return "info";
     default:
       return "bad";
   }
@@ -43,9 +45,10 @@ const STATUS_SEVERITY: Record<EasyModelStatus, number> = {
   mismatch_unattributed: 1,
   suspected_anti_probe: 2,
   failed: 3,
-  base_match_with_prompt_offset: 4,
-  blind_completed: 5,
-  verified_match: 6,
+  insufficient_data: 4,
+  base_match_with_prompt_offset: 5,
+  blind_completed: 6,
+  verified_match: 7,
 };
 
 function primaryPayloadOf(outcome: EasyModelOutcome): AuditResultPayload | undefined {
@@ -69,8 +72,10 @@ function primaryPayloadOf(outcome: EasyModelOutcome): AuditResultPayload | undef
 }
 
 function scoreOf(outcome: EasyModelOutcome): number | null {
+  if (outcome.status === "insufficient_data" || outcome.status === "failed") return null;
   const payload = primaryPayloadOf(outcome);
-  return payload ? payload.report.matchScore : null;
+  if (!payload || payload.report.insufficientData) return null;
+  return payload.report.matchScore;
 }
 
 function splitModelId(id: string): { vendor: string; shortName: string } {
@@ -276,14 +281,14 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
             <b>{activePayload?.report.headline ?? (cmp.error || strings.common.loading)}</b>
           </div>
           <div className="easy-score-group">
-            {stdPayload && (
+            {stdPayload && stdPayload.report.verdict !== "insufficient_data" && (
               <span className="easy-score-chip">
                 <span className="k">{strings.easy.scoreStandardLabel}</span>
                 <span className="v">{stdPayload.report.similarityScore}</span>
                 <small>/100</small>
               </span>
             )}
-            {stlPayload && (
+            {stlPayload && stlPayload.report.verdict !== "insufficient_data" && (
               <span className="easy-score-chip">
                 <span className="k">{strings.easy.scoreStealthLabel}</span>
                 <span className="v">{stlPayload.report.similarityScore}</span>
@@ -323,7 +328,10 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
     );
   };
 
-  const completedModels = modelOutcomes.filter((m) => m.status !== "failed");
+  const completedModels = modelOutcomes.filter(
+    (m) => m.status !== "failed" && m.status !== "insufficient_data"
+  );
+  const insufficientCount = modelOutcomes.filter((m) => m.status === "insufficient_data").length;
   const matchCount = completedModels.filter((m) => m.status === "verified_match").length;
   const promptOffsetCount = completedModels.filter(
     (m) => m.status === "base_match_with_prompt_offset"
@@ -334,6 +342,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
       m.status === "mismatch_unattributed" ||
       m.status === "suspected_anti_probe"
   ).length;
+  const failedCount = modelOutcomes.filter((m) => m.status === "failed").length;
   const failedOutcomes = modelOutcomes.filter((m) => m.status === "failed" && m.error);
 
   const sortedOutcomes = useMemo(
@@ -346,27 +355,76 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
 
   const siteTone: Tone = useMemo(() => {
     if (modelOutcomes.length === 0) return "info";
-    if (modelOutcomes.some((m) => statusTone(m.status) === "bad")) return "bad";
-    if (modelOutcomes.some((m) => statusTone(m.status) === "warn")) return "warn";
+    if (mismatchCount > 0) return "bad";
+    if (failedCount > 0 || modelOutcomes.some((m) => statusTone(m.status) === "warn")) {
+      return "warn";
+    }
+    if (completedModels.length === 0) return "info";
     return "ok";
-  }, [modelOutcomes]);
+  }, [modelOutcomes, completedModels.length, mismatchCount, failedCount]);
 
   const siteVerdict = useMemo(() => {
     const n = modelOutcomes.length;
     if (n === 0) return null;
-    const bad = modelOutcomes.filter((m) => statusTone(m.status) === "bad").length;
     const warn = modelOutcomes.filter((m) => statusTone(m.status) === "warn").length;
-    if (siteTone === "bad") {
+    const stage1MismatchPlans = modelOutcomes
+      .filter((m) => m.status === "mismatch_confirmed" || m.status === "mismatch_unattributed")
+      .map((m) => primaryPayloadOf(m)?.report)
+      .filter((rep): rep is NonNullable<typeof rep> => Boolean(rep && rep.stageUsed === "stage1"));
+    const hasUnconfirmedStage1Mismatch = stage1MismatchPlans.length > 0;
+    const stage2Rec = stage1MismatchPlans.find((r) => r.recommendedStage2)?.recommendedStage2;
+    if (mismatchCount > 0) {
+      const s2ActionText =
+        stage2Rec && stage2Rec.mode === "independent"
+          ? locale === "zh-CN"
+            ? `独立复核（+${stage2Rec.calls} 题）`
+            : `an independent re-check (+${stage2Rec.calls} calls)`
+          : stage2Rec
+            ? locale === "zh-CN"
+              ? `加测复核（+${stage2Rec.calls} 题）`
+              : `a re-check (+${stage2Rec.calls} calls)`
+            : locale === "zh-CN"
+              ? "独立复核"
+              : "an independent re-check";
       return {
         badge: locale === "zh-CN" ? "发现不符或异常" : "Mismatch or anomaly found",
         lede:
           locale === "zh-CN"
-            ? `共检测 ${n} 个模型，其中 ${bad} 个与对照不符或检测失败。`
-            : `${bad} of ${n} checked model(s) mismatched or failed.`,
+            ? `共检测 ${n} 个模型，其中 ${mismatchCount} 个与对照不符或存在异常${failedCount > 0 ? `，${failedCount} 个请求失败` : ""}${insufficientCount > 0 ? `，${insufficientCount} 个有效采样不足` : ""}。`
+            : `${mismatchCount} of ${n} checked model(s) mismatched or flagged${failedCount > 0 ? `, ${failedCount} failed` : ""}${insufficientCount > 0 ? `, ${insufficientCount} had insufficient samples` : ""}.`,
+        note: hasUnconfirmedStage1Mismatch
+          ? locale === "zh-CN"
+            ? `部分结果仅基于初筛样本，建议在专业模式执行${s2ActionText}后再做停用或切换决策。`
+            : `Some findings are from initial screening only; run ${s2ActionText} in Expert Mode before taking action.`
+          : locale === "zh-CN"
+            ? `建议核对后停用或切换异常模型，并导出报告留作凭证${failedCount > 0 ? "；请求失败的模型请检查密钥或接口后重试" : ""}。`
+            : `Consider pausing or switching affected models and saving the exported report${failedCount > 0 ? "; check credentials or endpoint settings to retry failed models" : ""}.`,
+      };
+    }
+    if (failedCount > 0 && completedModels.length === 0) {
+      return {
+        badge: locale === "zh-CN" ? "连接或接口请求失败" : "Connection or API request failed",
+        lede:
+          locale === "zh-CN"
+            ? `共计划检测 ${n} 个模型，其中 ${failedCount} 个因接口报错未能取得模型响应${insufficientCount > 0 ? `，${insufficientCount} 个有效采样不足` : ""}。`
+            : `${failedCount} of ${n} planned model(s) failed with an API or connection error before returning any valid response${insufficientCount > 0 ? `, and ${insufficientCount} had insufficient samples` : ""}.`,
         note:
           locale === "zh-CN"
-            ? "建议停用异常模型，并导出报告留作凭证。"
-            : "Consider pausing affected models and saving the exported report.",
+            ? "尚未收到有效的模型响应，请先检查 API Key、接口地址、模型名称或配额后点击重试。"
+            : "No valid model response was received yet. Check your API key, base URL, model ID, or quota and retry.",
+      };
+    }
+    if (failedCount > 0) {
+      return {
+        badge: locale === "zh-CN" ? "部分模型请求失败" : "Some model requests failed",
+        lede:
+          locale === "zh-CN"
+            ? `共检测 ${n} 个模型：${failedCount} 个接口调用失败，其余 ${completedModels.length} 个已完成${warn > 0 ? `（含 ${warn} 个存在迹象或盲测）` : "且均未发现不符"}${insufficientCount > 0 ? `，另有 ${insufficientCount} 个有效采样不足` : ""}。`
+            : `${failedCount} of ${n} model(s) failed due to request errors; ${completedModels.length} completed${warn > 0 ? ` (${warn} with signals or blind)` : " with no mismatch"}${insufficientCount > 0 ? `, and ${insufficientCount} had insufficient samples` : ""}.`,
+        note:
+          locale === "zh-CN"
+            ? "请检查失败模型的 API Key、权限、模型 ID 或限流配置后单独重试。"
+            : "Check the API key, permissions, model ID, or rate limits for the failed models and retry.",
       };
     }
     if (siteTone === "warn") {
@@ -374,26 +432,55 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
         badge: locale === "zh-CN" ? "存在迹象或盲测" : "Signals or blind check",
         lede:
           locale === "zh-CN"
-            ? `共检测 ${n} 个模型，其中 ${warn} 个存在迹象或仅完成盲测。`
-            : `${warn} of ${n} checked model(s) showed signals or ran blind.`,
+            ? `共检测 ${n} 个模型，其中 ${warn} 个存在迹象或仅完成盲测${insufficientCount > 0 ? `，${insufficientCount} 个有效采样不足` : ""}。`
+            : `${warn} of ${n} checked model(s) showed signals or ran blind${insufficientCount > 0 ? `, ${insufficientCount} had insufficient samples` : ""}.`,
         note:
           locale === "zh-CN"
-            ? "可在专业模式中加测复核。"
+            ? "可在专业模式中进一步复核。"
             : "You can run a deeper check in Expert Mode.",
+      };
+    }
+    if (siteTone === "info") {
+      const refInsufficient = modelOutcomes.some(
+        (m) => primaryPayloadOf(m)?.report.insufficientReference
+      );
+      if (refInsufficient) {
+        return {
+          badge: locale === "zh-CN" ? "参考样本不足，无法核验" : "Insufficient reference samples",
+          lede:
+            locale === "zh-CN"
+              ? `共检测 ${n} 个模型，但对应参考基线的有效重合题目不足，无法完成核验。`
+              : `Checked ${n} model(s), but the reference baseline lacks enough repeated overlapping prompts to verify.`,
+          note:
+            locale === "zh-CN"
+              ? "请先补录该模型的参考基线样本后再重新核验。"
+              : "Enroll more samples into this reference baseline before re-verifying.",
+        };
+      }
+      return {
+        badge: locale === "zh-CN" ? "有效采样不足，无法核验" : "Insufficient samples to verify",
+        lede:
+          locale === "zh-CN"
+            ? `共计划检测 ${n} 个模型，但有效颜色响应不足，无法完成核验。`
+            : `Checked ${n} model(s), but too few valid color replies were collected to verify.`,
+        note:
+          locale === "zh-CN"
+            ? "请检查接口稳定性、限流或返回格式后重试。"
+            : "Check endpoint stability, rate limits, or reply formatting before retrying.",
       };
     }
     return {
       badge: locale === "zh-CN" ? "全部验证一致" : "All models verified",
       lede:
         locale === "zh-CN"
-          ? `全部 ${n} 个模型均与参考样本一致。`
-          : `All ${n} model(s) matched their references.`,
+          ? `全部 ${n} 个模型均与参考样本一致${insufficientCount > 0 ? `（另有 ${insufficientCount} 个样本不足）` : ""}。`
+          : `All ${n} model(s) matched their references${insufficientCount > 0 ? ` (${insufficientCount} insufficient)` : ""}.`,
       note:
         locale === "zh-CN"
           ? "未发现模型替换。"
           : "No model substitution detected.",
     };
-  }, [modelOutcomes, siteTone, locale]);
+  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length]);
 
   /** Running ledger: every planned model with its live state (done / running / queued). */
   const ledger = useMemo(() => {
@@ -572,7 +659,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
             </div>
 
             <div className="easy-report-btns">
-              {!running && (completedModels.length > 0 || compareOutcome) && (
+              {!running && (modelOutcomes.length > 0 || compareOutcome) && (
                 <button type="button" className="btn" onClick={onExportJson}>
                   {strings.easy.exportSiteJsonBtn}
                 </button>
@@ -606,6 +693,18 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                     <span className="easy-pill is-bad">
                       {locale === "zh-CN" ? "不符或异常" : "Mismatch / Issue"}
                       <span className="n">{mismatchCount}</span>
+                    </span>
+                  )}
+                  {failedCount > 0 && (
+                    <span className="easy-pill is-warn">
+                      {strings.easy.statusLabels.failed}
+                      <span className="n">{failedCount}</span>
+                    </span>
+                  )}
+                  {insufficientCount > 0 && (
+                    <span className="easy-pill">
+                      {strings.easy.statusLabels.insufficient_data}
+                      <span className="n">{insufficientCount}</span>
                     </span>
                   )}
                 </div>
@@ -727,14 +826,14 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                           </span>
                         </div>
                         <div className="easy-score-group">
-                          {stdRep && (
+                          {stdRep && !stdRep.insufficientData && (
                             <span className="easy-score-chip">
                               <span className="k">{strings.easy.scoreStandardLabel}</span>
                               <span className="v">{stdRep.matchScore}</span>
                               <small>/100</small>
                             </span>
                           )}
-                          {stlRep && (
+                          {stlRep && !stlRep.insufficientData && (
                             <span className="easy-score-chip">
                               <span className="k">{strings.easy.scoreStealthLabel}</span>
                               <span className="v">{stlRep.matchScore}</span>

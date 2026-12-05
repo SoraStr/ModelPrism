@@ -201,6 +201,7 @@ export interface PromptsBatteryData {
 export interface CutoffPair {
   tau_mid: number;
   tau_u0?: number;
+  tau_drift?: number;
   eer?: number;
   auc?: number;
 }
@@ -235,6 +236,10 @@ export interface ThresholdsData {
     B8v7: Record<string, CutoffPair>;
     B10_stage1: Record<string, CutoffPair>;
     B10_stage2: Record<string, CutoffPair>;
+    S2_cross_provider_6v6?: Record<string, CutoffPair>;
+    S2_cross_provider_3v3?: Record<string, CutoffPair>;
+    S2_cross_provider_10x6?: Record<string, CutoffPair>;
+    S2_cross_provider_10x3?: Record<string, CutoffPair>;
   };
   distributions: Record<
     string,
@@ -263,13 +268,16 @@ export interface DemoScenariosData {
 
 export type ProbePreset =
   | "quick"
+  | "stage2"
+  | "stage2_confirm"
   | "standard"
   | "deep"
   | "stealth"
-  | "stage2"
   | "stealth_stage2"
   | "standard_stage2"
   | "deep_stage2";
+
+export type CompareMode = "same_gateway" | "cross_provider";
 
 export type TransportMode = "relay" | "direct";
 
@@ -361,6 +369,8 @@ export interface CollectOptions {
 export interface CollectResult {
   samples: ProbeSample[];
   protocolUsed: NormalizedProtocol;
+  /** Set when `protocol: "auto"` probed Anthropic Messages first and fell back to OpenAI Chat Completions. */
+  protocolFallbackFrom?: NormalizedProtocol;
   totalCalls: number;
   validCount: number;
   invalidCount: number;
@@ -436,6 +446,12 @@ export interface AnomalyItem {
   share?: number;
 }
 
+export interface Stage2Recommendation {
+  preset: ProbePreset;
+  mode: "independent" | "append";
+  calls: number;
+}
+
 export interface VerificationReport {
   locale: Locale;
   verdict: VerdictLevel;
@@ -448,9 +464,20 @@ export interface VerificationReport {
   modelBinding?: import("./modelBinding.js").ModelBinding;
   topCandidate: CandidateMatch | null;
   topCandidates: CandidateMatch[];
+  /** True when verification halted because too few valid colors or qualified prompt groups were collected. */
+  insufficientData?: boolean;
+  /** True when the claimed baseline exists in the library but lacks enough repeated overlapping cells to score reliably. */
+  insufficientReference?: boolean;
+  /** True when the closest confirmed substitute belongs to the same model family (direction-neutral). */
+  sameFamilySubstitution?: boolean;
+  /** @deprecated Legacy alias of `sameFamilySubstitution` (does not imply tier direction). */
   sameFamilyDowngrade: boolean;
   sameModelVariant?: boolean;
   recommendStage2: boolean;
+  /** Exact next-stage verification plan derived from the current run's probe geometry (when `recommendStage2` is true). */
+  recommendedStage2?: Stage2Recommendation;
+  /** Whether a Stage-2 run scored an independent fresh confirmation batch or appended onto Stage 1. */
+  stage2Mode?: "independent" | "append";
   attributionMetric?: "energy_hybrid";
   attributionConfirmed?: boolean;
   attributionGate?: AttributionGateResult;
@@ -467,10 +494,20 @@ export interface VerificationReport {
   };
   permutationPValue: number | null;
   queryStats: {
+    /** Total planned probe calls (including failed HTTP/network requests). */
+    plannedCalls?: number;
+    /** Number of failed HTTP/network calls that returned no usable response. */
+    failedCalls?: number;
+    /** Number of completed responses received (valid + invalid/unparseable). */
+    completedResponses?: number;
     totalResponses: number;
     validResponses: number;
     validityRate: number;
     activeCells: number;
+    /** Number of prompt groups meeting the minimum repetition depth for scoring. */
+    qualifiedCells?: number;
+    requiredMinCells?: number;
+    requiredMinValidResponses?: number;
     medianHexEntropyBits: number | null;
     medianVoxelEntropyBits: number | null;
     medianLatencyMs: number | null;
@@ -480,9 +517,25 @@ export interface VerificationReport {
   anomalies: AnomalyItem[];
 }
 
+export interface CompareSamplingStats {
+  plannedCallsA: number;
+  completedResponsesA: number;
+  validResponsesA: number;
+  failedCallsA: number;
+  plannedCallsB: number;
+  completedResponsesB: number;
+  validResponsesB: number;
+  failedCallsB: number;
+  sharedCells: number;
+  qualifiedSharedCells: number;
+}
+
 export interface CompareReport {
   locale: Locale;
+  compareMode?: CompareMode;
   verdict: CompareVerdictLevel;
+  /** True when cross-provider comparison ran on <=12 shared prompts (low-budget screening only; re-run Standard/Deep before concluding). */
+  lowBudgetScreening?: boolean;
   similarityScore: number; // 0-100
   headline: string;
   summary: string;
@@ -490,6 +543,8 @@ export interface CompareReport {
   metrics: CellDistanceMetrics;
   permutationPValue: number | null;
   thresholdTauMid: number;
-  thresholdMetric?: "u_reg_clipped" | "energy_reg";
+  thresholdDriftMax?: number;
+  thresholdMetric?: "u_reg_clipped" | "energy_reg" | "hybrid";
+  samplingStats?: CompareSamplingStats;
   anomalies: AnomalyItem[];
 }

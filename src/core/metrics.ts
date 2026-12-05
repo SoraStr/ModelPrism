@@ -942,6 +942,7 @@ export function detectQueryAnomalies(
     aggMetrics?: CellDistanceMetrics | null;
     tauMid?: number;
     includeReasoningTraces?: boolean;
+    plannedCalls?: number;
   } = {}
 ): AnomalyItem[] {
   const locale = options.locale ?? "en-US";
@@ -967,7 +968,8 @@ export function detectQueryAnomalies(
   }
 
   const validCount = samples.filter((s) => s.parsed?.status === "valid").length;
-  const validityRate = validCount / samples.length;
+  const validityDenom = Math.max(samples.length, options.plannedCalls ?? samples.length);
+  const validityRate = validityDenom > 0 ? validCount / validityDenom : 0;
   if (validityRate < 0.7) {
     const pct = `${(validityRate * 100).toFixed(1)}%`;
     anomalies.push({

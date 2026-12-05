@@ -48,6 +48,11 @@ export interface WebStrings {
     baseUrlLabel: string;
     baseUrlHint: string;
     baseUrlPlaceholder: string;
+    httpLocalNeedsDirect: string;
+    httpSwitchToDirect: string;
+    httpPublicNeedsRelay: string;
+    httpSwitchToRelay: string;
+    httpPlaintextNote: string;
     apiKeyLabel: string;
     apiKeyHint: string;
     apiKeyPlaceholder: string;
@@ -121,6 +126,8 @@ export interface WebStrings {
     matchScoreLabel: string;
     similarityScoreLabel: string;
     stage2Btn: (extraCalls: number) => string;
+    stage2IndependentBtn: (extraCalls: number) => string;
+    stage2AppendBtn: (extraCalls: number) => string;
     saveBaselineBtn: string;
     savedBaselineDone: string;
     saveBaselineOverwriteConfirm: (id: string) => string;
@@ -207,6 +214,11 @@ export interface WebStrings {
     cubeSubtitle: string;
     permLabel: string;
     samplingTitle: string;
+    compareModeLabel: string;
+    compareModeSameGateway: string;
+    compareModeSameGatewayHint: string;
+    compareModeCrossProvider: string;
+    compareModeCrossProviderHint: string;
     deepTitle: string;
     crossSigPrompt: string;
     crossSigBtn: string;
@@ -411,6 +423,7 @@ export interface WebStrings {
       mismatch_confirmed: string;
       mismatch_unattributed: string;
       blind_completed: string;
+      insufficient_data: string;
       failed: string;
     };
     checkingClearLabel: string;
@@ -484,8 +497,13 @@ const ZH_CN: WebStrings = {
     transportRelayHint: "防跨域拦截，仅转发请求、不存密钥",
     transportDirectHint: "浏览器直连目标接口，不经过本站",
     baseUrlLabel: "接口地址",
-    baseUrlHint: "OpenAI / Anthropic 或兼容中转地址",
+    baseUrlHint: "支持 http:// 与 https://（OpenAI / Anthropic 或兼容中转地址）",
     baseUrlPlaceholder: "https://openrouter.ai/api/v1",
+    httpLocalNeedsDirect: "检测到本机或局域网地址，云端中转无法访问。",
+    httpSwitchToDirect: "切换为本地直连",
+    httpPublicNeedsRelay: "当前页面为 HTTPS，浏览器会拦截公网 HTTP 直连。",
+    httpSwitchToRelay: "切换为中转请求",
+    httpPlaintextNote: "当前使用明文 HTTP 连接，请确认接口环境可信。",
     apiKeyLabel: "API Key",
     apiKeyHint: "",
     apiKeyPlaceholder: "sk-...",
@@ -561,6 +579,8 @@ const ZH_CN: WebStrings = {
     matchScoreLabel: "匹配度",
     similarityScoreLabel: "相似度",
     stage2Btn: (extraCalls) => `加测复核 (+${extraCalls} 题)`,
+    stage2IndependentBtn: (extraCalls) => `独立复核 (+${extraCalls} 题)`,
+    stage2AppendBtn: (extraCalls) => `追加采样 (+${extraCalls} 题)`,
     saveBaselineBtn: "存为我的样本",
     savedBaselineDone: "已存入我的样本",
     saveBaselineOverwriteConfirm: (id) =>
@@ -648,6 +668,11 @@ const ZH_CN: WebStrings = {
     cubeSubtitle: "叠加查看接口 A（圆点）与接口 B（菱形）的色彩分布",
     permLabel: "双端置换检验 p 值",
     samplingTitle: "测试设置",
+    compareModeLabel: "对比场景",
+    compareModeSameGateway: "同网关前后复查",
+    compareModeSameGatewayHint: "同一接入点前后复查或同渠道对比（使用能量距离与精确色号）",
+    compareModeCrossProvider: "跨供应商同模型对照",
+    compareModeCrossProviderHint: "同一模型在不同供应商或推理栈之间对照（使用 S2 校准的混合距离）",
     deepTitle: "详细视图",
     crossSigPrompt: "可验证两个 Claude 接口是否共用同一套官方签名体系。",
     crossSigBtn: "双端官方签名互验",
@@ -745,7 +770,7 @@ const ZH_CN: WebStrings = {
   },
   easy: {
     hero: {
-      eyebrow: "基于影色舞 HuePrint 色彩指纹方法",
+      eyebrow: "ModelPrism Skill 即将上线，敬请期待！",
       title: ["你所用的模型是它", "「自己」", "吗？"],
       sub: "棱镜通过几十道轻量色彩选择题，将接口的回答折射成色彩光谱，并与内置参考样本逐一比对，快速识别偷换、降级与混流。",
       factKey: "API Key 仅留在当前页面",
@@ -856,7 +881,8 @@ const ZH_CN: WebStrings = {
       standard: "标准",
       deep: "深度",
       stealth: "伪装",
-      stage2: "加测",
+      stage2: "追加采样",
+      stage2_confirm: "独立复核",
       stealth_stage2: "伪装加测",
       standard_stage2: "标准加测",
       deep_stage2: "深度加测",
@@ -902,6 +928,7 @@ const ZH_CN: WebStrings = {
       mismatch_confirmed: "模型不符",
       mismatch_unattributed: "异常且未归因",
       blind_completed: "盲测完成",
+      insufficient_data: "样本不足",
       failed: "检测失败",
     },
     checkingClearLabel: "检测中",
@@ -975,8 +1002,13 @@ const EN_US: WebStrings = {
     transportRelayHint: "Bypasses CORS; stateless pass-through, keys never stored",
     transportDirectHint: "Calls endpoint directly from your browser",
     baseUrlLabel: "API URL",
-    baseUrlHint: "OpenAI / Anthropic / compatible proxy URL",
+    baseUrlHint: "Supports http:// and https:// (OpenAI / Anthropic or compatible proxy URL)",
     baseUrlPlaceholder: "https://api.openai.com/v1",
+    httpLocalNeedsDirect: "Local or LAN address detected; Edge Relay cannot reach it.",
+    httpSwitchToDirect: "Switch to Direct",
+    httpPublicNeedsRelay: "HTTPS pages block direct browser requests to public HTTP endpoints.",
+    httpSwitchToRelay: "Switch to Relay",
+    httpPlaintextNote: "Using unencrypted HTTP. Make sure this endpoint is trusted.",
     apiKeyLabel: "API Key",
     apiKeyHint: "",
     apiKeyPlaceholder: "sk-...",
@@ -1052,6 +1084,8 @@ const EN_US: WebStrings = {
     matchScoreLabel: "Match Score",
     similarityScoreLabel: "Similarity",
     stage2Btn: (extraCalls) => `Re-check (+${extraCalls})`,
+    stage2IndependentBtn: (extraCalls) => `Independent Re-check (+${extraCalls})`,
+    stage2AppendBtn: (extraCalls) => `Append (+${extraCalls})`,
     saveBaselineBtn: "Save as My Reference",
     savedBaselineDone: "Saved to My References",
     saveBaselineOverwriteConfirm: (id) =>
@@ -1139,6 +1173,11 @@ const EN_US: WebStrings = {
     cubeSubtitle: "Compare Endpoint A (circles) vs. Endpoint B (diamonds) in 3D RGB space",
     permLabel: "Two-sample permutation p-value",
     samplingTitle: "Test Setup",
+    compareModeLabel: "Comparison Mode",
+    compareModeSameGateway: "Same Gateway",
+    compareModeSameGatewayHint: "Before/after check on the same gateway or channel (energy distance + exact hex)",
+    compareModeCrossProvider: "Cross-Provider",
+    compareModeCrossProviderHint: "Same model across different providers or serving stacks (S2-calibrated hybrid distance)",
     deepTitle: "Detailed View",
     crossSigPrompt: "Check whether both Claude endpoints share official signature validation.",
     crossSigBtn: "Cross Signature Check",
@@ -1236,7 +1275,7 @@ const EN_US: WebStrings = {
   },
   easy: {
     hero: {
-      eyebrow: "Built on the HuePrint color fingerprint method",
+      eyebrow: "ModelPrism Skill is coming soon, stay tuned!",
       title: ["Is the model you're using really", "“itself”", "?"],
       sub: "ModelPrism asks your endpoint dozens of compact color questions, turns the replies into a spectrum, and compares them against built-in references to catch swaps, downgrades, and mixed channels.",
       factKey: "API key stays in this tab only",
@@ -1347,7 +1386,8 @@ const EN_US: WebStrings = {
       standard: "Standard",
       deep: "Deep",
       stealth: "Stealth",
-      stage2: "Re-check",
+      stage2: "Append",
+      stage2_confirm: "Independent Re-check",
       stealth_stage2: "Stealth Re-check",
       standard_stage2: "Standard Re-check",
       deep_stage2: "Deep Re-check",
@@ -1393,6 +1433,7 @@ const EN_US: WebStrings = {
       mismatch_confirmed: "Mismatch Detected",
       mismatch_unattributed: "Abnormal / Unattributed",
       blind_completed: "Blind Check Done",
+      insufficient_data: "Insufficient Data",
       failed: "Check Failed",
     },
     checkingClearLabel: "Checking",
