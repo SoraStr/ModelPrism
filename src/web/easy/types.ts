@@ -112,7 +112,10 @@ export interface NeutralAccessNote {
     | "probe_interception_pong"
     | "non_canonical_anthropic_id"
     | "forged_thinking_signature"
-    | "thinking_signature_size_anomaly";
+    | "thinking_signature_size_anomaly"
+    | "leaked_control_tag"
+    | "impossible_token_arithmetic"
+    | "constant_pegged_output_tokens";
   title: string;
   detail: string;
   affectedModels: string[];

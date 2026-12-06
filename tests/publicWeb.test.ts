@@ -837,8 +837,8 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
       reportedModel: "claude-fable-5-1",
       repeatCount: 4,
       inputTokensFn: (ck, r) => {
-        if (ck === "hex_favorite|en") return r === 3 ? 90 : 83;
-        if (ck === "rgb_random|en") return r >= 2 ? 107 : 90;
+        if (ck === "hex_favorite|en") return r === 3 ? 115 : 83;
+        if (ck === "rgb_random|en") return r >= 2 ? 130 : 90;
         return 95;
       },
     });
@@ -1773,5 +1773,103 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
       refCount: 6,
     });
     expect(repQuickMismatch.rareColorEvidence).toBeUndefined();
+  });
+
+  it("hardens Edge Relay against NAT64 SSRF, HTTP 303 POST-to-GET conversion, cross-subdomain credential leaks, and IPv6 /128 rate-limit evasion", async () => {
+    const { assertPublicOutboundUrl, handleWorkerApiRequest, normalizeRateLimitKey, resetFallbackRateLimiterForTests } =
+      await import("../worker/probeHandler.js");
+
+    // 1. NAT64 RFC 6052 (64:ff9b::/96) & RFC 8215 (64:ff9b:1::/48) blocked
+    expect(() => assertPublicOutboundUrl("https://[64:ff9b::169.254.169.254]/v1/chat/completions")).toThrow();
+    expect(() => assertPublicOutboundUrl("https://[64:ff9b:1::10.0.0.1]/v1/chat/completions")).toThrow();
+
+    // 2. HTTP 303 POST-to-GET redirect rejected on /api/probe
+    const r303 = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/probe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: ORIGIN,
+          "Sec-Fetch-Site": "same-origin",
+        },
+        body: JSON.stringify({
+          url: "https://relay-a.example.com/v1/chat/completions",
+          headers: { Authorization: "Bearer sk-secret-token" },
+          body: "{}",
+        }),
+      }),
+      {},
+      {
+        upstreamFetch: async () =>
+          new Response(null, {
+            status: 303,
+            headers: { Location: "https://other.example.org/secret-get-target" },
+          }),
+      }
+    );
+    expect(r303.status).toBe(400);
+
+    // 3. Cross-subdomain redirect (even sharing last-2-labels .example.co.uk) strips Authorization
+    const hopHeaders: Array<Record<string, string>> = [];
+    const rSub = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/probe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: ORIGIN,
+          "Sec-Fetch-Site": "same-origin",
+        },
+        body: JSON.stringify({
+          url: "https://tenant-a.shared-cloud.co.uk/v1/chat/completions",
+          headers: { Authorization: "Bearer sk-secret-subdomain", "X-Custom-Auth": "top-secret-123" },
+          body: "{}",
+        }),
+      }),
+      {},
+      {
+        upstreamFetch: async (url, init) => {
+          hopHeaders.push((init?.headers ?? {}) as Record<string, string>);
+          if (String(url).includes("tenant-a")) {
+            return new Response(null, {
+              status: 307,
+              headers: { Location: "https://tenant-b.shared-cloud.co.uk/v1/chat/completions" },
+            });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        },
+      }
+    );
+    expect(rSub.status).toBe(200);
+    expect(hopHeaders).toHaveLength(2);
+    expect(hopHeaders[0].Authorization).toBe("Bearer sk-secret-subdomain");
+    expect(hopHeaders[1].Authorization).toBeUndefined();
+    expect(hopHeaders[1]["X-Custom-Auth"]).toBeUndefined();
+
+    // 4. IPv6 /64 rate-limit bucketing groups rotating interface IDs in the same /64
+    expect(normalizeRateLimitKey("2001:db8:abcd:0012::1")).toBe("2001:db8:abcd:12::/64");
+    expect(normalizeRateLimitKey("2001:db8:abcd:12:ffff:eeee:dddd:cccc")).toBe("2001:db8:abcd:12::/64");
+    resetFallbackRateLimiterForTests();
+    const mkReq = (ip: string) =>
+      new Request(`${ORIGIN}/api/probe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: ORIGIN,
+          "Sec-Fetch-Site": "same-origin",
+          "cf-connecting-ip": ip,
+        },
+        body: JSON.stringify({
+          url: "https://api.openai.com/v1/chat/completions",
+          headers: {},
+          body: "{}",
+        }),
+      });
+    const okFetch: typeof fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 });
+    const rl1 = await handleWorkerApiRequest(mkReq("2606:4700:10:20::1"), {}, { upstreamFetch: okFetch, rateLimitPerMin: 2 });
+    const rl2 = await handleWorkerApiRequest(mkReq("2606:4700:10:20::2"), {}, { upstreamFetch: okFetch, rateLimitPerMin: 2 });
+    const rl3 = await handleWorkerApiRequest(mkReq("2606:4700:10:20::3"), {}, { upstreamFetch: okFetch, rateLimitPerMin: 2 });
+    expect(rl1.status).toBe(200);
+    expect(rl2.status).toBe(200);
+    expect(rl3.status).toBe(429);
   });
 });

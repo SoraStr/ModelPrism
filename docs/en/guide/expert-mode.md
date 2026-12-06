@@ -19,11 +19,11 @@
 
 | Compare Mode | Use Case | Primary Distance |
 | :--- | :--- | :--- |
-| **`same_gateway`** | Before/after drift or proxy verification on one gateway | `u_reg_clipped` / `energy_reg` + exact Hex JSD |
+| **`same_gateway`** | Before/after drift or proxy verification on one gateway | `u_reg_clipped` / `energy_reg` + multi-scale `hybrid` gate |
 | **`cross_provider`** | Same model family across distinct cloud providers / quantization stacks | Study S2 calibrated multi-scale `hybrid` distance |
 
 ::: tip Cross-Provider Budget Note
-Easy Mode automatically upgrades cross-provider comparisons to **Standard (60 calls/side, 20 prompts, 0% FAR on Study S2)**. Runs with `<= 12` shared prompts are flagged as `lowBudgetScreening`.
+Easy Mode automatically upgrades cross-provider comparisons to **Standard (60 calls/side, 20 prompts)**, while Expert/CLI **Deep (120 calls/side)** runs the paper's recommended **`20×6`** schedule (`0.441` is the Study S2 `6v6` in-sample zero-FAR cutoff, with ~`1.8%–2.7%` false-pass across equivalent windows). Runs with `<= 12` shared prompts are flagged as `lowBudgetScreening`.
 :::
 
 ## Reference Library & Custom Enrollment

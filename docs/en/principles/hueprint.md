@@ -60,7 +60,7 @@ Below are the mathematical methods used by this tool:
 
   - **Voxel JSD**: Partitions color space into grid cells to compare distributions and combines with energy distance into the `hybrid` distance for 1:N attribution ranking and Study S2 cross-provider A/B comparison (resilient to minor color jitter introduced by different providers or quantization).
 
-  - **Exact Hex JSD**: Compares exact `#RRGGBB` overlap. Once energy distance passes, this specifically distinguishes "completely identical" from "same underlying model with mild route or surface drift" (`>= 0.35` is flagged as mild drift).
+  - **Exact Hex JSD**: Compares exact `#RRGGBB` overlap. Once energy distance passes, high exact-hex divergence (`>= 0.55`) flags mild surface or route drift (while same-gateway A/B compare uses the multi-scale `hybrid <= 1.30 * tau_hybrid` gate to avoid finite-sample false drift).
 
   - **Side-Channel JSD**: Compares casing, `#` prefix usage, RGB formatting, and thinking-trace habits to help identify formatting rewrites and reasoning-mode differences.
 

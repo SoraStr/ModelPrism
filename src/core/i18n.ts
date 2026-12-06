@@ -61,7 +61,7 @@ export interface I18nDictionary {
     mismatchLowNeighbors: (claimed: string) => string;
     suspiciousTightUnlisted: (claimed: string) => string;
     unknownModel: (claimed: string, top: string | null) => string;
-    unknownModelLowNeighbors: (claimed: string) => string;
+    unknownModelLowNeighbors: (claimed: string, isSelfAudit?: boolean) => string;
     unknownStealthMissing: (claimed: string) => string;
     insufficientReference: (claimed: string) => string;
     insufficientData: () => string;
@@ -92,7 +92,7 @@ export interface I18nDictionary {
       stage2Plan?: Stage2Recommendation
     ) => string;
     unknownModel: (claimed: string, top: string | null, topScore: number | null) => string;
-    unknownModelLowNeighbors: (claimed: string, gate?: AttributionGateResult) => string;
+    unknownModelLowNeighbors: (claimed: string, gate?: AttributionGateResult, isSelfAudit?: boolean) => string;
     unknownStealthMissing: (claimed: string, top: string | null, topScore: number | null, lowNeighbors?: boolean, gate?: AttributionGateResult) => string;
     insufficientReference: (
       claimed: string,
@@ -126,7 +126,7 @@ export interface I18nDictionary {
   };
   anomalies: {
     unrequested_reasoning_traces: { title: string; detail: (count: number, pct: string) => string };
-    hidden_token_overhead: { title: string; detail: (count: number, pct: string) => string };
+    hidden_token_overhead: { title: string; detail: (count: number, pct: string, minTokens?: number) => string };
     injected_system_prompt: {
       title: string;
       detail: (count: number, pct: string, medTokens: number, medCached: number | null) => string;
@@ -151,6 +151,18 @@ export interface I18nDictionary {
     thinking_signature_size_anomaly: {
       title: string;
       detail: (count: number, pct: string, medianKb: string) => string;
+    };
+    leaked_control_tag: {
+      title: string;
+      detail: (count: number, pct: string, tags: string[]) => string;
+    };
+    impossible_token_arithmetic: {
+      title: string;
+      detail: (count: number, pct: string, example: string) => string;
+    };
+    constant_pegged_output_tokens: {
+      title: string;
+      detail: (peggedTokens: number, count: number, total: number, distinctOutputs: number) => string;
     };
   };
   ui: {
@@ -208,11 +220,23 @@ const EN_US: I18nDictionary = {
       `Does not match ${claimed} — No close model in library / gateway uses mixed routing`,
     suspiciousTightUnlisted: (claimed) =>
       `Borderline match for ${claimed} — No close baseline in library (single-model distribution)`,
-    unknownModel: (claimed) => `Unlisted model: ${claimed}`,
-    unknownModelLowNeighbors: (claimed) =>
-      claimed
-        ? `Unlisted model: ${claimed} — No close model in library / gateway uses mixed routing`
-        : "No close model in library / gateway uses mixed routing",
+    unknownModel: (claimed, top) =>
+      claimed.trim()
+        ? `Unlisted model: ${claimed}`
+        : top
+          ? `Blind check complete — closest to ${top}`
+          : "Blind check complete",
+    unknownModelLowNeighbors: (claimed, isSelfAudit) => {
+      const clean = claimed.trim();
+      if (isSelfAudit) {
+        return clean
+          ? `Unlisted model: ${clean} — No high-confidence library match (or shifted by host harness)`
+          : "Blind self-audit — No high-confidence library match (unlisted model or host harness shift)";
+      }
+      return clean
+        ? `Unlisted model: ${clean} — No close model in library / gateway uses mixed routing`
+        : "Blind check — No close model in library / gateway uses mixed routing";
+    },
     unknownStealthMissing: (claimed) => `No Stealth baseline for ${claimed}`,
     insufficientReference: (claimed) => `Reference baseline has too few samples: ${claimed}`,
     insufficientData: () => "Insufficient valid responses to verify",
@@ -252,12 +276,26 @@ const EN_US: I18nDictionary = {
       ` Note: ${claimed} has a small reference (~${Math.round(refMedianN)} samples/prompt), which can make the distance reading noisier.`,
     suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2, stage2Plan) =>
       `${claimed} still ranks #1 across the library with matching colors (Hex JSD ${hexJsd.toFixed(3)}), though distance (${energy.toFixed(4)}) slightly exceeds τ (${tau.toFixed(4)}). Because its reference is small (~${Math.round(refMedianN)} samples/prompt), this is marked borderline instead of mismatch.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
-    unknownModel: (claimed, top, topScore) =>
-      top
-        ? `No reference on file for "${claimed}". Closest match: ${top} (${topScore}/100).`
-        : `No reference on file for "${claimed}". You can save this run as your own reference.`,
-    unknownModelLowNeighbors: (claimed, gate) =>
-      `No reference on file for "${claimed}", and ${formatLowNeighborReason("en-US", gate)}.`,
+    unknownModel: (claimed, top, topScore) => {
+      const clean = claimed.trim();
+      if (!clean) {
+        return top
+          ? `Blind 1:N check (no claimed model). Closest reference: ${top} (${topScore}/100).`
+          : "Blind 1:N check (no claimed model), with no close match in the library.";
+      }
+      return top
+        ? `No reference on file for "${clean}". Closest match: ${top} (${topScore}/100).`
+        : `No reference on file for "${clean}". You can save this run as your own reference.`;
+    },
+    unknownModelLowNeighbors: (claimed, gate, isSelfAudit) => {
+      const clean = claimed.trim();
+      const reason = isSelfAudit
+        ? formatSelfAuditLowNeighborReason("en-US", gate)
+        : formatLowNeighborReason("en-US", gate);
+      return clean
+        ? `No reference on file for "${clean}", and ${reason}.`
+        : `${isSelfAudit ? "Blind self-audit" : "Blind 1:N check"} (no claimed model), and ${reason}.`;
+    },
     unknownStealthMissing: (claimed, top, topScore, lowNeighbors, gate) => {
       const reason = formatLowNeighborReason("en-US", gate);
       const capReason = reason.charAt(0).toUpperCase() + reason.slice(1);
@@ -317,7 +355,8 @@ const EN_US: I18nDictionary = {
     },
     hidden_token_overhead: {
       title: "Extra output tokens detected",
-      detail: (count, pct) => `${count} response(s) (${pct}) billed over 35 output tokens for a short color reply.`,
+      detail: (count, pct, minTokens = 35) =>
+        `${count} response(s) (${pct}) billed over ${minTokens} output tokens for a short color reply.`,
     },
     injected_system_prompt: {
       title: "Hidden system prompt added",
@@ -379,6 +418,21 @@ const EN_US: I18nDictionary = {
       detail: (count, pct, medianKb) =>
         `${count} response(s) (${pct}) reported 0 thinking tokens while returning ~${medianKb} KB of encrypted thinking data.`,
     },
+    leaked_control_tag: {
+      title: "Non-official control tags leaked in reply",
+      detail: (count, pct, tags) =>
+        `${count} response(s) (${pct}) leaked internal/proxy control tags (${tags.join(", ")}) directly in raw output, pointing to a reverse-proxy or custom template wrapper.`,
+    },
+    impossible_token_arithmetic: {
+      title: "Impossible output token arithmetic",
+      detail: (count, pct, example) =>
+        `${count} valid color reply/replies (${pct}) reported fewer visible output tokens than physically required to encode the color (${example}), suggesting local relay usage estimation or billing distortion.`,
+    },
+    constant_pegged_output_tokens: {
+      title: "Output tokens pegged to a constant value",
+      detail: (peggedTokens, count, total, distinctOutputs) =>
+        `${count}/${total} non-truncated calls billed an identical ${peggedTokens} output tokens across ${distinctOutputs} distinct color replies, pointing to synthetic or fixed-cap usage reporting.`,
+    },
   },
   ui: {
     appName: "ModelPrism",
@@ -435,11 +489,23 @@ const ZH_CN: I18nDictionary = {
       `与 ${claimed} 不符，指纹库无相近模型/该网关采用混合路由`,
     suspiciousTightUnlisted: (claimed) =>
       `与 ${claimed} 差异临界，指纹库无匹配基线（单模型收敛分布）`,
-    unknownModel: (claimed) => `未收录模型：${claimed}`,
-    unknownModelLowNeighbors: (claimed) =>
-      claimed
-        ? `未收录模型：${claimed}，指纹库无相近模型/该网关采用混合路由`
-        : "指纹库无相近模型/该网关采用混合路由",
+    unknownModel: (claimed, top) =>
+      claimed.trim()
+        ? `未收录模型：${claimed}`
+        : top
+          ? `全库盲测完成，最接近 ${top}`
+          : "全库盲测完成",
+    unknownModelLowNeighbors: (claimed, isSelfAudit) => {
+      const clean = claimed.trim();
+      if (isSelfAudit) {
+        return clean
+          ? `未收录模型：${clean}，指纹库无高置信匹配（或受宿主提示词/参数偏移影响）`
+          : "全库盲测自检：指纹库无高置信匹配（未收录模型或受宿主提示词/参数偏移影响）";
+      }
+      return clean
+        ? `未收录模型：${clean}，指纹库无相近模型/该网关采用混合路由`
+        : "全库盲测：指纹库无相近模型/该网关采用混合路由";
+    },
     unknownStealthMissing: (claimed) => `${claimed} 缺少隐蔽探针基线`,
     insufficientReference: (claimed) => `参考样本不足，无法核验：${claimed}`,
     insufficientData: () => "有效颜色样本不足，无法完成校验",
@@ -479,12 +545,26 @@ const ZH_CN: I18nDictionary = {
       ` 注：${claimed} 的参考样本偏少（每题约 ${Math.round(refMedianN)} 次），结果波动可能偏大。`,
     suspiciousSmallBaselineTop1: (claimed, energy, tau, hexJsd, refMedianN, recS2, stage2Plan) =>
       `${claimed} 在全库仍排第 1 且颜色高度吻合（Hex JSD ${hexJsd.toFixed(3)}），仅能量距离（${energy.toFixed(4)}）略超阈值 τ（${tau.toFixed(4)}）。因该模型参考样本偏少（每题约 ${Math.round(refMedianN)} 次），暂按临界处理而非直接判不符。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
-    unknownModel: (claimed, top, topScore) =>
-      top
-        ? `模型库暂无 "${claimed}" 的参考样本，最接近 ${top}（${topScore}/100）。`
-        : `模型库暂无 "${claimed}" 的参考样本，可保存为我的样本。`,
-    unknownModelLowNeighbors: (claimed, gate) =>
-      `模型库暂无 "${claimed}" 的参考样本，且${formatLowNeighborReason("zh-CN", gate)}。`,
+    unknownModel: (claimed, top, topScore) => {
+      const clean = claimed.trim();
+      if (!clean) {
+        return top
+          ? `未指定标称模型（全库盲测 1:N），最接近参考样本 ${top}（${topScore}/100）。`
+          : "未指定标称模型（全库盲测 1:N），模型库中暂无接近的参考样本。";
+      }
+      return top
+        ? `模型库暂无 "${clean}" 的参考样本，最接近 ${top}（${topScore}/100）。`
+        : `模型库暂无 "${clean}" 的参考样本，可保存为我的样本。`;
+    },
+    unknownModelLowNeighbors: (claimed, gate, isSelfAudit) => {
+      const clean = claimed.trim();
+      const reason = isSelfAudit
+        ? formatSelfAuditLowNeighborReason("zh-CN", gate)
+        : formatLowNeighborReason("zh-CN", gate);
+      return clean
+        ? `模型库暂无 "${clean}" 的参考样本，且${reason}。`
+        : `${isSelfAudit ? "未指定标称模型（全库盲测自检）" : "未指定标称模型（全库盲测 1:N）"}，且${reason}。`;
+    },
     unknownStealthMissing: (claimed, top, topScore, lowNeighbors, gate) =>
       `"${claimed}" 暂无伪装模式参考样本，请改用快速、标准或深度模式检测。${lowNeighbors ? `${formatLowNeighborReason("zh-CN", gate)}。` : top ? `最接近的伪装模型：${top}（${topScore}/100）。` : ""}`,
     insufficientReference: (claimed, shared, qualified, minRequired, isCustom) =>
@@ -541,7 +621,8 @@ const ZH_CN: I18nDictionary = {
     },
     hidden_token_overhead: {
       title: "输出 Token 偏高",
-      detail: (count, pct) => `共 ${count} 条简短色彩回答（${pct}）消耗了超过 35 个输出 Token。`,
+      detail: (count, pct, minTokens = 35) =>
+        `共 ${count} 条简短色彩回答（${pct}）消耗了超过 ${minTokens} 个输出 Token。`,
     },
     injected_system_prompt: {
       title: "接口悄悄加了系统提示词",
@@ -602,6 +683,21 @@ const ZH_CN: I18nDictionary = {
       title: "存在未显示的思考消耗",
       detail: (count, pct, medianKb) =>
         `共 ${count} 条回答（${pct}）账单未显示思考 Token，却返回了约 ${medianKb} KB 的加密思考内容。`,
+    },
+    leaked_control_tag: {
+      title: "正文漏出非官方控制标签",
+      detail: (count, pct, tags) =>
+        `共 ${count} 条回答（${pct}）的正文直接出现非官方控制标签（${tags.join("、")}），高度指向逆向桥接或自定义模板中转层。`,
+    },
+    impossible_token_arithmetic: {
+      title: "Token 计费算术异常",
+      detail: (count, pct, example) =>
+        `共 ${count} 条有效色值回答（${pct}）扣除思考后剩余可见输出 Token 低于编码该色值的物理下限（如 ${example}），疑似中转本地估算或账单失真。`,
+    },
+    constant_pegged_output_tokens: {
+      title: "输出 Token 恒定锁死",
+      detail: (peggedTokens, count, total, distinctOutputs) =>
+        `共 ${count}/${total} 条未截断回答在产出 ${distinctOutputs} 种不同色值文本时，却一律上报恒定的 ${peggedTokens} 个输出 Token，疑似中转伪造或按上限固定计费。`,
     },
   },
   ui: {
@@ -714,6 +810,23 @@ function formatLowNeighborReason(locale: Locale, gate?: AttributionGateResult): 
   return locale === "zh-CN"
     ? `Top-10 最近邻得分均低于 ${cutoff}：${LOW_NEIGHBOR_COPY_ZH}`
     : `all Top-10 nearest neighbors scored below ${cutoff}: ${LOW_NEIGHBOR_COPY_EN}`;
+}
+
+function formatSelfAuditLowNeighborReason(locale: Locale, gate?: AttributionGateResult): string {
+  if (gate && gate.reason === "excess_dispersion" && gate.excessDispersion !== null) {
+    return locale === "zh-CN"
+      ? `样本内超散度偏高（Δ=${gate.excessDispersion.toFixed(3)} > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}），可能由宿主默认采样温度、长系统提示词干扰或模型不在库内所致`
+      : `within-cell excess dispersion is elevated (Δ=${gate.excessDispersion.toFixed(3)} > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}), which can reflect host temperature defaults, system-prompt shift, or an unlisted model`;
+  }
+  const cutoff = gate?.modeCutoff ?? LOW_NEIGHBOR_SCORE_CUTOFF;
+  if (gate && !gate.passed && gate.excessDispersion !== null && gate.excessDispersion <= 0.02) {
+    return locale === "zh-CN"
+      ? `Top-10 最近邻得分均低于 ${cutoff}，但回答分布稳定收敛（Δ=${gate.excessDispersion.toFixed(3)}），可能为未收录模型或受宿主系统提示词偏移影响`
+      : `all Top-10 nearest neighbors scored below ${cutoff} with tight within-cell dispersion (Δ=${gate.excessDispersion.toFixed(3)}), pointing to an unlisted model or host system-prompt shift`;
+  }
+  return locale === "zh-CN"
+    ? `Top-10 最近邻得分均低于 ${cutoff}，可能是未收录模型或受宿主提示词与采样参数偏移影响`
+    : `all Top-10 nearest neighbors scored below ${cutoff}, which may reflect an unlisted model or host harness prompt/sampling shift`;
 }
 
 /**

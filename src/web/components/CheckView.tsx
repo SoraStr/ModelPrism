@@ -1064,9 +1064,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
               ? strings.check.sigForged
               : sigCheckResult.status === "ignored_by_proxy"
                 ? strings.check.sigIgnored
-                : sigCheckResult.status === "no_thinking_block"
-                  ? strings.check.sigNoBlock
-                  : `${strings.check.sigError}${sigCheckResult.tamperDetail ?? ""}`}
+                : sigCheckResult.status === "control_rejected"
+                  ? strings.check.sigControlRejected
+                  : sigCheckResult.status === "no_thinking_block"
+                    ? strings.check.sigNoBlock
+                    : `${strings.check.sigError}${sigCheckResult.tamperDetail ?? ""}`}
         </span>
       </div>
     ) : null;

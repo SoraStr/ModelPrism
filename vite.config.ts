@@ -7,6 +7,22 @@ import { handleWorkerApiRequest } from "./worker/probeHandler.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+function isAllowedLocalDevHost(rawHost: string | undefined): boolean {
+  if (!rawHost) return false;
+  const trimmed = rawHost.trim().toLowerCase();
+  if (!trimmed || /[\s/\\@]/.test(trimmed)) return false;
+  if (trimmed.startsWith("[")) {
+    const close = trimmed.indexOf("]");
+    if (close < 0) return false;
+    const ipv6 = trimmed.slice(1, close);
+    const rest = trimmed.slice(close + 1);
+    if (rest && !/^:\d{1,5}$/.test(rest)) return false;
+    return ipv6 === "::1";
+  }
+  const hostname = trimmed.replace(/:\d{1,5}$/, "");
+  return hostname === "localhost" || hostname === "127.0.0.1";
+}
+
 /**
  * Mounts the exact Cloudflare Worker `/api/*` stateless relay handler inside
  * `vite dev` / `vite preview` so both Edge Relay and Browser Direct modes work locally.
@@ -23,8 +39,19 @@ function hueprintDevEdgeRelayPlugin(): Plugin {
       return;
     }
 
+    if (!isAllowedLocalDevHost(req.headers.host)) {
+      res.statusCode = 403;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(
+        JSON.stringify({
+          error: "Forbidden Host header on local dev relay; only localhost/127.0.0.1/[::1] are permitted.",
+        })
+      );
+      return;
+    }
+
     try {
-      const host = req.headers.host || "localhost:5173";
+      const host = req.headers.host!;
       const fullUrl = `http://${host}${rawUrl}`;
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) {

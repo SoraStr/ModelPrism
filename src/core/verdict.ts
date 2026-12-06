@@ -155,10 +155,13 @@ function composeFinalScoreFromBase(params: {
       label: zh ? extraHardCap.labelZh : extraHardCap.labelEn,
     });
   }
+  // Hard dispersion / routing / replay caps apply ONLY when 1:1 verification did not pass (`verdict !== "match"`).
+  // On a verified `match`, these signals remain visible as observational clues without crushing the score to 55.
   if (
-    attributionGate?.reason === "excess_dispersion" ||
-    (attributionGate?.excessDispersion != null &&
-      attributionGate.excessDispersion > ABG_CORE_MAX_EXCESS_DISPERSION)
+    verdict !== "match" &&
+    (attributionGate?.reason === "excess_dispersion" ||
+      (attributionGate?.excessDispersion != null &&
+        attributionGate.excessDispersion > ABG_CORE_MAX_EXCESS_DISPERSION))
   ) {
     hardCaps.push({
       code: "cap_excess_dispersion",
@@ -166,7 +169,7 @@ function composeFinalScoreFromBase(params: {
       label: zh ? "色彩分布超散度偏高（疑似混流）" : "Elevated color dispersion (possible mixing)",
     });
   }
-  if (!isSelfAudit) {
+  if (!isSelfAudit && verdict !== "match") {
     if (byCode.has("mixed_upstream_telemetry")) {
       hardCaps.push({
         code: "cap_mixed_upstream",
@@ -275,6 +278,22 @@ function composeFinalScoreFromBase(params: {
         code: "channel_telemetry_shape",
         penalty: 4,
         label: zh ? "非标准 ID 或签名体积异常" : "Non-canonical ID or signature shape",
+      });
+    }
+
+    if (byCode.has("leaked_control_tag")) {
+      channelItems.push({
+        code: "channel_leaked_control_tag",
+        penalty: 10,
+        label: zh ? "正文漏出非官方控制标签" : "Leaked non-official control tags",
+      });
+    }
+
+    if (byCode.has("constant_pegged_output_tokens")) {
+      channelItems.push({
+        code: "channel_constant_pegged_output_tokens",
+        penalty: 8,
+        label: zh ? "输出 Token 恒定锁死" : "Constant pegged output_tokens",
       });
     }
 
@@ -394,7 +413,7 @@ export function applySignatureCheckToReport(
   let headline = report.headline;
   if (report.verdict === "match" && report.claimedModelResolved) {
     const dict = getDictionary(report.locale);
-    const hasSurfaceDrift = report.claimedModelResolved.metrics.hex_jsd >= 0.35;
+    const hasSurfaceDrift = report.claimedModelResolved.metrics.hex_jsd >= 0.55;
     headline = hasSurfaceDrift
       ? dict.verdictHeadlines.matchWithSurfaceDrift(
           report.claimedModelResolved.modelId,
@@ -650,55 +669,41 @@ function summarizeCellMap(
   return out;
 }
 
-function summarizeModelCells(
+function getStandardModelCells(
   model: ReferenceModel,
-  mode: "standard" | "implicit" | "both",
-  preferCotProfile = false,
-  queryCellKeys?: readonly string[],
-  baseMinRequired = 2
-): { cells: Record<string, CellSummary>; profile: "standard" | "cot_low" } {
-  if (preferCotProfile) {
-    const hasCotStd = Boolean(model.cotCells && Object.keys(model.cotCells).length > 0);
-    const hasCotImp = Boolean(
-      model.cotImplicitCells && Object.keys(model.cotImplicitCells).length > 0
-    );
-    const cotSource: Record<string, ReferenceCell> | null =
-      mode === "both" && (hasCotStd || hasCotImp)
-        ? {
-            ...(hasCotStd ? model.cotCells! : model.cells),
-            ...(hasCotImp ? model.cotImplicitCells! : model.implicitCells ?? {}),
-          }
-        : mode === "implicit" && hasCotImp
-          ? model.cotImplicitCells!
-          : mode === "standard" && hasCotStd
-            ? model.cotCells!
-            : null;
-    if (cotSource) {
-      const cotSummarized = summarizeCellMap(cotSource);
-      const cotCount = Object.keys(cotSummarized).length;
-      if (cotCount >= 2) {
-        if (!queryCellKeys || queryCellKeys.length === 0) {
-          return { cells: cotSummarized, profile: "cot_low" };
-        }
-        const minReq = Math.max(2, Math.min(baseMinRequired, Math.ceil(cotCount * 0.6)));
-        let shared = 0;
-        for (const ck of queryCellKeys) {
-          if (ck in cotSummarized) shared++;
-        }
-        if (shared >= minReq) {
-          return { cells: cotSummarized, profile: "cot_low" };
-        }
-      }
-    }
-  }
-
+  mode: "standard" | "implicit" | "both"
+): Record<string, CellSummary> {
   const sourceCells: Record<string, ReferenceCell> =
     mode === "both"
       ? { ...model.cells, ...(model.implicitCells ?? {}) }
       : mode === "implicit" && model.implicitCells && Object.keys(model.implicitCells).length > 0
         ? model.implicitCells
         : model.cells;
-  return { cells: summarizeCellMap(sourceCells), profile: "standard" };
+  return summarizeCellMap(sourceCells);
+}
+
+function getCotModelCells(
+  model: ReferenceModel,
+  mode: "standard" | "implicit" | "both"
+): Record<string, CellSummary> | null {
+  const hasCotStd = Boolean(model.cotCells && Object.keys(model.cotCells).length > 0);
+  const hasCotImp = Boolean(
+    model.cotImplicitCells && Object.keys(model.cotImplicitCells).length > 0
+  );
+  const cotSource: Record<string, ReferenceCell> | null =
+    mode === "both" && (hasCotStd || hasCotImp)
+      ? {
+          ...(hasCotStd ? model.cotCells! : model.cells),
+          ...(hasCotImp ? model.cotImplicitCells! : model.implicitCells ?? {}),
+        }
+      : mode === "implicit" && hasCotImp
+        ? model.cotImplicitCells!
+        : mode === "standard" && hasCotStd
+          ? model.cotCells!
+          : null;
+  if (!cotSource) return null;
+  const cotSummarized = summarizeCellMap(cotSource);
+  return Object.keys(cotSummarized).length >= 2 ? cotSummarized : null;
 }
 
 function extractQuerySwatches(queryCells: Record<string, CellSummary>): string[] {
@@ -743,7 +748,8 @@ function selectThreshold(
   thresholds: ThresholdsData,
   queryCells: Record<string, CellSummary>,
   useUStat: boolean,
-  stage?: "stage1" | "stage2" | "auto"
+  stage?: "stage1" | "stage2" | "auto",
+  refMedianReps?: number | null
 ): {
   protocol: string;
   metric: "u_reg_clipped" | "energy_reg";
@@ -755,18 +761,23 @@ function selectThreshold(
 } {
   const cellKeys = Object.keys(queryCells);
   const cellCounts = Object.values(queryCells).map((c) => c.n_valid);
-  const medReps = median(cellCounts) ?? 0;
+  const queryMedReps = median(cellCounts) ?? 0;
+  const effectiveMedReps =
+    refMedianReps != null && Number.isFinite(refMedianReps) && refMedianReps > 0
+      ? Math.min(queryMedReps, refMedianReps)
+      : queryMedReps;
   const nCells = cellCounts.length;
   const metric: "u_reg_clipped" | "energy_reg" = useUStat ? "u_reg_clipped" : "energy_reg";
   const allStealth = cellKeys.length > 0 && cellKeys.every((k) => k.startsWith("imp_"));
   const stage2MinReps = allStealth ? 4 : 5;
-  const hasDeepReps = medReps >= stage2MinReps;
+  const queryHasDeepReps = queryMedReps >= stage2MinReps;
+  const effectiveHasDeepReps = effectiveMedReps >= stage2MinReps;
   const stageUsed: "stage1" | "stage2" =
-    stage === "stage2" || (stage !== "stage1" && hasDeepReps) ? "stage2" : "stage1";
+    stage === "stage2" || (stage !== "stage1" && queryHasDeepReps) ? "stage2" : "stage1";
 
-  // Select the statistical cutoff strictly from actual scored cell count and repetition depth
-  // so an independent 20x3 confirmation batch never borrows a 6-rep B6v6 cutoff.
-  if (hasDeepReps) {
+  // Select the statistical cutoff from effective joint repetition depth `min(queryMedReps, refMedianReps)`
+  // so a 2- or 3-rep reference baseline is never judged against a tighter 6v6 cutoff.
+  if (effectiveHasDeepReps) {
     if (nCells <= 12) {
       return {
         protocol: "B10_stage2",
@@ -789,7 +800,9 @@ function selectThreshold(
     };
   }
 
-  if (nCells <= 12) {
+  // Ultra-sparse 2-rep references have elevated U-stat variance; avoid shrinking below B3v3 on 10-cell slices.
+  const isUltraSparseRef = refMedianReps != null && refMedianReps <= 2;
+  if (nCells <= 12 && !isUltraSparseRef) {
     return {
       protocol: "B10_stage1",
       metric,
@@ -937,7 +950,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const validWithReasoning = validSamples.filter(sampleHasReasoning).length;
   const queryCotRate =
     validSamples.length > 0 ? validWithReasoning / validSamples.length : 0;
-  const preferCotProfile = queryCotRate >= 0.4;
+  const evaluateCotProfile = queryCotRate >= 0.15;
   const latencies = options.samples
     .map((s) => s.latency_ms)
     .filter((v): v is number => v != null && Number.isFinite(v));
@@ -1013,6 +1026,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   if (isInsufficientData) {
     return {
       locale,
+      libraryVersion: library.version,
       verdict: "unknown",
       insufficientData: true,
       matchScore: 0,
@@ -1071,26 +1085,19 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const claimedDescriptor = claimedRef ?? { id: options.claimedModel };
   let claimedRefCoverage: { sharedCells: number; jointQualifiedCells: number } | null = null;
 
-  for (const model of library.models) {
-    const { cells: refCells, profile: reasoningProfile } = summarizeModelCells(
-      model,
-      cellMode,
-      preferCotProfile,
-      queryCellKeys,
-      baseMinRequired
-    );
+  const scoreProfile = (
+    refCells: Record<string, CellSummary>,
+    profile: "standard" | "cot_low"
+  ) => {
     const refCellCount = Object.keys(refCells).length;
     if (refCellCount < 2) {
-      if (claimedRef && model.id === claimedRef.id) {
-        const sharedCount = queryCellKeys.filter((ck) => Boolean(refCells[ck])).length;
-        const jointQ = queryCellKeys.filter(
-          (ck) =>
-            (refCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell &&
-            (queryCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell
-        ).length;
-        claimedRefCoverage = { sharedCells: sharedCount, jointQualifiedCells: jointQ };
-      }
-      continue;
+      const sharedCount = queryCellKeys.filter((ck) => Boolean(refCells[ck])).length;
+      const jointQ = queryCellKeys.filter(
+        (ck) =>
+          (refCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell &&
+          (queryCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell
+      ).length;
+      return { qualified: false as const, sharedCount, jointQ };
     }
     const agg = computeAggregateDistance(refCells, queryCells, {
       includeReasoningSideChannel: queryHasReasoning,
@@ -1101,22 +1108,60 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         (refCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell &&
         (queryCells[ck]?.n_valid ?? 0) >= requiredRepsPerCell
     ).length;
-    if (claimedRef && model.id === claimedRef.id) {
-      claimedRefCoverage = {
-        sharedCells: sharedKeys.length,
-        jointQualifiedCells: jointQualified,
-      };
-    }
     if (
       !agg ||
       sharedKeys.length < requiredMinSharedForRef ||
       jointQualified < requiredMinJointQualified
     ) {
+      return { qualified: false as const, sharedCount: sharedKeys.length, jointQ: jointQualified };
+    }
+    const attrRatio = attributionCompositeRatio(agg.metrics, thresh.tauEnergy, thresh.tauHybrid);
+    return {
+      qualified: true as const,
+      refCells,
+      profile,
+      agg,
+      attrRatio,
+      sharedCount: sharedKeys.length,
+      jointQ: jointQualified,
+    };
+  };
+
+  for (const model of library.models) {
+    const stdCells = getStandardModelCells(model, cellMode);
+    const stdScored = scoreProfile(stdCells, "standard");
+
+    let chosen = stdScored.qualified ? stdScored : null;
+    if (evaluateCotProfile) {
+      const cotCells = getCotModelCells(model, cellMode);
+      if (cotCells) {
+        const cotScored = scoreProfile(cotCells, "cot_low");
+        if (cotScored.qualified) {
+          if (!chosen) {
+            chosen = cotScored;
+          } else {
+            const cotCloser =
+              cotScored.attrRatio < chosen.attrRatio - 1e-9 ||
+              (Math.abs(cotScored.attrRatio - chosen.attrRatio) <= 1e-9 && queryCotRate >= 0.5);
+            if (cotCloser) {
+              chosen = cotScored;
+            }
+          }
+        }
+      }
+    }
+
+    if (claimedRef && model.id === claimedRef.id) {
+      claimedRefCoverage = chosen
+        ? { sharedCells: chosen.sharedCount, jointQualifiedCells: chosen.jointQ }
+        : { sharedCells: stdScored.sharedCount, jointQualifiedCells: stdScored.jointQ };
+    }
+    if (!chosen) {
       continue;
     }
 
+    const { refCells, profile: reasoningProfile, agg, attrRatio } = chosen;
     modelCellsCache.set(model.id, refCells);
-    const attrRatio = attributionCompositeRatio(agg.metrics, thresh.tauEnergy, thresh.tauHybrid);
     candidates.push({
       modelId: model.id,
       displayName: model.displayName,
@@ -1188,9 +1233,24 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   let recommendStage2 = false;
   let attributionConfirmed = false;
   let matchScore = 0;
-  let effectiveMetric: "u_reg_clipped" | "energy_reg" = thresh.metric;
-  let effectiveTauMid = thresh.tauMid;
-  let effectiveTauU0 = thresh.tauU0;
+  const claimedRefCellsPre = claimedRef ? modelCellsCache.get(claimedRef.id) : undefined;
+  const claimedSharedNsPre: number[] = [];
+  if (claimedRefCellsPre) {
+    for (const ck of Object.keys(queryCells)) {
+      const rc = claimedRefCellsPre[ck];
+      if (rc) claimedSharedNsPre.push(rc.n_valid);
+    }
+  }
+  const claimedRefMedianNPre = median(claimedSharedNsPre);
+  const claimedThresh =
+    claimedRefMedianNPre !== null
+      ? selectThreshold(thresholds, queryCells, canUseUStat, options.stage, claimedRefMedianNPre)
+      : thresh;
+
+  let effectiveProtocol = claimedThresh.protocol;
+  let effectiveMetric: "u_reg_clipped" | "energy_reg" = claimedThresh.metric;
+  let effectiveTauMid = claimedThresh.tauMid;
+  let effectiveTauU0 = claimedThresh.tauU0;
 
   const nextStage2Preset = resolveStage2Preset(undefined, options.samples, "independent");
   const nextStage2Plan: Stage2Recommendation = options.recommendedStage2Override ?? {
@@ -1199,22 +1259,24 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     calls: getPresetScheduleSpec(nextStage2Preset).expectedCalls,
   };
 
-  const syncEffectiveThreshold = (eff: { metric: "u_reg_clipped" | "energy_reg"; tau: number }) => {
+  const syncEffectiveThreshold = (
+    eff: { metric: "u_reg_clipped" | "energy_reg"; tau: number },
+    prot = effectiveProtocol
+  ) => {
+    effectiveProtocol = prot;
     effectiveMetric = eff.metric;
     effectiveTauMid = eff.tau;
-    if (eff.metric !== thresh.metric) {
-      const protCutoffs = (thresholds.cutoffs as Record<string, Record<string, { tau_u0?: number }>>)[
-        thresh.protocol
-      ];
-      effectiveTauU0 = protCutoffs?.[eff.metric]?.tau_u0;
-    }
+    const protCutoffs = (thresholds.cutoffs as Record<string, Record<string, { tau_u0?: number }>>)[
+      prot
+    ];
+    effectiveTauU0 = protCutoffs?.[eff.metric]?.tau_u0;
   };
 
   const effClaimed = claimedCandidate
-    ? candidateEffectiveMetric(claimedCandidate.metrics, thresh)
+    ? candidateEffectiveMetric(claimedCandidate.metrics, claimedThresh)
     : null;
   if (effClaimed) {
-    syncEffectiveThreshold(effClaimed);
+    syncEffectiveThreshold(effClaimed, claimedThresh.protocol);
   }
 
   const refCellsForAnomaly = claimedCandidate
@@ -1308,12 +1370,17 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         nextStage2Plan
       );
     } else if (lowNeighbors) {
+      const isSelfAuditMode = options.scoringMode === "subagent_self_audit";
       verdict = "unknown";
       matchScore = topCandidate ? topCandidate.matchScore : 0;
-      headline = dict.verdictHeadlines.unknownModelLowNeighbors(options.claimedModel);
+      headline = dict.verdictHeadlines.unknownModelLowNeighbors(
+        options.claimedModel,
+        isSelfAuditMode
+      );
       summary = dict.verdictSummaries.unknownModelLowNeighbors(
         options.claimedModel,
-        attributionGate
+        attributionGate,
+        isSelfAuditMode
       );
     } else {
       verdict = "unknown";
@@ -1329,8 +1396,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       );
     }
   } else {
-    const resolvedClaimed = effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, thresh);
-    syncEffectiveThreshold(resolvedClaimed);
+    const resolvedClaimed = effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, claimedThresh);
+    syncEffectiveThreshold(resolvedClaimed, claimedThresh.protocol);
     const dClaimed = resolvedClaimed.dist;
     const tau = resolvedClaimed.tau;
     matchScore = distanceToMatchScore(dClaimed, tau);
@@ -1343,15 +1410,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       ? attributionCompositeRatio(secondCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid)
       : Infinity;
 
-    const claimedRefCells = modelCellsCache.get(claimedRef.id);
-    const claimedSharedNs: number[] = [];
-    if (claimedRefCells) {
-      for (const ck of Object.keys(queryCells)) {
-        const rc = claimedRefCells[ck];
-        if (rc) claimedSharedNs.push(rc.n_valid);
-      }
-    }
-    const claimedRefMedianN = median(claimedSharedNs);
+    const claimedRefMedianN = claimedRefMedianNPre;
     let usedSmallBaselineRescue = false;
 
     const suspiciousCeiling = tau * 1.35;
@@ -1368,7 +1427,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     if (dClaimed <= tau && !hasBetterOther) {
       verdict = "match";
       attributionConfirmed = true;
-      const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.35;
+      const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.55;
       headline = hasSurfaceDrift
         ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedRef.id, matchScore)
         : dict.verdictHeadlines.match(claimedRef.id, matchScore);
@@ -1452,7 +1511,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       claimedRefMedianN <= 3 &&
       topCandidate !== null &&
       topCandidate.modelId === claimedCandidate.modelId &&
-      claimedCandidate.metrics.hex_jsd <= 0.35 &&
+      claimedCandidate.metrics.hex_jsd <= 0.55 &&
       dClaimed <= tau * 1.6
     ) {
       verdict = "suspicious";
@@ -1630,11 +1689,11 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     let hybridColorScore: number | null = null;
 
     if (claimedRef && claimedCandidate) {
-      const resolvedClaimed = effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, thresh);
+      const resolvedClaimed = effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, claimedThresh);
       primaryColorScore = distanceToCompositeColorScore(resolvedClaimed.dist, resolvedClaimed.tau);
       hybridColorScore = distanceToCompositeColorScore(
         claimedCandidate.metrics.hybrid,
-        thresh.tauHybrid
+        claimedThresh.tauHybrid
       );
       baseColorScore = Math.round(0.7 * primaryColorScore + 0.3 * hybridColorScore);
       if (verdict === "match") {
@@ -1692,7 +1751,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     matchScore = scoreBreakdown.finalScore;
 
     if (verdict === "match" && claimedRef && claimedCandidate) {
-      const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.35;
+      const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.55;
       headline = hasSurfaceDrift
         ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedRef.id, matchScore)
         : dict.verdictHeadlines.match(claimedRef.id, matchScore);
@@ -1717,6 +1776,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
 
   return {
     locale,
+    libraryVersion: library.version,
     verdict,
     matchScore,
     rawColorMatchScore,
@@ -1739,11 +1799,11 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     attributionMetric: "energy_hybrid",
     attributionConfirmed,
     attributionGate,
-    reasoningProfileUsed: preferCotProfile ? "cot_low" : "standard",
+    reasoningProfileUsed: (claimedCandidate ?? topCandidate)?.reasoningProfile ?? "standard",
     observedCotRate: Number(queryCotRate.toFixed(4)),
     stageUsed: thresh.stageUsed,
     thresholdUsed: {
-      protocol: thresh.protocol,
+      protocol: effectiveProtocol,
       metric: effectiveMetric,
       tauMid: effectiveTauMid,
       tauU0: effectiveTauU0,
@@ -1957,12 +2017,15 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
 
   const rawSimilarityScore = distanceToMatchScore(distPrimary, effTauMid);
   const lowBudgetScreening = compareMode === "cross_provider" && nShared <= 12;
+  const sameGatewayTauHybrid =
+    minMedianReps >= 5 ? thresholds.cutoffs.B6v6.hybrid.tau_mid : thresholds.cutoffs.B3v3.hybrid.tau_mid;
+  const sameGatewayHybridCap = sameGatewayTauHybrid * 1.3;
 
   let verdict: CompareVerdictLevel;
   if (
     compareMode === "cross_provider"
       ? distPrimary <= effTauMid
-      : distPrimary <= effTauMid && agg.metrics.hex_jsd < 0.35
+      : distPrimary <= effTauMid && agg.metrics.hybrid <= sameGatewayHybridCap
   ) {
     verdict = "same_model";
   } else if (distPrimary <= driftMax) {
@@ -1971,16 +2034,26 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
     verdict = "different_model";
   }
 
-  let similarityScore = distanceToCompositeColorScore(distPrimary, effTauMid);
+  let similarityScore: number;
   if (verdict === "same_model") {
+    similarityScore = distanceToCompositeColorScore(distPrimary, effTauMid);
     if (pVal !== null && pVal >= 0.25) similarityScore += 3;
     else if (pVal !== null && pVal >= 0.1) similarityScore += 1;
     const cap = lowBudgetScreening ? 92 : 100;
     similarityScore = Math.max(75, Math.min(cap, similarityScore));
   } else if (verdict === "drifted") {
-    similarityScore = Math.max(50, Math.min(74, similarityScore));
+    if (distPrimary <= effTauMid) {
+      // Surface/hybrid drift in same_gateway while core energy stays within tauMid; continuous at d = tauMid (70)
+      const ratio = effTauMid > 0 ? Math.min(1, Math.max(0, distPrimary / effTauMid)) : 0;
+      similarityScore = Math.max(70, Math.min(74, Math.round(74 - 4 * ratio)));
+    } else {
+      const span = Math.max(driftMax - effTauMid, 1e-6);
+      const t = Math.min(1, Math.max(0, (distPrimary - effTauMid) / span));
+      similarityScore = Math.max(55, Math.min(70, Math.round(70 - 15 * t)));
+    }
   } else {
-    similarityScore = Math.max(0, Math.min(52, similarityScore));
+    const excessRatio = (distPrimary - driftMax) / Math.max(effTauMid, 1e-6);
+    similarityScore = Math.max(0, Math.min(54, Math.round(54 * Math.exp(-1.1 * excessRatio))));
   }
 
   let headline: string;
@@ -2015,14 +2088,53 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
     );
   }
 
-  const anomalies = detectQueryAnomalies(options.samplesB, {
+  const energyTauForSurface = compareMode === "cross_provider" ? sameGatewayTauMid : effTauMid;
+  const anomaliesA = detectQueryAnomalies(options.samplesA, {
+    locale,
+    refCells: cellsB,
+    queryCells: cellsA,
+    plannedCalls: plannedCallsA,
+  });
+  const anomaliesB = detectQueryAnomalies(options.samplesB, {
     locale,
     refCells: cellsA,
     queryCells: cellsB,
     aggMetrics: agg.metrics,
-    tauMid: effTauMid,
+    tauMid: energyTauForSurface,
     plannedCalls: plannedCallsB,
   });
+
+  const tagA = locale === "zh-CN" ? "【A 端】" : "[Endpoint A] ";
+  const tagB = locale === "zh-CN" ? "【B 端】" : "[Endpoint B] ";
+  const mapA = new Map<AnomalyItem["code"], AnomalyItem>(anomaliesA.map((a) => [a.code, a]));
+  const mapB = new Map<AnomalyItem["code"], AnomalyItem>(anomaliesB.map((b) => [b.code, b]));
+  const allCodes = Array.from(new Set<AnomalyItem["code"]>([...mapA.keys(), ...mapB.keys()]));
+  const anomalies: AnomalyItem[] = [];
+  for (const code of allCodes) {
+    const a = mapA.get(code);
+    const b = mapB.get(code);
+    if (code === "cross_gateway_surface_drift") {
+      if (b) anomalies.push(b);
+      else if (a) anomalies.push(a);
+    } else if (a && b) {
+      const winner = severityRank(a.severity) >= severityRank(b.severity) ? a : b;
+      const mergedCount =
+        a.count != null || b.count != null ? (a.count ?? 0) + (b.count ?? 0) : undefined;
+      anomalies.push({
+        ...winner,
+        detail: `${tagA}${a.detail} ${tagB}${b.detail}`,
+        ...(mergedCount !== undefined ? { count: mergedCount } : {}),
+        share:
+          a.share != null && b.share != null
+            ? Math.max(a.share, b.share)
+            : a.share ?? b.share,
+      });
+    } else if (a) {
+      anomalies.push({ ...a, detail: `${tagA}${a.detail}` });
+    } else if (b) {
+      anomalies.push({ ...b, detail: `${tagB}${b.detail}` });
+    }
+  }
 
   return {
     locale,

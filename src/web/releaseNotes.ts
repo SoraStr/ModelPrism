@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.5.2";
+export const APP_VERSION = "1.6.0";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,55 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "1.6.0",
+    date: "2026-12-07",
+    headline: {
+      "zh-CN": "全链路校准与误伤修复：双档思考并发评估、稀疏参考阈值对齐、对照组合规验签与边缘中转安全加固",
+      "en-US": "End-to-end calibration & false-positive fixes: dual-profile CoT scoring, sparse-reference cutoffs, control-turn 1-bit signature checks, and Edge Relay hardening",
+    },
+    items: [
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "修复关键绑定、CLI 密钥优先级与请求超时静默中止缺陷",
+          "en-US": "Fixed model binding, Skill CLI key precedence, and timeout abort handling",
+        },
+        detail: {
+          "zh-CN":
+            "修正 deepseek-chat 被 deepseek/deepseek-v3 别名抢绑的问题并恢复绑定至 deepseek/deepseek-v3.2，同时补齐 claude-haiku-4-5、claude-opus-4-5 与 claude-sonnet-4-5 等连字符版本别名解析。修复 Skill CLI 中环境默认密钥覆盖显式命令行参数的问题，严格执行显式参数优先于默认环境变量。修复单次请求超时被误判为用户主动中止导致并发协程静默退出的问题，超时现正确计入失败并按策略重试。",
+          "en-US":
+            "Fixed deepseek-chat being hijacked by deepseek/deepseek-v3 aliases so it binds cleanly to deepseek/deepseek-v3.2, and added hyphenated version normalization for claude-haiku-4-5, claude-opus-4-5, and claude-sonnet-4-5. Fixed Skill CLI API key resolution so explicit key flags always take precedence over ambient MODELPRISM_API_KEY env vars. Distinguished per-request timeouts from user cancellations so timed-out probes retry and count in failedCalls instead of silently exiting workers.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "校准综合评分封顶、双档思考回退、稀疏参考阈值与双端对比",
+          "en-US": "Calibrated match score caps, dual-profile CoT scoring, sparse-reference cutoffs, and A/B compare",
+        },
+        detail: {
+          "zh-CN":
+            "取消 1:1 核验已判定一致（match）时由超散度、混合上游遥测或缓存线索触发的 55 分硬封顶，保留其为客观观测项（内置验证一致演示恢复至约 88 分）。检测到推理痕时同时评估标准基线与达标重复深度的思考基线并取较近档位，避免单样本隐式思考基线退化并修复部分推理场景（含内置模型偷换演示）的归因。1:1 阈值表改为按查询与参考双侧联合重复深度选取，消除每格 2 至 3 条参考模型的误报。同网关对比以多尺度 hybrid 协同门禁替代易误报的精确色号 0.35 门槛，消除阈值边界分数跳变，并为跨供应商深度模式提供 20x6 采样方案；同时恢复简易模式提示词注入计划的自动二阶段复核并收紧定向反探测判定。",
+          "en-US":
+            "Stopped excess dispersion, mixed upstream telemetry, and cache clues from hard-capping verified 1:1 matches at 55 while keeping them visible as observations (restoring the built-in Verified Match demo to ~88/100). Reasoning runs now evaluate both standard and repeat-qualified cot_low profiles and select the closer fit, preventing 1-rep Stealth CoT regressions and restoring top-1 attribution on partial-reasoning runs. 1:1 threshold selection now uses effective joint depth min(queryMedReps, refMedReps) to protect sparse 2 to 3 rep baselines. Same-gateway A/B compare replaces the noisy 0.35 exact-hex gate with a calibrated multi-scale hybrid cap, eliminates the boundary score jump at d=tau, and enables the 20x6 Deep schedule for cross-provider runs; Easy Mode prompt-injection plans retain auto Stage-2 and require Stealth mismatch before flagging anti-probe routing.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "严格化采集重试、取证降误报、参考库去混与三步对照组验签",
+          "en-US": "Per-call truncation retry, forensics calibration, de-mixed baselines, and 3-call control-turn signature checks",
+        },
+        detail: {
+          "zh-CN":
+            "单次截断重试改为仅放大当前调用上限而不改写整轮会话状态，RGB 三元组保持与参考库一致的严格解析；支持最多 40% 单样本格点时仍保留无偏 U 统计量均值。将 Token 算术异常移出扣分池并兼容独立计费供应商，收紧系统提示词、输入 Token 波动与自适应思考模型隐藏开销的误报门槛；新增正文控制标签与恒定锁死输出 Token 检测并扩展至双端全量对比扫描。清洗 3 款双峰参考模型（deepseek-v4.1-flash、deepseek-v4.1-flash-1017、qwen4-35b-a3b）至单源基线，参考库版本升至 1.6.0 并写入核验报告。单端 1-bit 思考签名校验新增未篡改原样签名对照组（须先返回 200 再验证翻转 1 bit 返回 400），并同步加固边缘中转的 NAT64 拦截、严格同源重定向脱敏、303 拒转、IPv6 /64 限流与本地开发 Host 校验。",
+          "en-US":
+            "Truncation retries now raise max_tokens per call without mutating session-wide overrides, and RGB triplet parsing stays strict to match the reference library while aggregate scoring retains unbiased u_reg_clipped whenever at least 60% of shared cells have repeated samples (tolerating up to 40% single-rep cells). Removed impossible_token_arithmetic from the composite penalty pool with guards for separate-reasoning providers, calibrated prompt-injection, input-token variance, and adaptive-thinking overhead thresholds, and added leaked control-tag and constant pegged output_tokens checks across both endpoints in Compare. Restored clean single-source baselines for 3 bimodal models (deepseek-v4.1-flash, deepseek-v4.1-flash-1017, qwen4-35b-a3b), bumped the reference library to 1.6.0 with libraryVersion recorded on every report, added a mandatory unmodified control turn (HTTP 200) to single-endpoint 1-bit signature checks, and hardened Edge Relay SSRF (NAT64), exact-origin redirect stripping, HTTP 303 rejection, IPv6 /64 rate limiting, and Vite dev Host validation.",
+        },
+      },
+    ],
+  },
   {
     version: "1.5.2",
     date: "2026-12-06",

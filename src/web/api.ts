@@ -890,7 +890,11 @@ export async function runCompareStream(
       : 6;
 
   const promptsBattery = await loadPrompts();
-  const jobCount = buildProbeJobs(promptsBattery, { preset }).length;
+  const useCrossDeep20x6 = body.compareMode === "cross_provider" && preset === "deep";
+  const scheduleOverrides = useCrossDeep20x6
+    ? { languages: ["en", "zh"] as ("en" | "zh")[], repsT1: 6 }
+    : {};
+  const jobCount = buildProbeJobs(promptsBattery, { preset, ...scheduleOverrides }).length;
 
   callbacks.onStart?.({
     total: jobCount * 2,
@@ -904,6 +908,7 @@ export async function runCompareStream(
       collectProbes({
         target: targetA,
         preset,
+        ...scheduleOverrides,
         concurrency,
         promptsBattery,
         transport,
@@ -919,6 +924,7 @@ export async function runCompareStream(
       collectProbes({
         target: targetB,
         preset,
+        ...scheduleOverrides,
         concurrency,
         promptsBattery,
         transport,

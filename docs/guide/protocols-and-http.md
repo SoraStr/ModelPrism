@@ -9,11 +9,11 @@ ModelPrism 支持主流大模型推理协议与多种网络拓扑，并提供独
 | `auto`（默认） | 自动路由协议；针对 Claude 系模型时，**优先试探 Anthropic Messages（`/v1/messages`）**，目标网关不支持时自动无感回退 OpenAI Chat Completions |
 | OpenAI Chat Completions | 标准 `/v1/chat/completions` 接口 |
 | OpenAI Responses | `/v1/responses` 接口（支持推理参数配置） |
-| Anthropic Messages | 原生 `/v1/messages` 接口，支持提取 `thinking` 块及思考签名密码学校验 |
+| Anthropic Messages | 原生 `/v1/messages` 接口，支持提取 `thinking` 块及 1-bit 思考签名完整性校验 |
 | Cloudflare Workers AI / AI Gateway | 支持填写入口账号 ID 与对应路由格式 |
 
 ::: info Claude 1-bit 思考签名校验
-对于返回了思考块签名的 Claude 接口，ModelPrism 支持单端自验与双端互验：将签名翻转 1 bit 后回传服务端，验证其是否严格拒绝篡改（`HTTP 400`），并自动识别伪造 UUID 签名、非 Base58 `msg_01` 编号与零思考超大签名。
+对于返回了思考块签名的 Claude 接口，ModelPrism 单端自检执行 **3 次调用协议**：先获取思考签名，再发送**未篡改原样签名对照组**（须返回 `HTTP 200`，过滤不支持多轮历史思考块的网关），最后翻转 1 bit 回传验证服务端是否严格拒收（`HTTP 400`）。单端自检无法排除中转自签自验；若需验证与官方同源，请配合双端交叉互验。同时自动识别伪造 UUID 签名、非 Base58 `msg_01` 编号与零思考超大签名。
 :::
 
 ## 双请求通道

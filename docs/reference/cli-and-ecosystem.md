@@ -33,7 +33,7 @@
 
 ## 3. 论文与开源许可
 
-- **论文与方法学**：*HuePrint: Black-Box LLM Identity Verification via Color-Preference Geometry*（作者：**Xiguan He**、**Siqi Li**），预印本 DOI：<https://doi.org/10.5281/zenodo.24340930>
+- **论文与方法学**：*Talk Is Cheap, Show Me Your Colors: Low-Budget Consistency Auditing for Aggregated LLM Services*（作者：**Xiguan He**、**Siqi Li**），预印本 DOI：<https://doi.org/10.5281/zenodo.24340930>
 - **双协议开源许可**：
   - 源码、Worker 与测试套件（`src/`、`worker/`、`tests/`）：**MIT License** — Copyright (c) 2026 **Kirarin**
   - 预构建参考指纹库（`public/data/`）、实证阈值与文档：**CC BY 4.0**

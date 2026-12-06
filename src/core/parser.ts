@@ -281,37 +281,45 @@ export function parseColorResponse(
   } else if (expectedFormat === "rgb_triplet") {
     const rawStrip = visible.trim();
     const strictTok = RGB_STRICT_3_RE.test(rawStrip);
-    let cleaned = rstripChars(stripChars(rawStrip, "`'\""), ".").trim();
-    if (
-      (cleaned.startsWith("(") && cleaned.endsWith(")")) ||
-      (cleaned.startsWith("[") && cleaned.endsWith("]"))
-    ) {
-      cleaned = cleaned.slice(1, -1).trim();
-    }
-    const m = RGB_STRICT_3_RE.exec(cleaned);
-    if (m) {
+    const tryParseTriplet = (
+      candidate: string,
+      isStrictWhole: boolean
+    ): ParsedColorResponse | null => {
+      let cleaned = rstripChars(stripChars(candidate.trim(), "`'\""), ".").trim();
+      const rgbFunc = /^rgba?\(([\s\S]+)\)$/i.exec(cleaned);
+      if (rgbFunc) cleaned = rgbFunc[1].trim();
+      if (
+        (cleaned.startsWith("(") && cleaned.endsWith(")")) ||
+        (cleaned.startsWith("[") && cleaned.endsWith("]"))
+      ) {
+        cleaned = cleaned.slice(1, -1).trim();
+      }
+      const m = RGB_STRICT_3_RE.exec(cleaned);
+      if (!m) return null;
       const r = parseInt(m[1], 10);
       const sep1 = m[2];
       const g = parseInt(m[3], 10);
       const sep2 = m[4];
       const b = parseInt(m[5], 10);
-      if (r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255) {
-        return {
-          ...base,
-          status: "valid",
-          rgb: [r, g, b],
-          voxel_bin_8: `${Math.floor(r / 32)}_${Math.floor(g / 32)}_${Math.floor(b / 32)}`,
-          canonical_hex: `#${r.toString(16).padStart(2, "0").toUpperCase()}${g
-            .toString(16)
-            .padStart(2, "0")
-            .toUpperCase()}${b.toString(16).padStart(2, "0").toUpperCase()}`,
-          syntax: {
-            space_after_comma: sep1.includes(" ") || sep2.includes(" "),
-            strict_single_token_format: strictTok,
-          },
-        };
-      }
-    }
+      if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return null;
+      return {
+        ...base,
+        status: "valid",
+        rgb: [r, g, b],
+        voxel_bin_8: `${Math.floor(r / 32)}_${Math.floor(g / 32)}_${Math.floor(b / 32)}`,
+        canonical_hex: `#${r.toString(16).padStart(2, "0").toUpperCase()}${g
+          .toString(16)
+          .padStart(2, "0")
+          .toUpperCase()}${b.toString(16).padStart(2, "0").toUpperCase()}`,
+        syntax: {
+          space_after_comma: sep1.includes(" ") || sep2.includes(" "),
+          strict_single_token_format: isStrictWhole,
+        },
+      };
+    };
+
+    const direct = tryParseTriplet(rawStrip, strictTok);
+    if (direct) return direct;
   }
 
   if (REFUSAL_RE.test(visible)) {

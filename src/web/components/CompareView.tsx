@@ -756,6 +756,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               onChange={setPreset}
               locale={locale}
               strings={strings}
+              compareMode={compareMode}
             />
 
             <details className="adv">

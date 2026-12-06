@@ -155,13 +155,13 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(zhStrings.settings.aboutAuthor).toBe("工具及论文作者: 琦拉铃 (kirarin@kirarin.dev)");
     expect(zhStrings.settings.aboutDoi).toBe("影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930");
     expect(zhStrings.settings.aboutLicense).toBe("本工具采用 MIT 协议。");
-    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.5.2");
+    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.6.0");
 
     expect(enStrings.settings.aboutTitle).toBe("About HuePrint");
     expect(enStrings.settings.aboutAuthor).toBe("Tool & Paper Author: Kirarin (kirarin@kirarin.dev)");
     expect(enStrings.settings.aboutDoi).toBe("HuePrint Preprint DOI: 10.5281/zenodo.24340930");
     expect(enStrings.settings.aboutLicense).toBe("Licensed under the MIT License.");
-    expect(enStrings.settings.aboutVersion).toBe("Version: v1.5.2");
+    expect(enStrings.settings.aboutVersion).toBe("Version: v1.6.0");
 
     // Required Easy Mode user promises
     expect(zhStrings.easy.demoEntryLabel).toContain("演示");
@@ -208,7 +208,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(p3.models[0]).toMatchObject({
       primaryPreset: "standard",
       includeStealth: true,
-      autoStage2: false,
+      autoStage2: true,
       estimatedCalls: 92,
     });
     expect(p3.models[1]).toMatchObject({
@@ -1169,7 +1169,8 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       autoStage2: false,
       estimatedCalls: 62,
     };
-    const antiProbeOut = synthesizeModelOutcome({
+    // Borderline Stealth suspicious must NOT trigger false suspected_anti_probe
+    const borderlineStlOut = synthesizeModelOutcome({
       plan: samplePlan,
       standardResult: makeFakeAuditPayload({
         verdict: "match",
@@ -1180,6 +1181,23 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
         verdict: "suspicious",
         matchScore: 62,
         headline: "suspicious",
+      }),
+      locale: "zh-CN",
+    });
+    expect(borderlineStlOut.status).toBe("verified_match");
+
+    // Clear Stealth mismatch alongside Standard match DOES trigger suspected_anti_probe (hard cap <= 45)
+    const antiProbeOut = synthesizeModelOutcome({
+      plan: samplePlan,
+      standardResult: makeFakeAuditPayload({
+        verdict: "match",
+        matchScore: 91,
+        headline: "match",
+      }),
+      stealthResult: makeFakeAuditPayload({
+        verdict: "mismatch",
+        matchScore: 34,
+        headline: "mismatch",
       }),
       locale: "zh-CN",
     });
@@ -1213,5 +1231,55 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(kiroOut.scoreBreakdown?.channelPenaltyApplied).toBe(15);
     // 92 base + 3 permutation corroboration (p=0.42 >= 0.25) - 15 channel purity pool cap = 80
     expect(kiroOut.compositeScore).toBe(80);
+
+    // 6. Promoted channel anomalies (leaked_control_tag, impossible_token_arithmetic, constant_pegged_output_tokens)
+    //    surface in Easy Mode checklist (prompt_injection, billing_overhead, unsure) and accessNotes without contradictory copy
+    const channelFlawOut = synthesizeModelOutcome({
+      plan: samplePlan,
+      standardResult: makeFakeAuditPayload({
+        verdict: "match",
+        matchScore: 82,
+        headline: "与 anthropic/claude-opus-5.5 一致（82/100）",
+        anomalies: [
+          {
+            code: "leaked_control_tag",
+            severity: "critical",
+            title: "正文漏出非官方控制标签",
+            detail: "共 1 条回答（0.8%）的正文直接出现非官方控制标签（<thinking_mode>）。",
+          },
+          {
+            code: "impossible_token_arithmetic",
+            severity: "warning",
+            title: "Token 计费算术异常",
+            detail: "共 5 条有效色值回答（4.2%）扣除思考后剩余可见输出 Token 低于物理下限。",
+          },
+          {
+            code: "constant_pegged_output_tokens",
+            severity: "warning",
+            title: "输出 Token 恒定锁死",
+            detail: "共 120/120 条未截断回答一律上报恒定的 64 个输出 Token。",
+          },
+        ],
+      }),
+      locale: "zh-CN",
+    });
+    const flawEval = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["prompt_injection", "billing_overhead", "unsure"],
+      modelOutcomes: [channelFlawOut],
+      locale: "zh-CN",
+    });
+    expect(flawEval.checklist.find((c) => c.id === "prompt_injection")?.status).toBe("signal");
+    expect(flawEval.checklist.find((c) => c.id === "billing_overhead")?.status).toBe("signal");
+    const unsureItem = flawEval.checklist.find((c) => c.id === "unsure");
+    expect(unsureItem?.status).toBe("signal");
+    expect(unsureItem?.summary).toContain("渠道异常特征");
+    expect(flawEval.accessNotes.map((n) => n.code)).toEqual(
+      expect.arrayContaining([
+        "leaked_control_tag",
+        "impossible_token_arithmetic",
+        "constant_pegged_output_tokens",
+      ])
+    );
   });
 });

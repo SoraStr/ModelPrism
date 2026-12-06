@@ -34,7 +34,7 @@ ModelPrism/
 │       └── styles/                    # Spectral Glass 浅/深双主题设计令牌
 ├── skills/modelprism/                 # 自包含零依赖 Agent Skill
 ├── worker/                            # Cloudflare Worker 边缘中转与 socketHttp
-└── tests/                             # Vitest 自动化回归测试套件（36 用例）
+└── tests/                             # Vitest 自动化回归测试套件（43 用例）
 ```
 
 ## 2. 内置数据资产规模

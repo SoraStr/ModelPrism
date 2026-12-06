@@ -2,7 +2,7 @@
 
 [English](./README.md) | [ModelPrism Skill (Preview)](https://github.com/SoraStr/ModelPrismSkill) | [CLI / TUI 本地工具](https://github.com/SoraStr/HuePrintTool) | [论文预印本 DOI](https://doi.org/10.5281/zenodo.24340930)
 
-**ModelPrism（棱镜）** 是基于 **影色舞（HuePrint）** 方法构建的公开、无状态在线大模型身份核验与一致性审计平台。通过 **RGB100 色彩偏好几何**、正则化无偏 U 统计量能量距离、999 次分层置换检验、隐蔽 CSS 金丝雀探针与 Anthropic 1-bit 思考签名密码学校验，帮助快速识别接口偷换、同家族替换、隐性系统提示词注入与跨供应商漂移。
+**ModelPrism（棱镜）** 是基于 **影色舞（HuePrint）** 方法构建的公开、无状态在线大模型身份核验与一致性审计平台。通过 **RGB100 色彩偏好几何**、正则化无偏 U 统计量能量距离、999 次分层置换检验、隐蔽 CSS 金丝雀探针与 Anthropic 1-bit 思考签名完整性校验，帮助快速识别接口偷换、同家族替换、隐性系统提示词注入与跨供应商漂移。
 
 专为 **Cloudflare Workers Paid** 设计（`Static Assets` 静态托管 + 零日志无状态 `/api/probe` 与 `/api/models` 边缘中转 + 原生边缘限流）。所有统计评分、指纹库比对与 3D 色彩点云渲染**100% 在用户浏览器本地执行**。
 
@@ -17,20 +17,21 @@
 - **内置 221 模型参考指纹库**：覆盖 **48 个厂商共 221 个模型**（其中 **210 个**含 Stealth 隐蔽 CSS 基线、**135 个**含双档 CoT-low 思考基线），并支持在浏览器本地录入与管理自定义模型基线。
 
 ### 2. 严谨的 HuePrint 统计与取证引擎（`src/core/`）
-- **两阶段独立复核**：快速模式 30 题初筛越界后，第二阶段另取 **60 题全新样本独立复核**（`stage2_confirm`，与论文误报控制流程一致），同时保留更经济的 30 题追加采样选项（`append`）；统计阈值表（`B10_stage1` / `B10_stage2` / `B3v3` / `B6v6`）严格按实际参与评分的题数与每题重复数匹配。
+- **两阶段独立复核**：快速模式 30 题初筛越界后，第二阶段另取 **60 题全新样本独立复核**（`stage2_confirm`，在参考基线每格 ≥6 条样本下可将同标签误报率从 `14/100` 压低至 `1/100`），同时保留更经济的 30 题追加采样选项（`append`）；统计阈值表（`B10_stage1` / `B10_stage2` / `B3v3` / `B6v6`）按双方有效联合重复深度 `min(查询中位重复数, 参考中位重复数)` 匹配，避免把仅 2–3 条/格的稀疏参考基线套进过严的 6v6 阈值。
 - **双端与参考侧充分性门禁**：
   - 失败请求计入有效率分母：采样不足或大面积报错时明确停在「无法核验（`insufficient_data`）」，并完整展示计划调用数、成功响应数、有效颜色数与达标题目数，避免误判不符。
   - 参考侧同样校验双方共同达标题目数：稀疏自定义基线不会触发错误“不符”，而是明确提示补录基线；基线录入与保存同步收紧至至少 4 组有效题目、3 组达到 ≥2 次重复、总计 ≥8 条有效颜色。
 - **双端 A/B 对比区分场景**：
-  - **同一接入点前后复查（`same_gateway`）**：使用 U 能量 / 正则化能量与精确色号 JSD 捕捉网关漂移或替换。
-  - **同一模型跨供应商对照（`cross_provider`）**：使用论文 Study S2 校准的混合距离（已将 S2 的 18 对同声明模型与 135 对异声明模型固定为回归测试 `tests/fixtures/s2-multiprovider.json`）。简易模式选择跨供应商对照时默认升级至标准档（每侧 60 次、20 题，S2 异模型 0% 误放）；若以 ≤12 题低预算运行，报告与清单会自动标注为低预算初筛（`lowBudgetScreening`）。
-- **“观测现象”与“已确认原因”解耦**：响应标识分裂、回答分散度偏高（`Δ`）、同题输入 Token 波动、前置隐藏系统提示词等均作为客观信号呈现，不再把多供应商负载均衡直接断定为混用不同模型；同家族替换客观列出声明型号与最近候选，不默认暗示降级方向。
-- **思考模式双档路由**：自动识别显式推理文本与思考 Token，无缝切换至 `cot_low` 参考基线并启用对 CoT 友好的 `side_jsd` 计算。
+  - **同一接入点前后复查（`same_gateway`）**：使用 U 能量 / 正则化能量并辅以多尺度 `hybrid` 距离（`≤ 1.30 × τ_hybrid`）捕捉网关漂移或替换，消除稀疏采样下精确色号 JSD 造成的假漂移。
+  - **同一模型跨供应商对照（`cross_provider`）**：使用论文 Study S2 校准的多尺度混合距离（已将 S2 的 18 对同声明模型与 135 对异声明模型固定为回归测试 `tests/fixtures/s2-multiprovider.json`；`0.441` 为 Study S2 `6v6` 样本内零误放切点，跨等价窗口误放率约 `1.8%–2.7%`）。简易模式选择跨供应商对照时默认升级至标准档（每侧 60 次、20 题），专业模式/CLI 深度档运行论文推荐的 **`20×6`（每侧 120 次）** 方案；若以 ≤12 题低预算运行，报告与清单会自动标注为低预算初筛（`lowBudgetScreening`）。
+- **“观测现象”与“已确认原因”解耦**：响应标识分裂、回答分散度偏高（`Δ`）、同题输入 Token 波动、前置隐藏系统提示词等均作为客观信号呈现（且不会在 1:1 判定为 `match` 时把主分硬封顶至 55），不再把多供应商负载均衡直接断定为混用不同模型；同家族替换客观列出声明型号与最近候选，不默认暗示降级方向。
+- **思考模式双档并发评估**：检测到推理痕或思考 Token 时，同时评估 `standard` 与达标重复深度的 `cot_low` 基线并取更近档位（规避单样本 CoT 隐式基线退化），配合 CoT 友好的 `side_jsd` 计算。
+- **已知方法边界披露**：本题库、参考分布与调用顺序全部公开固定（论文补充材料 L 指出，从公开参考分布按题查表重放可 100% 通过黑盒颜色检测）；同家族替换存在约 `7%–16%` EER（表 S15），且 GPT 同代 base 与 `-pro` 变体在留出评测中难以仅凭色彩分布区分。
 
-### 3. 多协议支持、Claude 密码学验签与明文 HTTP
+### 3. 多协议支持、Claude 1-bit 思考签名校验与明文 HTTP
 - **协议覆盖**：支持 `auto` 自动识别、OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Cloudflare Workers AI / AI Gateway。
 - **Claude 自动协议优选**：`auto` 模式检测 Claude 系模型时，优先试探 **Anthropic Messages（`/v1/messages`）**，目标网关不支持时自动无感回退至 OpenAI Chat 兼容协议。
-- **Anthropic 1-bit 思考签名校验**：支持单端签名自验与双端交叉验签（翻转签名 1 bit 验证是否严格拒收），同时自动检测伪造 UUID 签名、非 Base58 的 `msg_01` 响应 ID、零思考超大签名与 `pong` 探针拦截陷阱。
+- **Anthropic 1-bit 思考签名校验**：单端自检采用 3 次调用协议（先回传自身原样思考签名验证对照组返回 HTTP 200，再翻转 1 bit 验证是否严格返回 HTTP 400）；单端自检无法排除中转自签自验，确认官方同源需用可信官方端点做跨端互验。同时自动检测伪造 UUID 签名、非 Base58 的 `msg_01` 响应 ID、零思考超大签名与 `pong` 探针拦截陷阱。
 - **自定义 HTTP 请求头**：检测页、双端对比、简易模式与自定义基线录入均支持多行 `Key: Value` 或 JSON 粘贴自动拆分；边缘中转安全透传并自动阻断危险头与跨站泄露。
 - **明文 HTTP 接口支持**：通过 Cloudflare Workers 原生 TCP Socket（`cloudflare:sockets` / `worker/socketHttp.ts`）支持公网 HTTP 域名、IP 与自定义端口；本机与局域网服务（`Ollama`、`vLLM`、`LM Studio`）可通过浏览器直连访问。
 
@@ -50,10 +51,10 @@
 
 ## 边缘中转安全加固（`worker/`）
 
-- **SSRF 与重定向逐跳复核（`worker/probeHandler.ts`）**：拦截回环地址、RFC1918 私网、CGNAT（`100.64.0.0/10`）、云厂商元数据地址（`169.254.169.254`、`100.100.100.200`、`fd00:ec2::254`、`metadata.google.internal`）、IPv6 私网 / 链路本地 / NAT64、进制混淆 IP、内网后缀及数据库/缓存端口；手动跟随重定向（最多 3 跳），逐跳校验并在跨域名或协议变化时剥离鉴权头与自定义敏感头。
-- **跨站盗刷防护**：校验 Fetch Metadata（`Sec-Fetch-Site` 拒绝 `cross-site` 与 `same-site`）以及标准同源 `Origin`（拒绝 `"null"` 不透明源与外部站点）。
-- **原生边缘限流（`wrangler.jsonc`）**：绑定 Cloudflare `PROBE_RATE_LIMITER`（单 IP 每 60 秒上限 `240` 次探针转发），并带单实例内存限流兜底。
-- **载荷限制、CSP 与全链路脱敏（`worker/index.ts`）**：单次请求体 ≤ 64 KiB、上游响应 ≤ 512 KiB、超时 45 秒；白名单过滤转发头（绝不转发浏览器 `Cookie`）；响应头注入严格 CSP 与安全策略，异常信息全面执行密钥脱敏。
+- **SSRF 与重定向逐跳复核（`worker/probeHandler.ts`）**：拦截回环地址、RFC1918 私网、CGNAT（`100.64.0.0/10`）、云厂商元数据地址（`169.254.169.254`、`100.100.100.200`、`fd00:ec2::254`、`metadata.google.internal`）、IPv6 私网 / 链路本地 / NAT64（`64:ff9b::/96`、`64:ff9b:1::/48`）、进制混淆 IP、内网后缀及数据库/缓存端口；手动跟随重定向（最多 3 跳），拒绝将 POST 转为 GET 的 `303` 重定向，逐跳校验并在任意 Origin 变更（域名、端口或协议变化）时剥离鉴权头与自定义敏感头。
+- **跨站盗刷防护**：校验 Fetch Metadata（`Sec-Fetch-Site` 拒绝 `cross-site` 与 `same-site`）以及标准同源 `Origin`（拒绝 `"null"` 不透明源与外部站点）；Vite 本地开发中转中间件显式校验 `Host` 仅限 `localhost` / `127.0.0.1` / `[::1]`，防范 DNS 重绑定与局域网滥用。
+- **原生边缘限流（`wrangler.jsonc`）**：绑定 Cloudflare `PROBE_RATE_LIMITER`（单 IP 每 60 秒上限 `240` 次探针转发，IPv6 按 `/64` 前缀分桶限流），并带单实例内存限流兜底。
+- **载荷限制、CSP 与全链路脱敏（`worker/index.ts`）**：单次请求体 ≤ 64 KiB、上游响应 ≤ 512 KiB、超时 45 秒；黑名单阻断危险头与逐跳头（绝不转发浏览器 `Cookie`、`Host`、`Forwarded`、`CF-*` 等）并校验自定义头语法、数量与长度上限；响应头注入严格 CSP 与安全策略，异常信息全面执行密钥脱敏。
 
 ---
 
@@ -96,7 +97,7 @@ ModelPrism/
 │   ├── publicWeb.test.ts              # 中转安全、充分性门禁、独立复核与 S2 18+135 回归测试
 │   ├── easyMode.test.ts               # 简易模式计划、清单、报告首屏 SSR 与文案不变量测试
 │   ├── forensics.test.ts              # Anthropic 思考模式、1-bit 验签与 Claude 自动回退测试
-│   └── fixtures/s2-multiprovider.json # HuePrint Study S2 留出集回归样例
+│   └── fixtures/s2-multiprovider.json # HuePrint Study S2 回归样例
 └── wrangler.jsonc
 ```
 
@@ -112,7 +113,7 @@ npm install
 # 启动 Vite 开发服务器（已内置本地 /api/probe 与 /api/models 中转中间件）
 npm run dev
 
-# 类型检查与完整自动化测试（3 个测试集共 35 个用例）
+# 类型检查与完整自动化测试（3 个测试集共 43 个用例）
 npm run typecheck
 npm test
 
@@ -160,7 +161,7 @@ npm run deploy
 
 ## 署名与开源许可
 
-- **论文与方法学**：*HuePrint: Black-Box LLM Identity Verification via Color-Preference Geometry*（作者：**Xiguan He**、**Siqi Li**）— 预印本 DOI：[10.5281/zenodo.24340930](https://doi.org/10.5281/zenodo.24340930)。
+- **论文与方法学**：*Talk Is Cheap, Show Me Your Colors: Low-Budget Consistency Auditing for Aggregated LLM Services*（作者：**Xiguan He**、**Siqi Li**）— 预印本 DOI：[10.5281/zenodo.24340930](https://doi.org/10.5281/zenodo.24340930)。
 - **双协议开源许可**（详见 [`LICENSE`](./LICENSE)）：
   - 源码、Worker 与测试套件（`src/`、`worker/`、`tests/`）：**MIT License** — Copyright (c) 2026 **Kirarin**。
   - 预构建参考指纹库（`public/data/`）、实证阈值基线与文档：**CC BY 4.0**。

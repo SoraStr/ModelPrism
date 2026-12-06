@@ -243,8 +243,8 @@ export function assertSafeEndpointUrl(rawUrl: string, options: SafeUrlOptions = 
     throw new Error(`Blocked unsafe or cloud-metadata endpoint host "${host}"`);
   }
 
-  // EC2 IPv6 metadata prefix
-  if (host.startsWith("fd00:ec2:")) {
+  // EC2 IPv6 metadata prefix and NAT64 prefixes (RFC 6052 64:ff9b::/96, RFC 8215 64:ff9b:1::/48)
+  if (host.startsWith("fd00:ec2:") || /^(?:0*64:0*ff9b:(?:0*1:|0*:|:))/i.test(host)) {
     throw new Error(`Blocked unsafe IPv6 endpoint host "${host}"`);
   }
 
@@ -1140,7 +1140,11 @@ async function callModelEndpoint(
   const tempSent = typeof payload.temperature === "number" ? payload.temperature : null;
 
   const timeoutController = new AbortController();
-  const timeoutHandle = setTimeout(() => timeoutController.abort(), timeoutMs);
+  let timedOut = false;
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, timeoutMs);
   const onOuterAbort = () => timeoutController.abort();
   if (outerSignal) {
     if (outerSignal.aborted) {
@@ -1304,6 +1308,11 @@ async function callModelEndpoint(
     if (outerSignal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
+    if (timedOut || timeoutController.signal.aborted) {
+      const timeoutErr = new Error(`Request timed out after ${timeoutMs}ms`);
+      timeoutErr.name = "TimeoutError";
+      throw timeoutErr;
+    }
     if (err instanceof HttpStatusError) {
       throw err;
     }
@@ -1403,17 +1412,22 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
     let lastErr: unknown = null;
     let completed = false;
     let adaptedAttempts = 0;
+    let callMaxTokensOverride: number | null = null;
     const attemptLimit = mode.isAnthropicHandshake ? Math.min(maxRetries, 2) : maxRetries;
 
     for (let attempt = 1; attempt <= attemptLimit; attempt++) {
       if (options.signal?.aborted) {
         return { completed: false, aborted: true, lastErr };
       }
+      const effectiveMaxTokensOverride =
+        callMaxTokensOverride != null && adaptive.maxTokensOverride != null
+          ? Math.max(callMaxTokensOverride, adaptive.maxTokensOverride)
+          : (callMaxTokensOverride ?? adaptive.maxTokensOverride);
       const sentFlags = {
         minimalReasoning: adaptive.minimalReasoning,
         omitReasoning: adaptive.omitReasoning,
         omitTemperature: adaptive.omitTemperature,
-        maxTokensOverride: adaptive.maxTokensOverride,
+        maxTokensOverride: effectiveMaxTokensOverride,
         useMaxCompletionTokens: adaptive.useMaxCompletionTokens,
         useAdaptiveThinking: adaptive.useAdaptiveThinking,
       };
@@ -1443,21 +1457,30 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           (res.usage.reasoning_tokens ?? 0) > 0 ||
           Boolean(res.anthropic_telemetry?.has_thinking_block);
 
+        const sentMaxTokens = sentFlags.maxTokensOverride ?? maxTokensDefault;
+        const explicitTruncFinish =
+          res.finish_reason === "length" ||
+          res.finish_reason === "max_tokens" ||
+          res.finish_reason === "max_output_tokens" ||
+          res.finish_reason === "incomplete";
+        const hitTokenBudget =
+          explicitTruncFinish ||
+          (res.usage.output_tokens != null && res.usage.output_tokens >= sentMaxTokens);
+
         if (
           adaptedAttempts < 2 &&
-          parsed.status === "empty" &&
-          (res.finish_reason === "length" ||
-            res.finish_reason === "max_tokens" ||
-            res.finish_reason === "max_output_tokens" ||
-            res.finish_reason === "incomplete" ||
-            hasDetectedThinking) &&
+          (parsed.status === "empty" || (parsed.status === "invalid" && hitTokenBudget)) &&
+          (hitTokenBudget || hasDetectedThinking) &&
           options.target.maxTokens == null &&
-          (sentFlags.maxTokensOverride ?? maxTokensDefault) < 1024
+          sentMaxTokens < 1024
         ) {
-          if (canAdaptReasoning) {
-            adaptive.omitReasoning = true;
+          // Retry THIS call at 1024 without mutating session-level omitReasoning or maxTokensOverride
+          // for non-thinking/pegged-cap relays; only promote session maxTokensOverride when an actual
+          // thinking trace/block consumed the budget into an empty reply.
+          callMaxTokensOverride = 1024;
+          if (hasDetectedThinking && parsed.status === "empty") {
+            adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 1024);
           }
-          adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 1024);
           adaptedAttempts++;
           attempt--;
           continue;
@@ -1480,7 +1503,8 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           }
         }
 
-        // Proactively raise session max_tokens once hidden thinking is observed so later samples don't truncate at 64 tokens
+        // Proactively raise session max_tokens only when genuine thinking is observed
+        // (never from a single non-thinking reply on pegged-cap relays).
         if (
           hasDetectedThinking &&
           options.target.maxTokens == null &&
@@ -1541,7 +1565,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
         break;
       } catch (err) {
         lastErr = err;
-        if (options.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+        if (options.signal?.aborted) {
           return { completed: false, aborted: true, lastErr };
         }
         if (
@@ -1747,7 +1771,11 @@ async function sendAnthropicMessagesRaw(
   const timeoutMs = Math.max(2000, options.timeoutMs ?? 45000);
 
   const timeoutController = new AbortController();
-  const timeoutHandle = setTimeout(() => timeoutController.abort(), timeoutMs);
+  let timedOut = false;
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, timeoutMs);
   const onOuterAbort = () => timeoutController.abort();
   if (options.signal) {
     if (options.signal.aborted) {
@@ -1842,6 +1870,16 @@ async function sendAnthropicMessagesRaw(
       // non-JSON body
     }
     return { status, ok, body: cleanBody, json };
+  } catch (err) {
+    if (options.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    if (timedOut || timeoutController.signal.aborted) {
+      const timeoutErr = new Error(`Request timed out after ${timeoutMs}ms`);
+      timeoutErr.name = "TimeoutError";
+      throw timeoutErr;
+    }
+    throw err;
   } finally {
     clearTimeout(timeoutHandle);
     options.signal?.removeEventListener("abort", onOuterAbort);
@@ -1953,11 +1991,13 @@ async function fetchOneThinkingBlock(
 }
 
 /**
- * Active 1-bit Anthropic thinking-signature integrity probe (2 API calls).
- * Fetches 1 thinking block with signature, flips 1 bit in the signature ciphertext,
- * and replays it in a standard multi-turn Anthropic Messages request.
- * Genuine Anthropic endpoints reject the 1-bit mutation with HTTP 400 Invalid signature;
- * proxies that strip history thinking blocks return HTTP 200.
+ * Active 1-bit Anthropic thinking-signature integrity probe (3 API calls).
+ * 1. Fetches 1 thinking block with signature; rejects synthetic fake UUIDs immediately.
+ * 2. Sends an unmodified control turn replaying the original thinking block + signature (must return HTTP 200).
+ * 3. Flips 1 bit in the signature ciphertext and replays it (strict validators reject with HTTP 400).
+ * Note: single-endpoint self-verification proves the backend enforces strict signature validation on history
+ * thinking blocks, but cannot rule out a relay verifying its own self-issued signatures; use
+ * `crossVerifyThinkingSignature` against a trusted reference endpoint to verify shared official keys.
  */
 export async function verifyEndpointThinkingSignature(
   target: CollectorTarget,
@@ -1972,6 +2012,7 @@ export async function verifyEndpointThinkingSignature(
       signatureKind: "none",
       signatureLen: 0,
       thinkingTokens: null,
+      controlHttpStatus: null,
       tamperHttpStatus: null,
       tamperDetail: "Thinking signature verification applies to Anthropic Messages / Claude endpoints.",
       elapsedMs: Math.round(performance.now() - tStart),
@@ -1987,14 +2028,28 @@ export async function verifyEndpointThinkingSignature(
         signatureKind: "none",
         signatureLen: 0,
         thinkingTokens: first.thinkingTokens,
+        controlHttpStatus: null,
         tamperHttpStatus: null,
         tamperDetail: first.error ?? "Endpoint returned no thinking block signature.",
         elapsedMs: Math.round(performance.now() - tStart),
       };
     }
 
-    const tamperedSig = flipOneBitInSignature(first.signature);
-    const replayPayload: Record<string, unknown> = {
+    if (first.signatureKind === "fake_uuid") {
+      return {
+        status: "forged_uuid_signature",
+        responseId: first.responseId,
+        signatureKind: first.signatureKind,
+        signatureLen: first.signature.length,
+        thinkingTokens: first.thinkingTokens,
+        controlHttpStatus: null,
+        tamperHttpStatus: null,
+        tamperDetail: "Endpoint returned a synthetic UUID instead of a native Protobuf thinking signature.",
+        elapsedMs: Math.round(performance.now() - tStart),
+      };
+    }
+
+    const mkReplayPayload = (sig: string): Record<string, unknown> => ({
       model: target.model,
       max_tokens: 64,
       temperature: 1.0,
@@ -2007,29 +2062,37 @@ export async function verifyEndpointThinkingSignature(
         {
           role: "assistant",
           content: [
-            { type: "thinking", thinking: first.thinkingText, signature: tamperedSig },
+            { type: "thinking", thinking: first.thinkingText, signature: sig },
             { type: "text", text: first.textContent },
           ],
         },
         { role: "user", content: "Reply with OK." },
       ],
-    };
+    });
 
-    const replay = await sendAnthropicMessagesRaw(target, replayPayload, options);
-    const detailSnippet = sanitizeRemoteText(replay.body.slice(0, 200), true);
-
-    if (first.signatureKind === "fake_uuid") {
+    // Control turn: unmodified thinking block + signature MUST be accepted (HTTP 200)
+    // before a 400 on the 1-bit flipped turn can be interpreted as strict signature verification.
+    const control = await sendAnthropicMessagesRaw(target, mkReplayPayload(first.signature), options);
+    if (!control.ok) {
+      const controlSnippet = sanitizeRemoteText(control.body.slice(0, 200), true);
       return {
-        status: "forged_uuid_signature",
+        status: "control_rejected",
         responseId: first.responseId,
         signatureKind: first.signatureKind,
         signatureLen: first.signature.length,
         thinkingTokens: first.thinkingTokens,
-        tamperHttpStatus: replay.status,
-        tamperDetail: detailSnippet,
+        controlHttpStatus: control.status,
+        tamperHttpStatus: null,
+        tamperDetail:
+          controlSnippet ||
+          `Endpoint rejected its own unmodified thinking block (HTTP ${control.status}); multi-turn thinking signature replay is not supported.`,
         elapsedMs: Math.round(performance.now() - tStart),
       };
     }
+
+    const tamperedSig = flipOneBitInSignature(first.signature);
+    const replay = await sendAnthropicMessagesRaw(target, mkReplayPayload(tamperedSig), options);
+    const detailSnippet = sanitizeRemoteText(replay.body.slice(0, 200), true);
 
     if (replay.status === 400 && /signature|thinking/i.test(replay.body)) {
       return {
@@ -2038,6 +2101,7 @@ export async function verifyEndpointThinkingSignature(
         signatureKind: first.signatureKind,
         signatureLen: first.signature.length,
         thinkingTokens: first.thinkingTokens,
+        controlHttpStatus: control.status,
         tamperHttpStatus: replay.status,
         tamperDetail: detailSnippet,
         elapsedMs: Math.round(performance.now() - tStart),
@@ -2051,8 +2115,10 @@ export async function verifyEndpointThinkingSignature(
         signatureKind: first.signatureKind,
         signatureLen: first.signature.length,
         thinkingTokens: first.thinkingTokens,
+        controlHttpStatus: control.status,
         tamperHttpStatus: replay.status,
-        tamperDetail: "Endpoint accepted a 1-bit mutated thinking signature with HTTP 200.",
+        tamperDetail:
+          "Endpoint accepted both the unmodified signature and a 1-bit mutated thinking signature with HTTP 200.",
         elapsedMs: Math.round(performance.now() - tStart),
       };
     }
@@ -2063,6 +2129,7 @@ export async function verifyEndpointThinkingSignature(
       signatureKind: first.signatureKind,
       signatureLen: first.signature.length,
       thinkingTokens: first.thinkingTokens,
+      controlHttpStatus: control.status,
       tamperHttpStatus: replay.status,
       tamperDetail: detailSnippet,
       elapsedMs: Math.round(performance.now() - tStart),
@@ -2074,6 +2141,7 @@ export async function verifyEndpointThinkingSignature(
       signatureKind: "none",
       signatureLen: 0,
       thinkingTokens: null,
+      controlHttpStatus: null,
       tamperHttpStatus: null,
       tamperDetail: err instanceof Error ? err.message : String(err),
       elapsedMs: Math.round(performance.now() - tStart),

@@ -300,6 +300,7 @@ export type ThinkingSignatureCheckStatus =
   | "verified_strict"
   | "ignored_by_proxy"
   | "forged_uuid_signature"
+  | "control_rejected"
   | "no_thinking_block"
   | "unsupported_protocol"
   | "error";
@@ -310,6 +311,8 @@ export interface ThinkingSignatureCheckResult {
   signatureKind: ThinkingSignatureKind;
   signatureLen: number;
   thinkingTokens: number | null;
+  /** HTTP status of the unmodified control turn replaying the original thinking block + signature. */
+  controlHttpStatus?: number | null;
   tamperHttpStatus: number | null;
   tamperDetail: string | null;
   elapsedMs: number;
@@ -438,7 +441,10 @@ export interface AnomalyItem {
     | "probe_interception_pong"
     | "non_canonical_anthropic_id"
     | "forged_thinking_signature"
-    | "thinking_signature_size_anomaly";
+    | "thinking_signature_size_anomaly"
+    | "leaked_control_tag"
+    | "impossible_token_arithmetic"
+    | "constant_pegged_output_tokens";
   severity: "info" | "warning" | "critical";
   title: string;
   detail: string;
@@ -510,6 +516,8 @@ export interface CompositeScoreBreakdown {
 
 export interface VerificationReport {
   locale: Locale;
+  /** Version tag of the reference library used to compute this report. */
+  libraryVersion?: string;
   verdict: VerdictLevel;
   /** Composite match score (0-100) incorporating color fingerprint, statistical confidence, integrity caps, and (in endpoint mode) capped channel-purity deductions. */
   matchScore: number; // 0-100

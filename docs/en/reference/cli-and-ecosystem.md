@@ -25,7 +25,7 @@ Entrypoint: `node <SKILL_DIR>/scripts/modelprism.mjs <command> [options]`
 
 ## 3. Paper & Dual License
 
-- **Paper**: *HuePrint: Black-Box LLM Identity Verification via Color-Preference Geometry* by **Xiguan He** and **Siqi Li** — DOI: <https://doi.org/10.5281/zenodo.24340930>.
+- **Paper**: *Talk Is Cheap, Show Me Your Colors: Low-Budget Consistency Auditing for Aggregated LLM Services* by **Xiguan He** and **Siqi Li** — DOI: <https://doi.org/10.5281/zenodo.24340930>.
 - **License**:
   - Source code, Worker, and tests (`src/`, `worker/`, `tests/`): **MIT License** — Copyright (c) 2026 **Kirarin**.
   - Pre-built reference fingerprint library (`public/data/`), empirical thresholds, and documentation: **CC BY 4.0**.

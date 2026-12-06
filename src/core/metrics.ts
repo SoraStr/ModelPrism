@@ -661,9 +661,11 @@ export function computeAggregateDistance(
   const avg = (getter: (m: CellDistanceMetrics) => number): number =>
     cellResults.reduce((acc, r) => acc + getter(r), 0) / cellResults.length;
 
+  const minRequiredForU =
+    cellResults.length < 3 ? cellResults.length : Math.max(2, Math.ceil(cellResults.length * 0.6));
   const avgNullable = (getter: (m: CellDistanceMetrics) => number | null): number | null => {
     const vals = cellResults.map(getter).filter((v): v is number => v !== null);
-    if (vals.length !== cellResults.length || vals.length === 0) return null;
+    if (vals.length < minRequiredForU || vals.length === 0) return null;
     return vals.reduce((acc, v) => acc + v, 0) / vals.length;
   };
 
@@ -928,6 +930,14 @@ function isPingPongStub(s: ProbeSample): boolean {
 }
 
 const CANONICAL_ANTHROPIC_MSG01_RE = /^msg_01[1-9A-HJ-NP-Za-km-z]{22}$/;
+const LEAKED_CONTROL_TAG_RE =
+  /(<\/?(?:thinking_mode|max_thinking_length|antThinking|system|tool_call|function_calls)[^>]*>|<\|[a-z0-9_]+\|>|\[\/?INST\])/i;
+const TRUNCATED_FINISH_REASONS = new Set([
+  "length",
+  "max_tokens",
+  "max_output_tokens",
+  "incomplete",
+]);
 
 export function detectQueryAnomalies(
   samples: readonly ProbeSample[],
@@ -1001,16 +1011,71 @@ export function detectQueryAnomalies(
     }
   }
 
+  // Constant pegged output_tokens screen (e.g. relay reporting identical output_tokens=64 on every non-truncated call)
+  let hasConstantPeggedOutput = false;
+  const nonTruncOutSamples = samples.filter((s) => {
+    if (isPingPongStub(s)) return false;
+    const outTok = s.usage?.output_tokens;
+    if (typeof outTok !== "number" || !Number.isFinite(outTok) || outTok <= 0) return false;
+    const fr = (s.finish_reason ?? "").trim().toLowerCase();
+    return !TRUNCATED_FINISH_REASONS.has(fr);
+  });
+  if (nonTruncOutSamples.length >= 12) {
+    const outCounts = new Map<number, number>();
+    for (const s of nonTruncOutSamples) {
+      const v = Math.round(s.usage!.output_tokens!);
+      outCounts.set(v, (outCounts.get(v) ?? 0) + 1);
+    }
+    const [topVal, topCount] = Array.from(outCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+    const peggedShare = topCount / nonTruncOutSamples.length;
+    if (topVal >= 32 && peggedShare >= 0.9) {
+      const peggedSamples = nonTruncOutSamples.filter(
+        (s) => Math.round(s.usage!.output_tokens!) === topVal
+      );
+      const distinctRaws = new Set(
+        peggedSamples
+          .map((s) => (s.raw_text ?? "").trim())
+          .filter((txt) => txt.length > 0)
+      );
+      const explainedByReasoning = peggedSamples.filter(
+        (s) => typeof s.usage?.reasoning_tokens === "number" && s.usage.reasoning_tokens > 0
+      ).length;
+      if (distinctRaws.size >= 4 && explainedByReasoning / peggedSamples.length < 0.5) {
+        hasConstantPeggedOutput = true;
+        anomalies.push({
+          code: "constant_pegged_output_tokens",
+          severity: "warning",
+          title: dict.anomalies.constant_pegged_output_tokens.title,
+          detail: dict.anomalies.constant_pegged_output_tokens.detail(
+            topVal,
+            topCount,
+            nonTruncOutSamples.length,
+            distinctRaws.size
+          ),
+          count: topCount,
+          share: peggedShare,
+        });
+      }
+    }
+  }
+
   // Hidden token billing-inflation screen on standard single-color probes (>35 output tokens without reasoning)
+  // and short stealth color probes (<=45 visible chars billing >80 output tokens without reasoning).
+  // Require a systematic share so 1-2 stray adaptive-thinking calls do not trigger false positives.
   const isEncryptedReasoningClaim = Boolean(
     options.claimedModel &&
-      /(?:^|\/|-)(o1|o3|o4|r1|qwq|reason|thinking)(?:$|-|\b)|-pro(?:$|-)/i.test(options.claimedModel)
+      /(?:^|\/|-)(o1|o3|o4|r1|qwq|reason|thinking)(?:$|-|\b)|-pro(?:$|-)|claude-(?:opus|sonnet|fable)-(?:4[._-][6-9]|[5-9])|gemini-(?:2[._-]5|[3-9])|gpt-[5-9]/i.test(
+        options.claimedModel
+      )
   );
   const stdSamples = samples.filter(
-    (s) => s.condition !== "implicit_ui" && !s.task_id.startsWith("imp_")
+    (s) => s.condition !== "implicit_ui" && !String(s.task_id ?? "").startsWith("imp_")
   );
-  if (stdSamples.length > 0 && (!isEncryptedReasoningClaim || options.includeReasoningTraces)) {
-    const highOverheadCount = stdSamples.filter(
+  const stealthSamples = samples.filter(
+    (s) => s.condition === "implicit_ui" || String(s.task_id ?? "").startsWith("imp_")
+  );
+  if (!hasConstantPeggedOutput && (!isEncryptedReasoningClaim || options.includeReasoningTraces)) {
+    const stdHighOverhead = stdSamples.filter(
       (s) =>
         (s.usage?.output_tokens ?? 0) > 35 &&
         !s.parsed?.has_reasoning_trace &&
@@ -1018,18 +1083,126 @@ export function detectQueryAnomalies(
         !s.anthropic_telemetry?.has_thinking_block &&
         (s.usage?.reasoning_tokens ?? 0) === 0
     ).length;
-    if (highOverheadCount > 0) {
-      const share = highOverheadCount / stdSamples.length;
+    const stdMinRequired = Math.max(3, Math.ceil(stdSamples.length * 0.1));
+    if (stdSamples.length > 0 && stdHighOverhead >= stdMinRequired) {
+      const share = stdHighOverhead / stdSamples.length;
       const pct = `${(share * 100).toFixed(1)}%`;
       anomalies.push({
         code: "hidden_token_overhead",
         severity: "warning",
         title: dict.anomalies.hidden_token_overhead.title,
-        detail: dict.anomalies.hidden_token_overhead.detail(highOverheadCount, pct),
-        count: highOverheadCount,
+        detail: dict.anomalies.hidden_token_overhead.detail(stdHighOverhead, pct, 35),
+        count: stdHighOverhead,
         share,
       });
+    } else if (stealthSamples.length >= 6) {
+      const stealthHighOverhead = stealthSamples.filter((s) => {
+        const rawLen = (s.raw_text ?? "").trim().length;
+        return (
+          rawLen > 0 &&
+          rawLen <= 45 &&
+          (s.usage?.output_tokens ?? 0) > 80 &&
+          !s.parsed?.has_reasoning_trace &&
+          !s.explicit_reasoning &&
+          !s.anthropic_telemetry?.has_thinking_block &&
+          (s.usage?.reasoning_tokens ?? 0) === 0
+        );
+      }).length;
+      const stealthMinRequired = Math.max(3, Math.ceil(stealthSamples.length * 0.15));
+      if (stealthHighOverhead >= stealthMinRequired) {
+        const share = stealthHighOverhead / stealthSamples.length;
+        const pct = `${(share * 100).toFixed(1)}%`;
+        anomalies.push({
+          code: "hidden_token_overhead",
+          severity: "warning",
+          title: dict.anomalies.hidden_token_overhead.title,
+          detail: dict.anomalies.hidden_token_overhead.detail(stealthHighOverhead, pct, 80),
+          count: stealthHighOverhead,
+          share,
+        });
+      }
     }
+  }
+
+  // Leaked reverse-proxy / chat-template control tags in raw_text (excludes standard <think>/<reasoning> blocks)
+  const leakedTagHits: string[] = [];
+  let leakedTagSampleCount = 0;
+  for (const s of samples) {
+    const raw = (s.raw_text ?? "").trim();
+    if (!raw) continue;
+    const m = LEAKED_CONTROL_TAG_RE.exec(raw);
+    if (m) {
+      leakedTagSampleCount++;
+      if (!leakedTagHits.includes(m[0]) && leakedTagHits.length < 3) {
+        leakedTagHits.push(m[0]);
+      }
+    }
+  }
+  if (leakedTagSampleCount > 0) {
+    const share = leakedTagSampleCount / samples.length;
+    const pct = `${(share * 100).toFixed(1)}%`;
+    anomalies.push({
+      code: "leaked_control_tag",
+      severity: "critical",
+      title: dict.anomalies.leaked_control_tag.title,
+      detail: dict.anomalies.leaked_control_tag.detail(leakedTagSampleCount, pct, leakedTagHits),
+      count: leakedTagSampleCount,
+      share,
+    });
+  }
+
+  // Physically impossible token arithmetic on bare hex/RGB outputs (diagnostic info only, no score penalty).
+  // Skip reasoning-difference checks on providers that report reasoning_tokens separately from output_tokens
+  // (where output_tokens <= reasoning_tokens occurs on honest traffic such as OpenRouter Gemini 2.5 Pro / gpt-oss).
+  const runHasSeparateReasoningBilling = samples.some(
+    (s) =>
+      typeof s.usage?.output_tokens === "number" &&
+      typeof s.usage?.reasoning_tokens === "number" &&
+      Number.isFinite(s.usage.output_tokens) &&
+      Number.isFinite(s.usage.reasoning_tokens) &&
+      s.usage.reasoning_tokens > 0 &&
+      s.usage.output_tokens < s.usage.reasoning_tokens
+  );
+  let impossibleArithCount = 0;
+  let impossibleArithExample = "";
+  for (const s of samples) {
+    if (s.parsed?.status !== "valid") continue;
+    const outTok = s.usage?.output_tokens;
+    if (typeof outTok !== "number" || !Number.isFinite(outTok) || outTok <= 0) continue;
+    const reaTok = s.usage?.reasoning_tokens;
+    const hasPosReasoning = typeof reaTok === "number" && Number.isFinite(reaTok) && reaTok > 0;
+    if (hasPosReasoning && (runHasSeparateReasoningBilling || outTok <= reaTok)) {
+      continue;
+    }
+    const visDiff = hasPosReasoning ? outTok - reaTok : outTok;
+    const raw = (s.raw_text ?? "").trim();
+    const isBareHex = s.format === "hex" && /^#[0-9a-fA-F]{6}$/.test(raw);
+    const isBareRgb = s.format === "rgb_triplet" && /^\d{1,3},\s*\d{1,3},\s*\d{1,3}$/.test(raw);
+    const impossible = (isBareHex && visDiff <= 1) || (isBareRgb && visDiff <= 2);
+    if (impossible) {
+      impossibleArithCount++;
+      if (!impossibleArithExample) {
+        impossibleArithExample = hasPosReasoning
+          ? `${raw}: out=${outTok}, rea=${reaTok}, vis=${visDiff}`
+          : `${raw}: out=${outTok}`;
+      }
+    }
+  }
+  if (impossibleArithCount >= 2) {
+    const share = impossibleArithCount / samples.length;
+    const pct = `${(share * 100).toFixed(1)}%`;
+    anomalies.push({
+      code: "impossible_token_arithmetic",
+      severity: "info",
+      title: dict.anomalies.impossible_token_arithmetic.title,
+      detail: dict.anomalies.impossible_token_arithmetic.detail(
+        impossibleArithCount,
+        pct,
+        impossibleArithExample
+      ),
+      count: impossibleArithCount,
+      share,
+    });
   }
 
   // Hidden system prompt injection & bimodal upstream telemetry screens
@@ -1039,6 +1212,7 @@ export function detectQueryAnomalies(
   ].join(" ");
   const isMultiAgentModel = /multi-agent/i.test(modelHint);
   const hasElevatedNativeInput = /(?:^|[\/-])pro(?:$|-)|grok-4\.[5-9]/i.test(modelHint);
+  const hasModerateNativeInput = /grok-4\.[2-4]|minimax|midm/i.test(modelHint);
   const withInput = samples.filter(
     (s) =>
       !isPingPongStub(s) &&
@@ -1048,7 +1222,7 @@ export function detectQueryAnomalies(
   );
 
   if (!isMultiAgentModel && withInput.length >= 4) {
-    const injectCutoff = hasElevatedNativeInput ? 2400 : 240;
+    const injectCutoff = hasElevatedNativeInput ? 2400 : hasModerateNativeInput ? 400 : 300;
     const injectedSamples = withInput.filter((s) => (s.usage?.input_tokens ?? 0) >= injectCutoff);
     if (injectedSamples.length >= Math.max(2, Math.ceil(withInput.length * 0.1))) {
       const medInjected = Math.round(median(injectedSamples.map((s) => s.usage!.input_tokens!)) ?? 0);
@@ -1138,19 +1312,21 @@ export function detectQueryAnomalies(
       const minTok = Math.min(...b.toks);
       const maxTok = Math.max(...b.toks);
       const spread = maxTok - minTok;
-      if (spread >= 2) {
+      // Require both an absolute spread (>=16) and relative shift (>=18%) so minor chat-template
+      // differences across honest multi-provider load balancers (4-20 tok) do not false-alarm.
+      if (spread >= 16 && minTok > 0 && spread / minTok >= 0.18) {
         driftingCells.push({ displayKey: b.displayKey, minTok, maxTok, spread });
       }
     }
     driftingCells.sort((a, b) => b.spread - a.spread || a.displayKey.localeCompare(b.displayKey));
     const maxSpread = driftingCells[0]?.spread ?? 0;
-    if ((driftingCells.length >= 2 && maxSpread >= 4) || maxSpread >= 8) {
+    if ((driftingCells.length >= 2 && maxSpread >= 25) || maxSpread >= 48) {
       const examples = driftingCells
         .slice(0, 3)
         .map((c) => `${c.displayKey}: ${c.minTok}~${c.maxTok}`);
       anomalies.push({
         code: "input_token_variance",
-        severity: "warning",
+        severity: maxSpread >= 80 ? "warning" : "info",
         title: dict.anomalies.input_token_variance.title,
         detail: dict.anomalies.input_token_variance.detail(
           driftingCells.length,
@@ -1361,7 +1537,7 @@ export function detectQueryAnomalies(
     coreEnergy != null &&
     options.tauMid != null &&
     coreEnergy <= options.tauMid &&
-    options.aggMetrics.hex_jsd >= 0.35
+    options.aggMetrics.hex_jsd >= 0.55
   ) {
     anomalies.push({
       code: "cross_gateway_surface_drift",

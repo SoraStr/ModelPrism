@@ -8,17 +8,17 @@ ModelPrism 鼓励在拿到初步统计结果后遵循 **「三步数据侦探工
 
 - **特征**：原始文本中出现 `<thinking_mode>enabled</thinking_mode>`、`<max_thinking_length>`、未剥离的 `<think>` 或模板残余 `<|im_start|>`、`[INST]`。
 - **机制**：Anthropic 官方原生 API 仅通过 JSON 结构化字段配置思考模式，不会在正文吐出 `<thinking_mode>`。该特征常见于逆向桥接网关（如 `kiro2api`、`kiro-gateway`）向提示词注入控制标签的行为。
-- **验证动作**：若标称 Claude 且开放 `/v1/messages`，立即执行 `sig-check` 做 1-bit 密码学验签。
+- **验证动作**：若标称 Claude 且开放 `/v1/messages`，立即执行 `sig-check` 做 3 次调用 1-bit 签名校验（确认原样对照组 200 且翻转 1 bit 返回 400；需排除自签自验时加 `--peer-base-url` 对照可信官方端）。
 
-### 模式 B：同站不同标称型号撞底
+### 模式 B：同站不同标称型号撞底（强信号）
 
 - **特征**：多模型巡检的 `pairwiseMatrix` 中，两个挂不同型号名称的端点（例如标称旗舰版与轻量版）实测距离跌破同模型阈值（如 `u_reg_clipped <= 0.059`、`hybrid <= 0.315`、置换检验 `p >= 0.05`），而真品库中二者相距甚远。
-- **逻辑结论**：无论实际底层权重为何，两个对外标称完全不同的模型**不可能同时均为各自真品**，极大概率被网关路由至同一后端。
+- **逻辑结论**：属于强同底信号而非单独硬证据（同厂商/同家族不同档位在有限预算下存在一定误报率，例如 GPT base 与 `-pro` 变体色彩分布高度接近）；应结合响应头、Token 统计与 Claude 跨端签名互验综合定性。
 
-### 模式 C：物理上不可能的 Token 算术与分词器矛盾
+### 模式 C：Token 计费算术诊断与分词器矛盾（辅助线索 / 强信号）
 
 - **典型异常**：
-  1. `output_tokens - reasoning_tokens` 仅余 1–2 个 token，却输出了完整 7 字符 `#RRGGBB` 或 RGB 三元组；
+  1. 排除将 `reasoning_tokens` 与 `output_tokens` 独立上报的供应商后，仍出现 `output_tokens > reasoning_tokens` 且 `output_tokens - reasoning_tokens` 仅余 1 个（Hex）或 ≤2 个（RGB）可见 token 的极端情况（仅作诊断观测，不参与综合分扣分）；
   2. 同一模型反复输出相同颜色字面量，可见 Token 差值却大幅跳变；
   3. 同一网关下多模型在全部 20 个中英文格点上出现完全恒定的 `input_tokens` 差值，或中英文输入 Token 差与真品分词器特性矛盾。
 - **机制**：常见于上游不返回真实用量、由代理本地粗估或错误拆分 `usage` 字段，或底层实际为另一套分词器。
@@ -37,8 +37,9 @@ ModelPrism 鼓励在拿到初步统计结果后遵循 **「三步数据侦探工
 
 | 状态 | 含义与定性 |
 | :--- | :--- |
-| `verified_strict` | 返回 Anthropic 原生签名，且翻转 1 bit 回传被服务端严格拒收（`HTTP 400`）——强官方直连或真官转证据 |
-| `ignored_by_proxy` | 翻转 1 bit 回传仍返回 `HTTP 200`——代理剥离历史思考块或并非原生签名校验链路 |
+| `verified_strict` | 返回 Anthropic 原生签名，原样对照组返回 `HTTP 200` 且翻转 1 bit 回传被严格拒收（`HTTP 400`）——说明后端严格执行思考签名校验（排除自签自验需与可信官方端做跨端互验） |
+| `control_rejected` | 端点连自身原样思考块回传也拒收（非 `HTTP 200`）——网关不支持多轮历史思考签名回传，无法完成 1-bit 校验 |
+| `ignored_by_proxy` | 原样与翻转 1 bit 回传均返回 `HTTP 200`——代理剥离历史思考块或并非原生签名校验链路 |
 | `forged_uuid_signature` | 返回 UUID 格式伪造签名——确凿伪造证据 |
 | `no_thinking_block` | 未返回原生思考签名块——可能未开启思考、非原生 `/v1/messages` 或被代理剥离 |
 

@@ -92,6 +92,35 @@ interface RateBucket {
   resetAt: number;
 }
 
+export function normalizeRateLimitKey(rawIp: string): string {
+  const trimmed = rawIp.trim().replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (!trimmed) return "local-client";
+  // Map IPv4-mapped IPv6 (::ffff:a.b.c.d) to canonical IPv4
+  const v4 = parseIpv4Octets(trimmed);
+  if (v4) {
+    return `${v4[0]}.${v4[1]}.${v4[2]}.${v4[3]}`;
+  }
+  if (!trimmed.includes(":")) {
+    return trimmed;
+  }
+  // Bucket IPv6 addresses by /64 prefix so rotating interface IDs within a single /64 share one quota
+  const halves = trimmed.split("::");
+  if (halves.length > 2) return trimmed;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0) return trimmed;
+  const full = [
+    ...left,
+    ...Array.from({ length: halves.length === 2 ? missing : 0 }, () => "0"),
+    ...right,
+  ];
+  if (full.length !== 8 || !full.every((h) => /^[0-9a-f]{1,4}$/.test(h))) {
+    return trimmed;
+  }
+  return `${full.slice(0, 4).map((h) => parseInt(h, 16).toString(16)).join(":")}::/64`;
+}
+
 const fallbackBuckets = new Map<string, RateBucket>();
 
 function checkFallbackRateLimit(
@@ -295,6 +324,7 @@ export function assertPublicOutboundUrl(
       /^fe[89ab][0-9a-f]:/i.test(host) ||
       /^f[cd][0-9a-f]{2}:/i.test(host) ||
       /^ff[0-9a-f]{2}:/i.test(host) ||
+      /^(?:0*64:0*ff9b:(?:0*1:|0*:|:))/i.test(host) ||
       /^2001:db8:/i.test(host) ||
       /^2002:/i.test(host);
     if (isBlockedIpv6) {
@@ -341,13 +371,6 @@ export function assertModelsEndpointPath(url: URL): void {
   if (normalizedPath !== "/models" && !normalizedPath.endsWith("/models")) {
     throw new Error("Target path for /api/models must end with /models");
   }
-}
-
-function registrableTail(hostname: string): string {
-  const clean = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (clean.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(clean)) return clean;
-  const parts = clean.split(".").filter(Boolean);
-  return parts.length >= 2 ? parts.slice(-2).join(".") : clean;
 }
 
 function jsonResponse(status: number, payload: unknown, extraHeaders?: Record<string, string>): Response {
@@ -533,10 +556,9 @@ async function executeGuardedRelayFetch(params: {
 
   try {
     let currentUrl = initialUrl;
-    const initialSiteTail = registrableTail(initialUrl.hostname);
     let currentHeaders: Record<string, string> = { ...forwardHeaders };
-    let method: "POST" | "GET" = initialMethod;
-    let bodyToSend: string | undefined = initialBody;
+    const method: "POST" | "GET" = initialMethod;
+    const bodyToSend: string | undefined = initialBody;
     let upstreamResp: Response | null = null;
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
@@ -621,10 +643,14 @@ async function executeGuardedRelayFetch(params: {
         return jsonResponse(400, { error: redactSecrets(msg, requestSecrets) });
       }
 
-      // Prevent credential / custom auth header leakage across unrelated registrable domains or HTTPS -> HTTP downgrades
-      const sameSiteTail = registrableTail(nextUrl.hostname) === initialSiteTail;
-      const downgradedToHttp = currentUrl.protocol === "https:" && nextUrl.protocol === "http:";
-      if (!sameSiteTail || downgradedToHttp) {
+      if (status === 303 && initialMethod === "POST") {
+        return jsonResponse(400, {
+          error: "Upstream redirect (HTTP 303) attempting POST-to-GET conversion is not permitted on Edge Relay",
+        });
+      }
+
+      // Prevent credential / custom auth header leakage across ANY origin change (host, port, or scheme)
+      if (nextUrl.origin !== initialUrl.origin) {
         const stripped: Record<string, string> = {};
         for (const [hk, hv] of Object.entries(currentHeaders)) {
           if (REDIRECT_SAFE_HEADERS.has(hk.toLowerCase())) {
@@ -632,14 +658,6 @@ async function executeGuardedRelayFetch(params: {
           }
         }
         currentHeaders = stripped;
-      }
-
-      if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
-        // Note: many OpenAI relays return 307/308 for POST; 301/302/303 per HTTP spec switch to GET
-        if (status === 303) {
-          method = "GET";
-          bodyToSend = undefined;
-        }
       }
 
       currentUrl = nextUrl;
@@ -744,10 +762,12 @@ export async function handleWorkerApiRequest(
   }
 
   // Rate limiting: prefer Cloudflare Workers Paid native binding, fallback to isolate window
-  const clientIp =
+  // Bucket IPv6 addresses by /64 prefix to prevent /128 address-rotation bypasses.
+  const rawClientIp =
     request.headers.get("cf-connecting-ip")?.trim() ||
     request.headers.get("x-real-ip")?.trim() ||
     "local-client";
+  const clientIp = normalizeRateLimitKey(rawClientIp);
 
   if (env.PROBE_RATE_LIMITER && typeof env.PROBE_RATE_LIMITER.limit === "function") {
     const { success } = await env.PROBE_RATE_LIMITER.limit({ key: clientIp });

@@ -16,7 +16,7 @@ ModelPrism/
 ├── src/web/                           # React 19 + Spectral Glass WebUI
 ├── skills/modelprism/                 # Zero-dependency standalone Agent Skill
 ├── worker/                            # Cloudflare Worker relay + socketHttp
-└── tests/                             # Vitest suite (36 tests across 3 files)
+└── tests/                             # Vitest suite (43 tests across 3 files)
 ```
 
 ## 2. Dataset Summary

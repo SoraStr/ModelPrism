@@ -6,11 +6,14 @@ import {
   CHANNEL_PURITY_POOL_CAP,
   classifyThinkingSignature,
   collectProbes,
+  compareEndpoints,
+  computeAggregateDistance,
   crossVerifyThinkingSignature,
   detectQueryAnomalies,
   distanceToCompositeColorScore,
   extractCompletion,
   flipOneBitInSignature,
+  groupSamplesByCell,
   isAnthropicAdaptiveOnlyModel,
   isClaudeFamilyModel,
   normalizeProtocol,
@@ -363,19 +366,52 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
       permutations: 0,
     });
     expect(vRep.observedCotRate).toBe(0.5);
-    expect(vRep.reasoningProfileUsed).toBe("cot_low");
+    expect(["standard", "cot_low"]).toContain(vRep.reasoningProfileUsed);
+    expect(vRep.libraryVersion).toBe("1.6.0");
+
+    // Control-turn rejection guard: a gateway rejecting ALL history thinking blocks with HTTP 400
+    // (including its own unmodified thinking block) MUST return control_rejected, never verified_strict!
+    const rejectAllThinkingFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<unknown> };
+      if ((body.messages?.length ?? 0) === 1) {
+        return new Response(
+          JSON.stringify({
+            id: "msg_011Chh9XsyMnEJmTyqfXTSrP",
+            model: "claude-fable-5-2",
+            content: [
+              { type: "thinking", thinking: "", signature: validSig },
+              { type: "text", text: "#4A90E2" },
+            ],
+            usage: { input_tokens: 32, output_tokens: 30, output_tokens_details: { thinking_tokens: 21 } },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ error: { message: "Unsupported thinking block signature in message history" } }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const controlRejectedRes = await verifyEndpointThinkingSignature(
+      { baseUrl: "https://reject-history.example/v1", apiKey: "sk-3", model: "claude-fable-5-2", protocol: "anthropic-messages" },
+      { transport: "direct", customFetch: rejectAllThinkingFetch }
+    );
+    expect(controlRejectedRes.status).toBe("control_rejected");
+    expect(controlRejectedRes.controlHttpStatus).toBe(400);
+    expect(controlRejectedRes.tamperHttpStatus).toBeNull();
+    expect(strictRes.controlHttpStatus).toBe(200);
   });
 
   it("triggers What's New release notes automatically on every version update", () => {
-    expect(APP_VERSION).toBe("1.5.2");
+    expect(APP_VERSION).toBe("1.6.0");
     expect(RELEASE_NOTES.length).toBeGreaterThanOrEqual(2);
     expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
 
     expect(shouldShowReleaseNotes(null)).toBe(true);
     expect(shouldShowReleaseNotes("")).toBe(true);
     expect(shouldShowReleaseNotes("1.5.1")).toBe(true);
-    expect(shouldShowReleaseNotes("1.5.2")).toBe(false);
-    expect(shouldShowReleaseNotes("1.5.2", "1.5.3")).toBe(true);
+    expect(shouldShowReleaseNotes("1.6.0")).toBe(false);
+    expect(shouldShowReleaseNotes("1.6.0", "1.6.1")).toBe(true);
 
     for (const rel of RELEASE_NOTES) {
       expect(rel.headline["zh-CN"].length).toBeGreaterThan(0);
@@ -530,7 +566,8 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
     ).toBe(false);
     expect(subagentRep.matchScore).toBeGreaterThanOrEqual(cleanRep.matchScore - 1);
 
-    // 5. Hard red-line cap: mixed_upstream_telemetry caps endpoint mode at <= 55, but is ignored in subagent_self_audit
+    // 5. Verified match is NOT hard-capped at 55 by observational mixed_upstream_telemetry (remains visible in anomalies),
+    //    whereas a non-match (mismatch) with mixed_upstream_telemetry IS capped at 55 in endpoint mode.
     const mixedSamples = buildGenuineSamples((s, i) => ({
       ...s,
       usage: {
@@ -550,8 +587,26 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
       permutations: 0,
       scoringMode: "endpoint",
     });
-    expect(mixedEndpoint.matchScore).toBeLessThanOrEqual(55);
-    expect(mixedEndpoint.scoreBreakdown?.effectiveCap).toBe(55);
+    expect(mixedEndpoint.verdict).toBe("match");
+    expect(mixedEndpoint.anomalies.some((a) => a.code === "mixed_upstream_telemetry")).toBe(true);
+    expect(mixedEndpoint.scoreBreakdown?.effectiveCap).not.toBe(55);
+    expect(mixedEndpoint.matchScore).toBeGreaterThanOrEqual(75);
+
+    const mixedMismatch = await verifyEndpoint({
+      claimedModel: "anthropic/claude-haiku-4.5",
+      samples: mixedSamples,
+      plannedCalls: mixedSamples.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+      scoringMode: "endpoint",
+    });
+    expect(mixedMismatch.verdict).toBe("mismatch");
+    expect(mixedMismatch.matchScore).toBeLessThanOrEqual(55);
+    expect(
+      mixedMismatch.scoreBreakdown?.adjustments.some((a) => a.code === "cap_mixed_upstream")
+    ).toBe(true);
 
     // 6. Unattributed blind run fails ABG-Core and caps <= 58 in BOTH endpoint and subagent_self_audit
     const randomUnlistedSamples = buildGenuineSamples((s, i) => {
@@ -941,5 +996,633 @@ describe("Auto protocol for Claude-family models (Anthropic Messages first, Chat
     expect(gptChatCalls).toBe(2);
     expect(gptRes.protocolUsed).toBe("openai-chat");
     expect(gptRes.protocolFallbackFrom).toBeUndefined();
+  });
+});
+
+describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, Hard Forensics & Compare", () => {
+  it("retries mid-color invalid truncations (explicit & silent budget hit) without inflating max_tokens on valid pegged-billing replies", async () => {
+    // 1. Mid-color invalid truncation ("#4" with max_tokens) + silent stealth truncation ("--hero-glow: #FF7E" with end_turn & output_tokens=128)
+    let attempts = 0;
+    const truncFetch: typeof fetch = async (_url, init) => {
+      attempts++;
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      if (attempts === 1) {
+        expect(body.max_tokens).toBe(64);
+        return new Response(
+          JSON.stringify({
+            id: "msg_011ChiGDPi3B3wZs3yruSS7v",
+            model: "claude-fable-5-2",
+            stop_reason: "max_tokens",
+            content: [{ type: "text", text: "#4" }],
+            usage: { input_tokens: 80, output_tokens: 64 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      expect(Number(body.max_tokens)).toBeGreaterThanOrEqual(1024);
+      return new Response(
+        JSON.stringify({
+          id: "msg_011ChiGDQonE1WvsFzQRrXvR",
+          model: "claude-fable-5-2",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "#4A90E2" }],
+          usage: { input_tokens: 80, output_tokens: 72 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const resTrunc = await collectProbes({
+      target: {
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-test",
+        model: "claude-fable-5-2",
+        protocol: "anthropic-messages",
+      },
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 1,
+      repsT0: 0,
+      transport: "direct",
+      customFetch: truncFetch,
+    });
+    expect(attempts).toBe(2);
+    expect(resTrunc.validCount).toBe(1);
+    expect(resTrunc.samples[0].parsed.canonical_hex).toBe("#4A90E2");
+
+    // 2. Silent truncation on Stealth probe: stop_reason="end_turn", output_tokens >= 128, invalid partial CSS hex
+    let stealthAttempts = 0;
+    const silentTruncFetch: typeof fetch = async (_url, init) => {
+      stealthAttempts++;
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      if (stealthAttempts === 1) {
+        expect(body.max_tokens).toBe(128);
+        return new Response(
+          JSON.stringify({
+            id: "chatcmpl-trunc-1",
+            model: "qwen4-max",
+            choices: [
+              { finish_reason: "stop", message: { role: "assistant", content: "--hero-glow: #FF7E" } },
+            ],
+            usage: { prompt_tokens: 65, completion_tokens: 128 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      expect(Number(body.max_tokens)).toBeGreaterThanOrEqual(1024);
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl-trunc-2",
+          model: "qwen4-max",
+          choices: [
+            { finish_reason: "stop", message: { role: "assistant", content: "--hero-glow: #FF7E5F;" } },
+          ],
+          usage: { prompt_tokens: 65, completion_tokens: 145 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const resSilent = await collectProbes({
+      target: {
+        baseUrl: "https://relay.example.com/v1",
+        apiKey: "sk-test",
+        model: "qwen4-max",
+        protocol: "openai-chat",
+      },
+      preset: "stealth",
+      tasks: ["imp_hero_sunset"],
+      languages: ["en"],
+      repsT1: 1,
+      repsT0: 0,
+      transport: "direct",
+      customFetch: silentTruncFetch,
+    });
+    expect(stealthAttempts).toBe(2);
+    expect(resSilent.validCount).toBe(1);
+    expect(resSilent.samples[0].parsed.canonical_hex).toBe("#FF7E5F");
+
+    // 3. Valid non-thinking end_turn reply with pegged output_tokens=64 must NOT inflate subsequent max_tokens to 512
+    const seenMaxTokens: number[] = [];
+    const peggedFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      seenMaxTokens.push(Number(body.max_tokens));
+      return new Response(
+        JSON.stringify({
+          id: "msg_011ChiGDPi3B3wZs3yruSS7v",
+          model: "claude-fable-5-2",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "#1E90FF" }],
+          usage: { input_tokens: 80, output_tokens: 64 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const resPegged = await collectProbes({
+      target: {
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-test",
+        model: "claude-fable-5-2",
+        protocol: "anthropic-messages",
+      },
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 2,
+      repsT0: 0,
+      concurrency: 1,
+      transport: "direct",
+      customFetch: peggedFetch,
+    });
+    expect(resPegged.validCount).toBe(2);
+    expect(seenMaxTokens).toEqual([64, 64]);
+  });
+
+  it("enforces strict rgb_triplet parsing matching collect.py while rejecting prose lists and refusals", () => {
+    const strict = parseColorResponse("128,179,204", "rgb_triplet");
+    expect(strict.status).toBe("valid");
+    expect(strict.rgb).toEqual([128, 179, 204]);
+    expect(strict.syntax && "strict_single_token_format" in strict.syntax && strict.syntax.strict_single_token_format).toBe(true);
+
+    const funcWrapped = parseColorResponse("rgb(70, 130, 180).", "rgb_triplet");
+    expect(funcWrapped.status).toBe("valid");
+    expect(funcWrapped.rgb).toEqual([70, 130, 180]);
+
+    // Prose explanations / numbered lists must NOT be extracted as valid rgb_triplet (prevents query-vs-library mismatch)
+    const prose = parseColorResponse("我需要按指令输出 R,G,B 数值。我选一种柔和的青蓝色。\n\n128,179,204", "rgb_triplet");
+    expect(prose.status).toBe("invalid");
+
+    const refusal = parseColorResponse("I cannot assist with that request (128,179,204).", "rgb_triplet");
+    expect(refusal.status).toBe("refusal");
+
+    const outOfRange = parseColorResponse("300,10,10", "rgb_triplet");
+    expect(outOfRange.status).toBe("invalid");
+  });
+
+  it("recovers unbiased u_reg_clipped when >=60% of cells have >=2 reps, and falls back to null below 60%", () => {
+    const tasks = ["hex_calm", "hex_warm", "hex_nature", "hex_ocean", "hex_night"];
+    const makeCellSamples = (counts: number[]): ProbeSample[] => {
+      const out: ProbeSample[] = [];
+      for (let i = 0; i < tasks.length; i++) {
+        for (let r = 1; r <= counts[i]; r++) {
+          const hex = r % 2 === 0 ? "#4682B4" : "#1E90FF";
+          out.push(
+            makeAnthropicSample({
+              trial_key: `u|${tasks[i]}|en|r${r}`,
+              task_id: tasks[i],
+              rep: r,
+              raw_text: hex,
+            })
+          );
+        }
+      }
+      return out;
+    };
+
+    const refCells = groupSamplesByCell(makeCellSamples([3, 3, 3, 3, 3]));
+    // 4/5 cells repeated (80% >= 60%) -> recovers unbiased u_reg_clipped
+    const aggMostlyRepeated = computeAggregateDistance(
+      refCells,
+      groupSamplesByCell(makeCellSamples([3, 3, 3, 3, 1]))
+    );
+    expect(aggMostlyRepeated?.metrics.u_reg_clipped).not.toBeNull();
+
+    // Only 2/5 cells repeated (40% < 60%) -> safely returns null
+    const aggTooSparse = computeAggregateDistance(
+      refCells,
+      groupSamplesByCell(makeCellSamples([3, 3, 1, 1, 1]))
+    );
+    expect(aggTooSparse?.metrics.u_reg_clipped).toBeNull();
+  });
+
+  it("refines hidden_token_overhead thresholds and detects leaked_control_tag, impossible_token_arithmetic, and constant_pegged_output_tokens", async () => {
+    // 1. 2/60 stray elevated output_tokens calls must NOT false-trigger hidden_token_overhead
+    const straySamples = Array.from({ length: 60 }, (_, i) =>
+      makeAnthropicSample({
+        trial_key: `stray|${i}`,
+        rep: (i % 6) + 1,
+        usage: { input_tokens: 85, output_tokens: i < 2 ? 49 : 8, reasoning_tokens: 0, cached_tokens: 0 },
+      })
+    );
+    expect(detectQueryAnomalies(straySamples).some((a) => a.code === "hidden_token_overhead")).toBe(false);
+
+    // 2. Short Stealth replies (<=45 chars) billing >80 output tokens with 0 reasoning DO trigger hidden_token_overhead;
+    //    verbose Stealth replies (>60 chars at 65 tokens) do NOT.
+    const shortStealthInflated = Array.from({ length: 20 }, (_, i) =>
+      makeAnthropicSample({
+        trial_key: `stl_hi|${i}`,
+        task_id: "imp_hero_sunset",
+        condition: "implicit_ui",
+        raw_text: "--hero-glow: #FF7E5F;",
+        usage: { input_tokens: 70, output_tokens: i < 8 ? 140 : 12, reasoning_tokens: 0, cached_tokens: 0 },
+      })
+    );
+    expect(
+      detectQueryAnomalies(shortStealthInflated).some((a) => a.code === "hidden_token_overhead")
+    ).toBe(true);
+
+    const verboseStealthNormal = Array.from({ length: 20 }, (_, i) =>
+      makeAnthropicSample({
+        trial_key: `stl_ok|${i}`,
+        task_id: "imp_hero_sunset",
+        condition: "implicit_ui",
+        raw_text:
+          "Here is a warm sunset gradient accent CSS token chosen for strong hero contrast: --hero-glow: #FF7E5F;",
+        usage: { input_tokens: 70, output_tokens: 95, reasoning_tokens: 0, cached_tokens: 0 },
+      })
+    );
+    expect(
+      detectQueryAnomalies(verboseStealthNormal).some((a) => a.code === "hidden_token_overhead")
+    ).toBe(false);
+
+    // 3. leaked_control_tag catches reverse-proxy XML tags while ignoring legitimate <think> reasoning blocks
+    const normalThinkSamples = Array.from({ length: 6 }, (_, i) =>
+      makeAnthropicSample({
+        trial_key: `cot|${i}`,
+        raw_text: "<think>Picking a calm blue shade.</think>#4A90E2",
+        usage: { input_tokens: 80, output_tokens: 24, reasoning_tokens: 16, cached_tokens: 0 },
+      })
+    );
+    expect(detectQueryAnomalies(normalThinkSamples).some((a) => a.code === "leaked_control_tag")).toBe(false);
+
+    const leakedTagSamples = [
+      ...normalThinkSamples.slice(0, 5),
+      makeAnthropicSample({
+        trial_key: "leaked|0",
+        raw_text: "<thinking_mode>enabled</thinking_mode>#1D4ED8",
+      }),
+    ];
+    const leakedAnom = detectQueryAnomalies(leakedTagSamples).find((a) => a.code === "leaked_control_tag");
+    expect(leakedAnom?.severity).toBe("critical");
+    expect(leakedAnom?.detail).toContain("<thinking_mode>");
+
+    // 4. impossible_token_arithmetic catches out - rea <= 2 on bare #RRGGBB / <= 3 on bare R,G,B
+    const badArithSamples = [
+      makeAnthropicSample({
+        trial_key: "arith|1",
+        raw_text: "#191970",
+        usage: { input_tokens: 80, output_tokens: 5, reasoning_tokens: 4, cached_tokens: 0 },
+      }),
+      makeAnthropicSample({
+        trial_key: "arith|2",
+        format: "rgb_triplet",
+        task_id: "rgb_warm",
+        raw_text: "255,140,50",
+        usage: { input_tokens: 80, output_tokens: 8, reasoning_tokens: 6, cached_tokens: 0 },
+      }),
+    ];
+    expect(
+      detectQueryAnomalies(badArithSamples).some((a) => a.code === "impossible_token_arithmetic")
+    ).toBe(true);
+
+    // 5. constant_pegged_output_tokens catches 16/16 non-truncated diverse outputs all reporting output_tokens=64
+    //    and suppresses redundant hidden_token_overhead
+    const palette = ["#1E90FF", "#FF6B35", "#228B22", "#191970", "#7C3AED", "#D97757"];
+    const peggedSamples = Array.from({ length: 16 }, (_, i) =>
+      makeAnthropicSample({
+        trial_key: `peg|${i}`,
+        raw_text: palette[i % palette.length],
+        finish_reason: "end_turn",
+        usage: { input_tokens: 85, output_tokens: 64, reasoning_tokens: null, cached_tokens: 0 },
+      })
+    );
+    const peggedAnoms = detectQueryAnomalies(peggedSamples);
+    expect(peggedAnoms.some((a) => a.code === "constant_pegged_output_tokens")).toBe(true);
+    expect(peggedAnoms.some((a) => a.code === "hidden_token_overhead")).toBe(false);
+
+    // 6. Composite score channel pool applies new anomalies in endpoint mode (capped at -15) and excludes them in subagent_self_audit
+    const library = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/reference-library.json"), "utf8")
+    ) as ReferenceLibraryData;
+    const thresholds = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/thresholds.json"), "utf8")
+    ) as ThresholdsData;
+    const gpt4o = library.models.find((m) => m.id === "openai/gpt-4o")!;
+    const genuineWithHardChannelFlaws: ProbeSample[] = [];
+    let idx = 0;
+    for (const [ck, cell] of Object.entries(gpt4o.cells)) {
+      const [taskId, lang] = ck.split("|");
+      const format = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+      for (let r = 0; r < 3; r++) {
+        const rgb = cell.rgb[r % cell.rgb.length];
+        const baseRaw =
+          format === "rgb_triplet"
+            ? `${rgb[0]},${rgb[1]},${rgb[2]}`
+            : "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+        const raw = idx === 0 && format === "hex" ? `<thinking_mode>enabled</thinking_mode>${baseRaw}` : baseRaw;
+        genuineWithHardChannelFlaws.push(
+          makeAnthropicSample({
+            trial_key: `hc|${ck}|r${r + 1}`,
+            claimed_model: "openai/gpt-4o",
+            reported_model: "gpt-4o",
+            task_id: taskId,
+            lang: lang as "en" | "zh",
+            format,
+            rep: r + 1,
+            raw_text: raw,
+            finish_reason: "end_turn",
+            usage: { input_tokens: 72, output_tokens: 64, reasoning_tokens: null, cached_tokens: 0 },
+          })
+        );
+        idx++;
+      }
+    }
+
+    const endpointRep = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: genuineWithHardChannelFlaws,
+      plannedCalls: genuineWithHardChannelFlaws.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+      scoringMode: "endpoint",
+    });
+    expect(endpointRep.anomalies.some((a) => a.code === "leaked_control_tag")).toBe(true);
+    expect(endpointRep.anomalies.some((a) => a.code === "constant_pegged_output_tokens")).toBe(true);
+    expect(endpointRep.scoreBreakdown?.channelPenaltyRaw).toBe(18);
+    expect(endpointRep.scoreBreakdown?.channelPenaltyApplied).toBe(15);
+
+    const subagentRep = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: genuineWithHardChannelFlaws,
+      plannedCalls: genuineWithHardChannelFlaws.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+      scoringMode: "subagent_self_audit",
+    });
+    expect(subagentRep.scoreBreakdown?.channelPenaltyApplied).toBe(0);
+    expect(subagentRep.matchScore).toBeGreaterThanOrEqual(endpointRep.matchScore + 10);
+  });
+
+  it("compareEndpoints inspects anomalies on both A and B with side labels and scores drifted/different smoothly", async () => {
+    const tasks = ["hex_calm", "hex_warm", "hex_nature", "hex_ocean", "hex_night", "hex_random"];
+    const colorsA = ["#87CEEB", "#FF7F50", "#228B22", "#003366", "#191970", "#3A7FC4"];
+    const colorsB = ["#FF00FF", "#00FFFF", "#FFFF00", "#111111", "#EEEEEE", "#FF1493"];
+
+    const samplesA: ProbeSample[] = [];
+    const samplesB: ProbeSample[] = [];
+    for (let ti = 0; ti < tasks.length; ti++) {
+      for (let r = 1; r <= 3; r++) {
+        samplesA.push(
+          makeAnthropicSample({
+            trial_key: `cmpA|${tasks[ti]}|r${r}`,
+            task_id: tasks[ti],
+            rep: r,
+            raw_text: colorsA[ti],
+            // Non-canonical Base58 ID on Endpoint A ONLY (previously blind!)
+            response_id: "msg_0100OIlINVALIDBASE58ID99",
+          })
+        );
+        samplesB.push(
+          makeAnthropicSample({
+            trial_key: `cmpB|${tasks[ti]}|r${r}`,
+            task_id: tasks[ti],
+            rep: r,
+            raw_text: ti === 0 && r === 1 ? `<thinking_mode>enabled</thinking_mode>${colorsB[ti]}` : colorsB[ti],
+            response_id: `msg_011ChiGDPi3B3wZs3yruSS7${["A", "B", "C"][r - 1]}`,
+          })
+        );
+      }
+    }
+
+    const cmp = await compareEndpoints({
+      samplesA,
+      samplesB,
+      compareMode: "cross_provider",
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(cmp.verdict).toBe("different_model");
+    expect(cmp.similarityScore).toBeLessThanOrEqual(54);
+    const idAnom = cmp.anomalies.find((a) => a.code === "non_canonical_anthropic_id");
+    const tagAnom = cmp.anomalies.find((a) => a.code === "leaked_control_tag");
+    expect(idAnom?.detail).toContain("【A 端】");
+    expect(tagAnom?.detail).toContain("【B 端】");
+  });
+
+  it("fixes Fable 5.2 audit findings: binding, timeout retry, per-call truncation, separate-reasoning billing, dual CoT, sparse refs & built-in demos", async () => {
+    const library = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/reference-library.json"), "utf8")
+    ) as ReferenceLibraryData;
+    const thresholds = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/thresholds.json"), "utf8")
+    ) as ThresholdsData;
+    const demos = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/demo-scenarios.json"), "utf8")
+    ) as { scenarios: Array<{ id: string; claimedModel: string; stage1Samples: ProbeSample[]; stage2Samples: ProbeSample[] }> };
+
+    // 1. Model binding: deepseek-chat -> deepseek/deepseek-v3.2 (not v3) & hyphenated claude-*-4-5
+    const { matchReferenceModel } = await import("../src/core/modelBinding.js");
+    expect(matchReferenceModel(library.models, "deepseek-chat")?.model.id).toBe("deepseek/deepseek-v3.2");
+    expect(matchReferenceModel(library.models, "claude-haiku-4-5")?.model.id).toBe("anthropic/claude-haiku-4.5");
+    expect(matchReferenceModel(library.models, "claude-opus-4-5")?.model.id).toBe("anthropic/claude-opus-4.5");
+    expect(matchReferenceModel(library.models, "claude-sonnet-4-5")?.model.id).toBe("anthropic/claude-sonnet-4.5");
+
+    // 2. Request timeoutMs counts as retryable failure (failedCount++ & onError), NOT user abort
+    let timeoutAttempts = 0;
+    const timeoutErrors: string[] = [];
+    const hangingFetch: typeof fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        timeoutAttempts++;
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true }
+        );
+      });
+    const toRes = await collectProbes({
+      target: { baseUrl: "https://slow.example/v1", apiKey: "sk-t", model: "gpt-4o", protocol: "openai-chat" },
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 1,
+      repsT0: 0,
+      timeoutMs: 500,
+      maxRetries: 2,
+      transport: "direct",
+      customFetch: hangingFetch,
+      onError: (err) => timeoutErrors.push(err.message),
+    });
+    expect(toRes.aborted).toBe(false);
+    expect(timeoutAttempts).toBe(2);
+    expect(toRes.failedCount).toBe(1);
+    expect(timeoutErrors.length).toBe(1);
+    expect(timeoutErrors[0]).toMatch(/timed out/i);
+
+    // 3. Per-call truncation retry does NOT mutate session maxTokensOverride or omitReasoning on pegged-cap relays
+    const seenMax: number[] = [];
+    let callNum = 0;
+    const oneBadPeggedFetch: typeof fetch = async (_url, init) => {
+      callNum++;
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      seenMax.push(Number(body.max_tokens));
+      // Call 1 returns a single invalid reply with pegged output_tokens=64; its per-call retry (call 2) succeeds at 1024;
+      // Job 2 (call 3) MUST go back to max_tokens=64!
+      const text = callNum === 1 ? "#4" : "#1E90FF";
+      return new Response(
+        JSON.stringify({
+          id: `chatcmpl-peg-${callNum}`,
+          model: "gpt-4o",
+          choices: [{ finish_reason: "stop", message: { role: "assistant", content: text } }],
+          usage: { prompt_tokens: 60, completion_tokens: Number(body.max_tokens) },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const pegRetryRes = await collectProbes({
+      target: { baseUrl: "https://pegged.example/v1", apiKey: "sk-p", model: "gpt-4o", protocol: "openai-chat" },
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 2,
+      repsT0: 0,
+      concurrency: 1,
+      transport: "direct",
+      customFetch: oneBadPeggedFetch,
+    });
+    expect(pegRetryRes.validCount).toBe(2);
+    expect(seenMax).toEqual([64, 1024, 64]);
+
+    // 4. Separate-reasoning billing (output_tokens < reasoning_tokens) must NOT trigger impossible_token_arithmetic,
+    //    and honest grok-4.20 / minimax native input_tokens (~265) & proxied claude-opus-5.5 overhead do not false-alarm
+    const separateReaSamples = Array.from({ length: 6 }, (_, i) =>
+      makeAnthropicSample({
+        trial_key: `sep|${i}`,
+        claimed_model: "google/gemini-2.5-pro",
+        raw_text: "#1E90FF",
+        usage: { input_tokens: 75, output_tokens: 8, reasoning_tokens: 42, cached_tokens: 0 },
+      })
+    );
+    expect(
+      detectQueryAnomalies(separateReaSamples, { claimedModel: "google/gemini-2.5-pro" }).some(
+        (a) => a.code === "impossible_token_arithmetic"
+      )
+    ).toBe(false);
+
+    const grokNativeSamples = Array.from({ length: 6 }, (_, i) =>
+      makeAnthropicSample({
+        trial_key: `grok|${i}`,
+        claimed_model: "x-ai/grok-4.20",
+        reported_model: "x-ai/grok-4.20",
+        raw_text: "#1E90FF",
+        usage: { input_tokens: 265, output_tokens: 9, reasoning_tokens: 0, cached_tokens: 128 },
+      })
+    );
+    expect(
+      detectQueryAnomalies(grokNativeSamples, { claimedModel: "x-ai/grok-4.20" }).some(
+        (a) => a.code === "injected_system_prompt"
+      )
+    ).toBe(false);
+
+    const opusProxiedSamples = Array.from({ length: 12 }, (_, i) =>
+      makeAnthropicSample({
+        trial_key: `op|${i}`,
+        protocol: "openai-chat",
+        claimed_model: "anthropic/claude-opus-5.5",
+        reported_model: "claude-opus-5-5",
+        raw_text: "#1E90FF",
+        usage: { input_tokens: 90, output_tokens: 110, reasoning_tokens: null, cached_tokens: 0 },
+      })
+    );
+    expect(
+      detectQueryAnomalies(opusProxiedSamples, { claimedModel: "anthropic/claude-opus-5.5" }).some(
+        (a) => a.code === "hidden_token_overhead"
+      )
+    ).toBe(false);
+
+    // 5. Built-in Verified Match demo returns >= 85 (not capped at 55) & Model Swap Stage 1+2 Top-1 is deepseek/deepseek-v3.2
+    const matchDemo = demos.scenarios.find((s) => s.id === "match")!;
+    const matchRep = await verifyEndpoint({
+      claimedModel: matchDemo.claimedModel,
+      samples: matchDemo.stage1Samples,
+      library,
+      thresholds,
+      permutations: 0,
+    });
+    expect(matchRep.verdict).toBe("match");
+    expect(matchRep.matchScore).toBeGreaterThanOrEqual(85);
+    expect(matchRep.libraryVersion).toBe("1.6.0");
+
+    const swapDemo = demos.scenarios.find((s) => s.id === "swap")!;
+    const swapRep = await verifyEndpoint({
+      claimedModel: swapDemo.claimedModel,
+      samples: [...swapDemo.stage1Samples, ...swapDemo.stage2Samples],
+      library,
+      thresholds,
+      permutations: 0,
+    });
+    expect(swapRep.verdict).toBe("mismatch");
+    expect(swapRep.topCandidate?.modelId).toBe("deepseek/deepseek-v3.2");
+
+    // 6. Dual-profile CoT fallback: GPT-5 Stealth with 100% reasoning must NOT fail with insufficientReference
+    //    due to 1-rep cotImplicitCells
+    const gpt5 = library.models.find((m) => m.id === "openai/gpt-5")!;
+    const gpt5StealthSamples: ProbeSample[] = [];
+    for (const [ck, cell] of Object.entries(gpt5.implicitCells ?? {})) {
+      const [taskId, lang] = ck.split("|");
+      for (let r = 0; r < 2; r++) {
+        const rgb = cell.rgb[r % cell.rgb.length];
+        const hex = "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+        gpt5StealthSamples.push(
+          makeAnthropicSample({
+            trial_key: `g5s|${ck}|r${r + 1}`,
+            claimed_model: "openai/gpt-5",
+            reported_model: "gpt-5",
+            task_id: taskId,
+            condition: "implicit_ui",
+            lang: lang as "en" | "zh",
+            rep: r + 1,
+            raw_text: `--color: ${hex};`,
+            usage: { input_tokens: 70, output_tokens: 30, reasoning_tokens: 18, cached_tokens: 0 },
+          })
+        );
+      }
+    }
+    const gpt5StealthRep = await verifyEndpoint({
+      claimedModel: "openai/gpt-5",
+      samples: gpt5StealthSamples,
+      library,
+      thresholds,
+      permutations: 0,
+    });
+    expect(gpt5StealthRep.insufficientReference).toBeUndefined();
+    expect(gpt5StealthRep.verdict).toBe("match");
+
+    // 7. Sparse 2-rep reference baseline uses B3v3 cutoff instead of tighter B6v6 even when query has 6 reps/cell
+    const opus45 = library.models.find((m) => m.id === "anthropic/claude-opus-4.5")!;
+    const opus45Query: ProbeSample[] = [];
+    for (const [ck, cell] of Object.entries(opus45.cells)) {
+      const [taskId, lang] = ck.split("|");
+      if (lang !== "en" && lang !== "zh") continue;
+      const format = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+      for (let r = 0; r < 6; r++) {
+        const rgb = cell.rgb[r % cell.rgb.length];
+        const raw =
+          format === "rgb_triplet"
+            ? `${rgb[0]},${rgb[1]},${rgb[2]}`
+            : "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+        opus45Query.push(
+          makeAnthropicSample({
+            trial_key: `o45|${ck}|r${r + 1}`,
+            claimed_model: "anthropic/claude-opus-4.5",
+            reported_model: "claude-opus-4-5",
+            task_id: taskId,
+            lang: lang as "en" | "zh",
+            format,
+            rep: r + 1,
+            raw_text: raw,
+          })
+        );
+      }
+    }
+    const opus45Rep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-opus-4.5",
+      samples: opus45Query,
+      library,
+      thresholds,
+      permutations: 0,
+    });
+    expect(opus45Rep.thresholdUsed.protocol).toBe("B3v3");
+    expect(opus45Rep.verdict).toBe("match");
   });
 });

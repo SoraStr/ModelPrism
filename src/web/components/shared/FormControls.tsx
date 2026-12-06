@@ -240,6 +240,7 @@ interface PresetModeGridProps {
   onChange: (next: ProbePreset) => void;
   locale: Locale;
   strings: WebStrings;
+  compareMode?: CompareMode;
 }
 
 export const PresetModeGrid: React.FC<PresetModeGridProps> = ({
@@ -248,7 +249,9 @@ export const PresetModeGrid: React.FC<PresetModeGridProps> = ({
   onChange,
   locale,
   strings,
+  compareMode,
 }) => {
+  const isCrossProvider = compareMode === "cross_provider";
   const options = [
     {
       key: "quick" as const,
@@ -266,7 +269,7 @@ export const PresetModeGrid: React.FC<PresetModeGridProps> = ({
       key: "deep" as const,
       title: locale === "zh-CN" ? "深度" : "Deep",
       n: 120,
-      sub: locale === "zh-CN" ? "全面" : "Full",
+      sub: isCrossProvider ? "20×6" : locale === "zh-CN" ? "全面" : "Full",
     },
     {
       key: "stealth" as const,

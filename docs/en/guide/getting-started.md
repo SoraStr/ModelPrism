@@ -24,7 +24,7 @@ npm run dev
 
 ## Run Tests & Typecheck
 
-The repository includes full core algorithm, Easy Mode, and forensics regression tests (35 tests across 3 suites):
+The repository includes full core algorithm, Easy Mode, and forensics regression tests (43 tests across 3 suites):
 
 ```sh
 # TypeScript typecheck

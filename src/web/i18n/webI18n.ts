@@ -106,6 +106,7 @@ export interface WebStrings {
     sigPassed: string;
     sigForged: string;
     sigIgnored: string;
+    sigControlRejected: string;
     sigNoBlock: string;
     sigError: string;
   };
@@ -563,9 +564,10 @@ const ZH_CN: WebStrings = {
     sigPrompt: "可顺手验证此 Claude 接口是否具备官方思考签名。",
     sigBtn: "Claude 官方签名验证",
     sigChecking: "验证中…",
-    sigPassed: "官方签名通过：接口严格校验了 Claude 思考签名。",
+    sigPassed: "思考签名自检通过：原样签名被接受（200），1-bit 篡改被严格拒收（400）。单端自检无法排除中转自签自验，确认官方同源请用官方端跨端互验。",
     sigForged: "疑似伪造签名：返回的签名格式并非官方生成。",
-    sigIgnored: "中转跳过验签：修改签名后接口仍放行，未执行官方校验。",
+    sigIgnored: "中转跳过验签：修改签名后接口仍放行，未执行严格校验。",
+    sigControlRejected: "对照组未通过：接口连自身原样思考块回传也拒收，不支持多轮思考签名校验。",
     sigNoBlock: "本次未返回思考签名，无法验证。",
     sigError: "签名验证失败：",
   },
@@ -1075,9 +1077,10 @@ const EN_US: WebStrings = {
     sigPrompt: "Verify whether this Claude endpoint uses genuine official thinking signatures.",
     sigBtn: "Claude Signature Check",
     sigChecking: "Checking…",
-    sigPassed: "Official signature passed: endpoint strictly validated the Claude signature.",
+    sigPassed: "Thinking signature self-check passed: unmodified signature accepted (200) and 1-bit flip rejected (400). Single-endpoint checks cannot rule out self-signed relays; cross-verify against an official endpoint to confirm shared keys.",
     sigForged: "Suspected forged signature: format does not match official Anthropic signing.",
     sigIgnored: "Relay skipped check: tampered signature was still accepted.",
+    sigControlRejected: "Control turn rejected: endpoint rejected its own unmodified thinking block and does not support multi-turn thinking signature replay.",
     sigNoBlock: "No thinking signature returned in this probe.",
     sigError: "Signature check failed: ",
   },

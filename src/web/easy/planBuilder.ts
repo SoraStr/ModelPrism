@@ -97,14 +97,14 @@ export function buildEasyAuditPlan(params: {
 
     if (blindOnly) {
       // S6a 71-model leave-one-out replay (142 unseen windows): Standard (20x3) cuts
-      // false attributions passing ABG-Core from 12/142 (Quick) down to 2/142.
+      // false attributions passing ABG-Core from 14/142 (Quick) down to 3/142.
       primaryPreset = "standard";
       autoStage2 = false;
       if (hasPrompt) stealthSkippedReason = "unlisted_model";
     } else if (hasPrompt && hasImplicitCanary) {
       primaryPreset = needsStandard ? "standard" : "quick";
       includeStealth = true;
-      autoStage2 = false;
+      autoStage2 = true;
     } else if (hasPrompt && !hasImplicitCanary) {
       primaryPreset = "standard";
       stealthSkippedReason = "missing_baseline";
@@ -326,10 +326,7 @@ export function synthesizeModelOutcome(params: {
       };
     }
 
-    if (
-      usableStdRep.verdict === "match" &&
-      (usableStlRep.verdict === "mismatch" || usableStlRep.verdict === "suspicious")
-    ) {
+    if (usableStdRep.verdict === "match" && usableStlRep.verdict === "mismatch") {
       const comp = attachComposite("suspected_anti_probe");
       return {
         requestModelId: plan.requestModelId,
@@ -753,12 +750,14 @@ export function evaluateSuspicionChecklist(params: {
     } else if (id === "prompt_injection") {
       const inj = allModelAnomalies.filter((x) => x.anomaly.code === "injected_system_prompt");
       const tokenVar = allModelAnomalies.filter((x) => x.anomaly.code === "input_token_variance");
+      const leakedTag = allModelAnomalies.filter((x) => x.anomaly.code === "leaked_control_tag");
       const baseMatched = finished.filter((m) => m.status === "base_match_with_prompt_offset");
       const antiProbe = finished.filter((m) => m.status === "suspected_anti_probe");
       const affected = Array.from(
         new Set([
           ...inj.map((x) => x.modelId),
           ...tokenVar.map((x) => x.modelId),
+          ...leakedTag.map((x) => x.modelId),
           ...baseMatched.map((m) => m.requestModelId),
           ...antiProbe.map((m) => m.requestModelId),
         ])
@@ -766,7 +765,7 @@ export function evaluateSuspicionChecklist(params: {
       const status: SuspicionCheckStatus =
         antiProbe.length > 0
           ? "confirmed"
-          : inj.length > 0 || tokenVar.length > 0 || baseMatched.length > 0
+          : inj.length > 0 || tokenVar.length > 0 || leakedTag.length > 0 || baseMatched.length > 0
             ? "signal"
             : "clear";
       const summary =
@@ -778,13 +777,17 @@ export function evaluateSuspicionChecklist(params: {
             ? zh
               ? `在 ${affected.join("、")} 检测到接口悄悄加了系统提示词；${baseMatched.length > 0 ? "伪装测试已确认底层模型一致。" : "建议用伪装测试确认底层模型。"}`
               : `Hidden system prompt detected on ${affected.join(", ")}.`
-            : tokenVar.length > 0
+            : leakedTag.length > 0
               ? zh
-                ? `在 ${affected.join("、")} 发现相同题目的输入 Token 上下波动，接口每次加的系统提示词不一致。`
-                : `Input tokens varied across identical prompts on ${affected.join(", ")}, showing inconsistent system prompts.`
-              : zh
-                ? "未发现额外系统提示词，常规与伪装测试也无异常分裂。"
-                : "No hidden system prompt or anti-probe routing detected.";
+                ? `在 ${affected.join("、")} 的回答正文中漏出了非官方控制标签，高度指向逆向桥接或自定义模板中转层。`
+                : `Non-official control tags leaked in output on ${affected.join(", ")}, pointing to a reverse-proxy or template wrapper.`
+              : tokenVar.length > 0
+                ? zh
+                  ? `在 ${affected.join("、")} 发现相同题目的输入 Token 上下波动，接口每次加的系统提示词不一致。`
+                  : `Input tokens varied across identical prompts on ${affected.join(", ")}, showing inconsistent system prompts.`
+                : zh
+                  ? "未发现额外系统提示词，常规与伪装测试也无异常分裂。"
+                  : "No hidden system prompt or anti-probe routing detected.";
       checklist.push({
         id,
         title: zh ? "系统提示词与反侦察" : "System Prompt & Anti-Probe",
@@ -819,7 +822,9 @@ export function evaluateSuspicionChecklist(params: {
         (x) =>
           x.anomaly.code === "hidden_token_overhead" ||
           x.anomaly.code === "unrequested_reasoning_traces" ||
-          x.anomaly.code === "thinking_signature_size_anomaly"
+          x.anomaly.code === "thinking_signature_size_anomaly" ||
+          x.anomaly.code === "impossible_token_arithmetic" ||
+          x.anomaly.code === "constant_pegged_output_tokens"
       );
       const affected = Array.from(new Set(overheadHits.map((x) => x.modelId)));
       checklist.push({
@@ -839,10 +844,13 @@ export function evaluateSuspicionChecklist(params: {
     } else if (id === "unsure") {
       const swapped = finished.filter((m) => m.status === "mismatch_confirmed");
       const unattr = finished.filter((m) => m.status === "mismatch_unattributed");
+      const notableAnoms = allModelAnomalies.filter(
+        (x) => x.anomaly.code !== "cross_gateway_surface_drift"
+      );
       const status: SuspicionCheckStatus =
         swapped.length > 0
           ? "confirmed"
-          : unattr.length > 0 || allModelAnomalies.length > 0
+          : unattr.length > 0 || notableAnoms.length > 0
             ? "signal"
             : "clear";
       const summary =
@@ -854,16 +862,28 @@ export function evaluateSuspicionChecklist(params: {
             ? zh
               ? `发现 ${unattr.length} 个模型异常且未归因，请查看下方详情。`
               : `Detected ${unattr.length} unattributed anomaly; see per-model cards below.`
-            : zh
-              ? "未发现明显的模型替换或混用渠道。"
-              : "No model swap or mixed channels detected.";
+            : notableAnoms.length > 0
+              ? zh
+                ? `底层模型暂未发现替换，但观测到渠道异常特征（${notableAnoms[0].anomaly.title}），请结合下方接口附加现象查看。`
+                : `No underlying swap detected, but endpoint anomalies were observed (${notableAnoms[0].anomaly.title}); check the observed notes below.`
+              : zh
+                ? "未发现明显的模型替换或混用渠道。"
+                : "No model swap or mixed channels detected.";
       checklist.push({
         id,
         title: zh ? "综合检测结论" : "Overall Summary",
         status,
         summary,
         note: status === "clear" ? thinkingNote : undefined,
-        affectedModels: [...swapped, ...unattr].map((m) => m.requestModelId),
+        affectedModels: Array.from(
+          new Set([
+            ...swapped.map((m) => m.requestModelId),
+            ...unattr.map((m) => m.requestModelId),
+            ...(swapped.length === 0 && unattr.length === 0
+              ? notableAnoms.map((x) => x.modelId)
+              : []),
+          ])
+        ),
       });
     }
   }
@@ -925,8 +945,11 @@ function buildNeutralAccessNotes(
 ): NeutralAccessNote[] {
   const zh = locale === "zh-CN";
   const codes: NeutralAccessNote["code"][] = [
+    "leaked_control_tag",
     "forged_thinking_signature",
     "probe_interception_pong",
+    "impossible_token_arithmetic",
+    "constant_pegged_output_tokens",
     "non_canonical_anthropic_id",
     "thinking_signature_size_anomaly",
     "injected_system_prompt",
@@ -957,6 +980,27 @@ function buildNeutralAccessNotes(
       notes.push({
         code,
         title: zh ? "每次加的系统提示词不一致" : "System Prompt Varies Across Calls",
+        detail: first.detail,
+        affectedModels,
+      });
+    } else if (code === "leaked_control_tag") {
+      notes.push({
+        code,
+        title: zh ? "正文漏出非官方控制标签" : "Non-Official Control Tags Leaked",
+        detail: first.detail,
+        affectedModels,
+      });
+    } else if (code === "impossible_token_arithmetic") {
+      notes.push({
+        code,
+        title: zh ? "Token 计费算术异常" : "Impossible Token Billing Arithmetic",
+        detail: first.detail,
+        affectedModels,
+      });
+    } else if (code === "constant_pegged_output_tokens") {
+      notes.push({
+        code,
+        title: zh ? "输出 Token 恒定锁死" : "Output Tokens Pegged to Constant",
         detail: first.detail,
         affectedModels,
       });

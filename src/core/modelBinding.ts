@@ -37,11 +37,19 @@ export function normalizeModelToken(name: string): string {
     .replace(/^(gw|or|s3|cf)-/, "");
 }
 
+/** Normalize version separators (`4-5` / `4_5` → `4.5`) after stripping gateway/vendor prefixes. */
+function normalizeVersionToken(name: string): string {
+  const short = name.trim().toLowerCase().replace(/^@cf\/[^/]+\//, "");
+  const tail = short.includes("/") ? short.split("/").pop()! : short;
+  const noPrefix = tail.replace(/^(gw|or|s3|cf)-/, "");
+  return noPrefix.replace(/(\d)[_-](\d)/g, "$1.$2").replace(/(\d)[_-](\d)/g, "$1.$2");
+}
+
 const KNOWN_API_MODEL_ALIASES: Readonly<Record<string, string>> = {
   "deepseek-chat": "deepseek/deepseek-v3.2",
 };
 
-/** Match a free-form model name against library IDs and aliases (exact → alias → normalized). */
+/** Match a free-form model name against library IDs and aliases (exact → known API alias → alias → normalized → version-normalized). */
 export function matchReferenceModel<T extends BindableModel>(
   models: readonly T[],
   query: string
@@ -52,14 +60,14 @@ export function matchReferenceModel<T extends BindableModel>(
   for (const m of models) {
     if (m.id.toLowerCase() === q) return { model: m, source: "exact" };
   }
-  for (const m of models) {
-    const hit = m.aliases?.find((a) => a.toLowerCase() === q);
-    if (hit) return { model: m, source: "alias", matchedAlias: hit };
-  }
   const mappedCanonical = KNOWN_API_MODEL_ALIASES[q];
   if (mappedCanonical) {
     const found = models.find((m) => m.id.toLowerCase() === mappedCanonical);
     if (found) return { model: found, source: "alias", matchedAlias: query.trim() };
+  }
+  for (const m of models) {
+    const hit = m.aliases?.find((a) => a.toLowerCase() === q);
+    if (hit) return { model: m, source: "alias", matchedAlias: hit };
   }
   const qShort = q.includes("/") ? q.split("/").pop()! : q;
   const qNorm = normalizeModelToken(q);
@@ -68,6 +76,16 @@ export function matchReferenceModel<T extends BindableModel>(
     if (idShort === qShort || normalizeModelToken(m.id) === qNorm) return { model: m, source: "normalized" };
     const hit = m.aliases?.find((a) => normalizeModelToken(a) === qNorm);
     if (hit) return { model: m, source: "normalized", matchedAlias: hit };
+  }
+  const qVer = normalizeVersionToken(q);
+  if (qVer) {
+    for (const m of models) {
+      if (normalizeVersionToken(m.id) === qVer) {
+        return { model: m, source: "normalized", matchedAlias: query.trim() };
+      }
+      const hit = m.aliases?.find((a) => normalizeVersionToken(a) === qVer);
+      if (hit) return { model: m, source: "normalized", matchedAlias: hit };
+    }
   }
   return null;
 }
