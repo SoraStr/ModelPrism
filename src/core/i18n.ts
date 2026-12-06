@@ -787,9 +787,16 @@ export const ABG_CORE_MODE_CUTOFFS: Record<AttributionMode, number> = {
   deep: 84,
 };
 export const ABG_CORE_SMALL_N_MAX_REF_REPS = 3;
+export const ABG_CORE_SMALL_N_MAX_QUERY_REPS = 2;
 export const ABG_CORE_SMALL_N_MIN_SCORE = 72;
 export const ABG_CORE_SMALL_N_MIN_SCORE_U = 80;
+export const ABG_CORE_SMALL_N_MIN_SCORE_U_WITH_GAP = 76;
+export const ABG_CORE_SMALL_N_MIN_GAP_U = 6;
 export const ABG_CORE_SMALL_N_MIN_GAP12 = 4;
+export const ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE = 58;
+export const ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U = 86;
+export const ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 = 9;
+export const ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U = 12;
 export const ABG_CORE_MAX_EXCESS_DISPERSION = 0.08;
 
 export const LOW_NEIGHBOR_COPY_ZH = "指纹库无相近模型/该网关采用混合路由";

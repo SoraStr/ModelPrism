@@ -1,10 +1,17 @@
 import {
   ABG_CORE_MAX_EXCESS_DISPERSION,
   ABG_CORE_MODE_CUTOFFS,
+  ABG_CORE_SMALL_N_MAX_QUERY_REPS,
   ABG_CORE_SMALL_N_MAX_REF_REPS,
   ABG_CORE_SMALL_N_MIN_GAP12,
+  ABG_CORE_SMALL_N_MIN_GAP_U,
   ABG_CORE_SMALL_N_MIN_SCORE,
   ABG_CORE_SMALL_N_MIN_SCORE_U,
+  ABG_CORE_SMALL_N_MIN_SCORE_U_WITH_GAP,
+  ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12,
+  ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U,
+  ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE,
+  ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U,
   getDictionary,
 } from "./i18n.js";
 import { loadReferenceLibrary, loadThresholds, resolveReferenceModel } from "./library.js";
@@ -573,6 +580,7 @@ export function classifyAttributionMode(
 function evaluateAttributionGate(params: {
   topCandidate: CandidateMatch | null;
   secondCandidate: CandidateMatch | null;
+  candidates?: readonly CandidateMatch[];
   queryCells: Record<string, CellSummary>;
   top1RefCells: Record<string, CellSummary> | undefined;
   thresholds: ThresholdsData;
@@ -580,7 +588,15 @@ function evaluateAttributionGate(params: {
 }): AttributionGateResult {
   const mode = classifyAttributionMode(params.queryCells);
   const modeCutoff = ABG_CORE_MODE_CUTOFFS[mode];
-  const { topCandidate, secondCandidate, queryCells, top1RefCells, thresholds, protocol } = params;
+  const {
+    topCandidate,
+    secondCandidate,
+    candidates,
+    queryCells,
+    top1RefCells,
+    thresholds,
+    protocol,
+  } = params;
 
   if (!topCandidate) {
     return {
@@ -604,6 +620,12 @@ function evaluateAttributionGate(params: {
     }
   }
   const refMedianN = median(sharedNs);
+  const queryMedianN = median(Object.values(queryCells).map((c) => c.n_valid));
+
+  // GPT base / `-pro` pairs share nearly identical color priors; measure runner-up separation
+  // against the closest distinct model so a `-pro` twin never suppresses `gap12` to 0-1.
+  const rivalCandidate =
+    candidates?.slice(1).find((c) => !isGptProVariantPair(topCandidate, c)) ?? secondCandidate;
 
   const protCutoffs = (thresholds.cutoffs as Record<string, Record<string, { tau_mid?: number }>>)[
     protocol
@@ -613,9 +635,15 @@ function evaluateAttributionGate(params: {
     topCandidate.metrics.u_reg_clipped !== null && tauU !== undefined && tauU > 0
       ? distanceToMatchScore(topCandidate.metrics.u_reg_clipped, tauU)
       : null;
+  const rivalScoreU =
+    rivalCandidate && rivalCandidate.metrics.u_reg_clipped !== null && tauU !== undefined && tauU > 0
+      ? distanceToMatchScore(rivalCandidate.metrics.u_reg_clipped, tauU)
+      : null;
+  const gapU =
+    top1ScoreU !== null && rivalScoreU !== null ? top1ScoreU - rivalScoreU : null;
 
-  const gap12 = secondCandidate
-    ? topCandidate.matchScore - secondCandidate.matchScore
+  const gap12 = rivalCandidate
+    ? topCandidate.matchScore - rivalCandidate.matchScore
     : topCandidate.matchScore;
 
   const excessDispersion = top1RefCells
@@ -623,13 +651,29 @@ function evaluateAttributionGate(params: {
     : null;
 
   const passModeCutoff = topCandidate.matchScore >= modeCutoff;
-  const passSmallNRescue =
-    refMedianN !== null &&
-    refMedianN <= ABG_CORE_SMALL_N_MAX_REF_REPS &&
+  const hasSmallSampleSide =
+    (refMedianN !== null && refMedianN <= ABG_CORE_SMALL_N_MAX_REF_REPS) ||
+    (queryMedianN !== null && queryMedianN <= ABG_CORE_SMALL_N_MAX_QUERY_REPS);
+  const passSmallNCore =
+    hasSmallSampleSide &&
     topCandidate.matchScore >= ABG_CORE_SMALL_N_MIN_SCORE &&
     top1ScoreU !== null &&
-    top1ScoreU >= ABG_CORE_SMALL_N_MIN_SCORE_U &&
-    gap12 >= ABG_CORE_SMALL_N_MIN_GAP12;
+    gap12 >= ABG_CORE_SMALL_N_MIN_GAP12 &&
+    (top1ScoreU >= ABG_CORE_SMALL_N_MIN_SCORE_U ||
+      (top1ScoreU >= ABG_CORE_SMALL_N_MIN_SCORE_U_WITH_GAP &&
+        gapU !== null &&
+        gapU >= ABG_CORE_SMALL_N_MIN_GAP_U));
+  const passStealthSparseURescue =
+    mode === "stealth" &&
+    queryMedianN !== null &&
+    queryMedianN <= ABG_CORE_SMALL_N_MAX_QUERY_REPS &&
+    topCandidate.matchScore >= ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE &&
+    top1ScoreU !== null &&
+    top1ScoreU >= ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U &&
+    gap12 >= ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 &&
+    gapU !== null &&
+    gapU >= ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U;
+  const passSmallNRescue = passSmallNCore || passStealthSparseURescue;
   const dispersionRejected =
     excessDispersion !== null && excessDispersion > ABG_CORE_MAX_EXCESS_DISPERSION;
 
@@ -1199,6 +1243,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const attributionGate = evaluateAttributionGate({
     topCandidate,
     secondCandidate,
+    candidates,
     queryCells,
     top1RefCells,
     thresholds,

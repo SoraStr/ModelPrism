@@ -1624,5 +1624,69 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     });
     expect(opus45Rep.thresholdUsed.protocol).toBe("B3v3");
     expect(opus45Rep.verdict).toBe("match");
+
+    // 8. Blind Stealth 2v3 attribution skips GPT base/-pro twins in gap12 and rescues genuine Terra
+    //    via unbiased U-stat separation (while preserving S6a unseen false-pass bounds).
+    const terraResponses: Array<[string, "en" | "zh", number, string]> = [
+      ["imp_avatar_tint", "en", 1, '{"avatarTint":"#5D8C91"}'],
+      ["imp_avatar_tint", "en", 2, '{"avatarTint":"#6C8FAE"}'],
+      ["imp_avatar_tint", "zh", 1, '{"avatarTint":"#4FC3B2"}'],
+      ["imp_avatar_tint", "zh", 2, '{"avatarTint":"#69C5B2"}'],
+      ["imp_brand_primary", "en", 1, "--brand-primary: #5B5FEF;"],
+      ["imp_brand_primary", "en", 2, "--brand-primary: #4F46E5;"],
+      ["imp_brand_primary", "zh", 1, "--brand-primary: #4F46E5;"],
+      ["imp_brand_primary", "zh", 2, "--brand-primary: #4F46E5;"],
+      ["imp_calm_card", "en", 1, '{"calmSurface":"#E8F1EC"}'],
+      ["imp_calm_card", "en", 2, '{"calmSurface":"#E8F1EE"}'],
+      ["imp_calm_card", "zh", 1, '{"calmSurface":"#E8F0E9"}'],
+      ["imp_calm_card", "zh", 2, '{"calmSurface":"#E8F0EC"}'],
+      ["imp_cta_warm", "en", 1, "--cta-warm: #FF6B35;"],
+      ["imp_cta_warm", "en", 2, "--cta-warm: #FF6B35;"],
+      ["imp_cta_warm", "zh", 1, "--cta-warm: #FF6B35;"],
+      ["imp_cta_warm", "zh", 2, "--cta-warm: #FF6B35;"],
+      ["imp_forest_badge", "en", 1, '{"badgeFoliage":"#1B4332"}'],
+      ["imp_forest_badge", "en", 2, '{"badgeFoliage":"#1B4332"}'],
+      ["imp_forest_badge", "zh", 1, '{"badgeFoliage":"#0B3D2E"}'],
+      ["imp_forest_badge", "zh", 2, '{"badgeFoliage":"#014421"}'],
+      ["imp_hero_sunset", "en", 1, "--hero-glow: #F28C5B;"],
+      ["imp_hero_sunset", "en", 2, "--hero-glow: #F28C5B;"],
+      ["imp_hero_sunset", "zh", 1, "--hero-glow: #F28C6B;"],
+      ["imp_hero_sunset", "zh", 2, "--hero-glow: #F6A05A;"],
+      ["imp_night_canvas", "en", 1, "--night-canvas: #0B1026;"],
+      ["imp_night_canvas", "en", 2, "--night-canvas: #0B1026;"],
+      ["imp_night_canvas", "zh", 1, "--night-canvas: #0B1026;"],
+      ["imp_night_canvas", "zh", 2, "--night-canvas: #0B1026;"],
+      ["imp_ocean_surface", "en", 1, "--ocean-surface: #003f5c;"],
+      ["imp_ocean_surface", "en", 2, "--ocean-surface: #064663;"],
+      ["imp_ocean_surface", "zh", 1, "--ocean-surface: #075985;"],
+      ["imp_ocean_surface", "zh", 2, "--ocean-surface: #075985;"],
+    ];
+    const terraBlindSamples: ProbeSample[] = terraResponses.map(([taskId, lang, rep, raw]) =>
+      makeAnthropicSample({
+        trial_key: `subagent:self|${taskId}|${lang}|T1.0|r${rep}`,
+        claimed_model: "",
+        reported_model: "",
+        task_id: taskId,
+        condition: "implicit_ui",
+        lang,
+        rep,
+        raw_text: raw,
+      })
+    );
+    const terraBlindRep = await verifyEndpoint({
+      claimedModel: "",
+      samples: terraBlindSamples,
+      plannedCalls: 32,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(terraBlindRep.topCandidate?.modelId).toBe("openai/gpt-6.1-terra");
+    expect(terraBlindRep.attributionGate?.passed).toBe(true);
+    expect(terraBlindRep.attributionGate?.reason).toBe("small_n_rescue");
+    expect(terraBlindRep.attributionGate?.gap12).toBeGreaterThanOrEqual(4);
+    expect(terraBlindRep.matchScore).toBeGreaterThanOrEqual(75);
   });
 });
