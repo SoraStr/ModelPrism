@@ -466,10 +466,57 @@ export interface RareColorEvidence {
   hits: RareColorHit[];
 }
 
+export type ScoringMode = "endpoint" | "subagent_self_audit";
+
+export type CompositeScoreAdjustmentCategory =
+  | "confidence"
+  | "channel_purity"
+  | "integrity_cap"
+  | "dual_track";
+
+export interface CompositeScoreAdjustment {
+  code: string;
+  category: CompositeScoreAdjustmentCategory;
+  /** Signed delta applied to score (negative for deductions, positive for bonuses, 0 when cap-only). */
+  delta: number;
+  /** Hard ceiling applied (if any), e.g., 55 for mixed routing or 58 for unattributed blind run. */
+  cap?: number;
+  label: string;
+}
+
+export interface CompositeScoreBreakdown {
+  scoringMode: ScoringMode;
+  /** True when API channel/signature/token telemetry signals are excluded (e.g. subagent self-audit). */
+  channelSignalsExcluded: boolean;
+  /** Scale-invariant fused color fingerprint score (0-100; tau -> 75, 1.35*tau -> 59). */
+  baseColorScore: number;
+  /** Primary 1:1 color score component on the 0-100 composite scale, if applicable. */
+  primaryColorScore: number | null;
+  /** Multi-scale hybrid color score component on the 0-100 composite scale, if applicable. */
+  hybridColorScore: number | null;
+  /** Raw sum of channel-purity deductions before the pool cap (always >= 0). */
+  channelPenaltyRaw: number;
+  /** Effective channel-purity deduction after applying the pool cap (0..channelPenaltyCap). */
+  channelPenaltyApplied: number;
+  /** Maximum total deduction allowed from the channel-purity pool (15 in endpoint mode, 0 in subagent_self_audit). */
+  channelPenaltyCap: number;
+  /** Ordered list of confidence bonuses, channel-purity deductions, and integrity caps applied. */
+  adjustments: CompositeScoreAdjustment[];
+  /** Effective upper cap that constrained the final score, if any. */
+  effectiveCap: number | null;
+  /** Final composite match score (0-100), matching `VerificationReport.matchScore`. */
+  finalScore: number;
+}
+
 export interface VerificationReport {
   locale: Locale;
   verdict: VerdictLevel;
+  /** Composite match score (0-100) incorporating color fingerprint, statistical confidence, integrity caps, and (in endpoint mode) capped channel-purity deductions. */
   matchScore: number; // 0-100
+  /** Legacy pure single-metric color score (distanceToMatchScore, tau -> 68) preserved for auditability. */
+  rawColorMatchScore?: number;
+  /** Transparent breakdown explaining how `matchScore` was composed from the color base score and adjustments/caps. */
+  scoreBreakdown?: CompositeScoreBreakdown;
   headline: string;
   summary: string;
   claimedModelInput: string;
@@ -553,6 +600,8 @@ export interface CompareReport {
   /** True when cross-provider comparison ran on <=12 shared prompts (low-budget screening only; re-run Standard/Deep before concluding). */
   lowBudgetScreening?: boolean;
   similarityScore: number; // 0-100
+  /** Legacy pure single-metric similarity score (distanceToMatchScore, tau -> 68) preserved for auditability. */
+  rawSimilarityScore?: number;
   headline: string;
   summary: string;
   sharedCells: number;

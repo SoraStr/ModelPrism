@@ -14,7 +14,7 @@
 - **简易模式向导**：4 步向导覆盖「第三方中转 / 聚合 API」「官方或云厂商 API」「双端对比」三大场景；支持一键 `/models` 发现、最多 6 个模型批量扫描、按用户关切逐项输出核查清单、将**接口连接失败与模型异常清晰分离**，并支持一键导出完整站点审计 JSON。
 - **专业模式与可视化取证**：提供可交互 **3D RGB100 色彩点云画布**、逐题 **Color DNA** 色带对照、Top-K 候选匹配榜单与技术指标抽屉；简易模式任意模型卡片均可一键转入专业模式深度复核。
 - **4 组内置离线回放演示**：无需填写任何 API Key，即可完整体验「验证一致」「模型偷换」「同家族替换」「行为漂移」四种典型场景。
-- **内置 205 模型参考指纹库**：覆盖 **46 个厂商共 205 个模型**（其中 **194 个**含 Stealth 隐蔽 CSS 基线、**125 个**含双档 CoT-low 思考基线），并支持在浏览器本地录入与管理自定义模型基线。
+- **内置 221 模型参考指纹库**：覆盖 **48 个厂商共 221 个模型**（其中 **210 个**含 Stealth 隐蔽 CSS 基线、**135 个**含双档 CoT-low 思考基线），并支持在浏览器本地录入与管理自定义模型基线。
 
 ### 2. 严谨的 HuePrint 统计与取证引擎（`src/core/`）
 - **两阶段独立复核**：快速模式 30 题初筛越界后，第二阶段另取 **60 题全新样本独立复核**（`stage2_confirm`，与论文误报控制流程一致），同时保留更经济的 30 题追加采样选项（`append`）；统计阈值表（`B10_stage1` / `B10_stage2` / `B3v3` / `B6v6`）严格按实际参与评分的题数与每题重复数匹配。
@@ -39,7 +39,7 @@
 ## 架构设计与零信任隐私承诺
 
 1. **100% 浏览器本地统计算法**：
-   - 205 模型参考指纹库（`/data/reference-library.json`）、探针题库（`/data/prompts.json`）、校准阈值表（`/data/thresholds.json`）、RGB100 距离矩阵、999 次置换检验与 3D 色彩点云渲染**全部在用户浏览器本地运行**。
+   - 221 模型参考指纹库（`/data/reference-library.json`）、探针题库（`/data/prompts.json`）、校准阈值表（`/data/thresholds.json`）、RGB100 距离矩阵、999 次置换检验与 3D 色彩点云渲染**全部在用户浏览器本地运行**。
 2. **双请求通道自由切换**（界面一键切换）：
    - **边缘中转（免跨域，默认）**：单条探针（`POST /api/probe`）与模型列表查询（`POST /api/models`）经同源 Cloudflare Worker 做纯内存转发，解决未配置浏览器 CORS 的接口问题。已关闭 Workers 观测日志（`observability.enabled = false`），**零日志、零 KV/D1/R2 存储、不落盘**。
    - **浏览器直连**：由浏览器直接 `fetch` 目标端点，API Key 全程不经过本站边缘节点。支持已开启 CORS 的平台（OpenRouter、Anthropic 直连头等）以及本机 / 局域网服务（兼容 W3C Local Network Access `targetAddressSpace`）。
@@ -64,7 +64,7 @@ ModelPrism/
 ├── public/
 │   ├── data/
 │   │   ├── prompts.json               # 标准探针与 Stealth 隐蔽 CSS 题库
-│   │   ├── reference-library.json     # 205 模型双档参考指纹库
+│   │   ├── reference-library.json     # 221 模型双档参考指纹库
 │   │   ├── thresholds.json            # B10 / B3v3 / B6v6 / S2 校准阈值表
 │   │   └── demo-scenarios.json        # 4 组免 Key 离线回放演示数据
 │   ├── _headers

@@ -33,6 +33,10 @@ Answering 30 color probes inside a single conversation induces severe negative o
      --report-md self-report.md
    ```
 
+::: tip Channel-Free Composite Match Score
+When running with `--source-mode subagent_self_audit`, the engine automatically enables channel-free composite scoring (`scoreBreakdown.channelSignalsExcluded = true`): scores reflect only the fused color base ($\tau \mapsto 75$), permutation confidence, color dispersion, and ABG-Core gating, **excluding API channel telemetry** (thinking signatures, response IDs, tokens, or prompt-injection deductions) that host subagents cannot observe.
+:::
+
 ## Dual-Tier Host Comparison (`score-compare`)
 
 Dispatch the same `self-plan.json` across two model tiers on the same host (e.g., flagship vs. lightweight) and run `score-compare --mode same_gateway`. Identical host system prompts cancel out cleanly across both batches.

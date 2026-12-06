@@ -476,6 +476,16 @@ a.easy-eyebrow.is-preview:focus-visible {
 }
 .easy-score-chip .v { font: 650 14px/1 var(--f-sans); font-variant-numeric: tabular-nums; color: var(--ink); }
 .easy-score-chip small { font-size: 11px; color: var(--ink-3); }
+.easy-score-chip.is-primary.is-ok {
+  background: var(--ok-soft); box-shadow: inset 0 0 0 1px var(--ok-line);
+}
+.easy-score-chip.is-primary.is-warn {
+  background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line);
+}
+.easy-score-chip.is-primary.is-bad {
+  background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+.easy-model-card .score-breakdown { margin-top: 8px; }
 .easy-model-headline { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 4px; }
 .easy-model-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .easy-evidence-box {

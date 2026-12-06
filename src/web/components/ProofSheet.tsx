@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type {
   CompareReport,
+  CompositeScoreBreakdown,
   Locale,
   ProbeSample,
   RareColorEvidence,
@@ -15,6 +16,50 @@ export interface FactEntry {
   /** prose value (not a technical token): render in the sans face */
   plain?: boolean;
 }
+
+export const ScoreBreakdownStrip: React.FC<{
+  breakdown: CompositeScoreBreakdown;
+  baseLabel: string;
+}> = ({ breakdown, baseLabel }) => {
+  const hasVisibleAdjustments = breakdown.adjustments.length > 0;
+  if (!hasVisibleAdjustments && breakdown.finalScore === breakdown.baseColorScore) {
+    return null;
+  }
+  return (
+    <div className="score-breakdown" role="list">
+      <span className="sb-chip" role="listitem">
+        <span>{baseLabel}</span>
+        <b>{breakdown.baseColorScore}</b>
+      </span>
+      {breakdown.adjustments.map((adj) => {
+        const cls =
+          adj.category === "integrity_cap"
+            ? "sb-chip is-bad"
+            : adj.category === "channel_purity"
+              ? adj.delta < 0
+                ? "sb-chip is-warn"
+                : "sb-chip"
+              : adj.delta > 0
+                ? "sb-chip is-ok"
+                : "sb-chip";
+        const valText =
+          adj.delta !== 0
+            ? adj.delta > 0
+              ? `+${adj.delta}`
+              : String(adj.delta)
+            : adj.cap != null
+              ? `≤${adj.cap}`
+              : null;
+        return (
+          <span key={adj.code} className={cls} role="listitem">
+            <span>{adj.label}</span>
+            {valText && <b>{valText}</b>}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
 
 export const RareColorEvidenceItem: React.FC<{
   evidence: RareColorEvidence;
@@ -537,6 +582,17 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
         <div className={`stamp ${stampMeta.cls}`.trim()}>{stampMeta.text}</div>
         <h1 className="headline">{renderMidifiedText(headlineText)}</h1>
         {summaryText && <p className="summary">{renderMidifiedText(summaryText)}</p>}
+        {phase === "done" &&
+          mode === "verify" &&
+          verifyReport?.scoreBreakdown &&
+          !verifyReport.insufficientData &&
+          !verifyReport.insufficientReference &&
+          verifyReport.verdict !== "unknown" && (
+            <ScoreBreakdownStrip
+              breakdown={verifyReport.scoreBreakdown}
+              baseLabel={strings.results.scoreBaseLabel}
+            />
+          )}
         {(anomalies.length > 0 ||
           (phase === "done" &&
             mode === "verify" &&

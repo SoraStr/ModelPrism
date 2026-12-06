@@ -6,7 +6,7 @@
 
 ## ModelPrism 的指纹库从哪来？来源可信吗？
 
-ModelPrism 的指纹库均来自 OpenRouter 和 Cloudflare AI Gateway。
+ModelPrism 的闭源指纹库均来自 OpenRouter 和 Cloudflare AI Gateway，开源模型则来自 OpenRouter、Cloudflare AI Gateway、阿里云百炼和硅基流动。
 
 如果你说 OpenRouter 上的开源自部署模型有问题我可以理解，因为在采集指纹库时会遇到某些提供商强制丢弃某些参数，这种情况我们已经尽力排除了影响。
 

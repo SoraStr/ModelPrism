@@ -155,13 +155,13 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(zhStrings.settings.aboutAuthor).toBe("工具及论文作者: 琦拉铃 (kirarin@kirarin.dev)");
     expect(zhStrings.settings.aboutDoi).toBe("影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930");
     expect(zhStrings.settings.aboutLicense).toBe("本工具采用 MIT 协议。");
-    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.5.1");
+    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.5.2");
 
     expect(enStrings.settings.aboutTitle).toBe("About HuePrint");
     expect(enStrings.settings.aboutAuthor).toBe("Tool & Paper Author: Kirarin (kirarin@kirarin.dev)");
     expect(enStrings.settings.aboutDoi).toBe("HuePrint Preprint DOI: 10.5281/zenodo.24340930");
     expect(enStrings.settings.aboutLicense).toBe("Licensed under the MIT License.");
-    expect(enStrings.settings.aboutVersion).toBe("Version: v1.5.1");
+    expect(enStrings.settings.aboutVersion).toBe("Version: v1.5.2");
 
     // Required Easy Mode user promises
     expect(zhStrings.easy.demoEntryLabel).toContain("演示");
@@ -1157,5 +1157,61 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(htmlProof).toContain("#4FA7D9");
     expect(htmlProof).toContain('class="rare-chip"');
     expect(htmlProof).toContain("提示词注入也可改变模型行为，使其吐出稀有色。仅作为提示，请注意甄别。");
+
+    // 5. Dual-track Easy Mode composite score: anti-probe caps <= 45; Kiro-style stealth match caps channel penalties at -15
+    const samplePlan: EasyModelPlan = {
+      requestModelId: "claude-opus-5-5",
+      claimedModelId: "anthropic/claude-opus-5.5",
+      blindOnly: false,
+      hasImplicitCanary: true,
+      primaryPreset: "quick",
+      includeStealth: true,
+      autoStage2: false,
+      estimatedCalls: 62,
+    };
+    const antiProbeOut = synthesizeModelOutcome({
+      plan: samplePlan,
+      standardResult: makeFakeAuditPayload({
+        verdict: "match",
+        matchScore: 91,
+        headline: "match",
+      }),
+      stealthResult: makeFakeAuditPayload({
+        verdict: "suspicious",
+        matchScore: 62,
+        headline: "suspicious",
+      }),
+      locale: "zh-CN",
+    });
+    expect(antiProbeOut.status).toBe("suspected_anti_probe");
+    expect(antiProbeOut.compositeScore).toBeLessThanOrEqual(45);
+    expect(
+      antiProbeOut.scoreBreakdown?.adjustments.some((a) => a.code === "cap_suspected_anti_probe")
+    ).toBe(true);
+
+    const kiroOut = synthesizeModelOutcome({
+      plan: samplePlan,
+      standardResult: makeFakeAuditPayload({
+        verdict: "mismatch",
+        matchScore: 41,
+        headline: "mismatch",
+        anomalies: [
+          { code: "injected_system_prompt", severity: "warning", title: "inj", detail: "inj" },
+          { code: "forged_thinking_signature", severity: "critical", title: "sig", detail: "sig" },
+          { code: "non_canonical_anthropic_id", severity: "warning", title: "id", detail: "id" },
+        ],
+      }),
+      stealthResult: makeFakeAuditPayload({
+        verdict: "match",
+        matchScore: 92,
+        headline: "match",
+      }),
+      locale: "zh-CN",
+    });
+    expect(kiroOut.status).toBe("base_match_with_prompt_offset");
+    expect(kiroOut.scoreBreakdown?.channelPenaltyRaw).toBe(22);
+    expect(kiroOut.scoreBreakdown?.channelPenaltyApplied).toBe(15);
+    // 92 base + 3 permutation corroboration (p=0.42 >= 0.25) - 15 channel purity pool cap = 80
+    expect(kiroOut.compositeScore).toBe(80);
   });
 });

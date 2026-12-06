@@ -1,9 +1,14 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  applySignatureCheckToReport,
+  CHANNEL_PURITY_POOL_CAP,
   classifyThinkingSignature,
   collectProbes,
   crossVerifyThinkingSignature,
   detectQueryAnomalies,
+  distanceToCompositeColorScore,
   extractCompletion,
   flipOneBitInSignature,
   isAnthropicAdaptiveOnlyModel,
@@ -14,6 +19,8 @@ import {
   verifyEndpoint,
   verifyEndpointThinkingSignature,
   type ProbeSample,
+  type ReferenceLibraryData,
+  type ThresholdsData,
 } from "../src/core/index.js";
 import {
   APP_VERSION,
@@ -360,15 +367,15 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
   });
 
   it("triggers What's New release notes automatically on every version update", () => {
-    expect(APP_VERSION).toBe("1.5.1");
+    expect(APP_VERSION).toBe("1.5.2");
     expect(RELEASE_NOTES.length).toBeGreaterThanOrEqual(2);
     expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
 
     expect(shouldShowReleaseNotes(null)).toBe(true);
     expect(shouldShowReleaseNotes("")).toBe(true);
-    expect(shouldShowReleaseNotes("1.5.0")).toBe(true);
-    expect(shouldShowReleaseNotes("1.5.1")).toBe(false);
-    expect(shouldShowReleaseNotes("1.5.1", "1.5.2")).toBe(true);
+    expect(shouldShowReleaseNotes("1.5.1")).toBe(true);
+    expect(shouldShowReleaseNotes("1.5.2")).toBe(false);
+    expect(shouldShowReleaseNotes("1.5.2", "1.5.3")).toBe(true);
 
     for (const rel of RELEASE_NOTES) {
       expect(rel.headline["zh-CN"].length).toBeGreaterThan(0);
@@ -381,6 +388,197 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
         expect(item.detail["en-US"].length).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("computes composite match score with capped -15 channel pool, hard caps, live 1-bit boost, and channel-free subagent self-audit mode", async () => {
+    // 1. Scale-invariant curve check across different tau scales
+    expect(distanceToCompositeColorScore(0, 0.059)).toBe(100);
+    expect(distanceToCompositeColorScore(0.059, 0.059)).toBe(75);
+    expect(distanceToCompositeColorScore(0.348, 0.348)).toBe(75);
+    expect(distanceToCompositeColorScore(0.059 * 1.35, 0.059)).toBe(59);
+    expect(distanceToCompositeColorScore(0.348 * 1.35, 0.348)).toBe(59);
+
+    const library = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), "public/data/reference-library.json"), "utf8")
+    ) as ReferenceLibraryData;
+    const thresholds = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), "public/data/thresholds.json"), "utf8")
+    ) as ThresholdsData;
+    const gpt4o = library.models.find((m) => m.id === "openai/gpt-4o")!;
+    expect(gpt4o).toBeTruthy();
+
+    const buildGenuineSamples = (
+      mutator?: (s: ProbeSample, idx: number) => ProbeSample
+    ): ProbeSample[] => {
+      const cells = Object.entries(gpt4o.cells)
+        .filter(([k]) => k.endsWith("|en") || k.endsWith("|zh"))
+        .slice(0, 14);
+      const out: ProbeSample[] = [];
+      let idx = 0;
+      for (const [ck, cell] of cells) {
+        const [taskId, lang] = ck.split("|");
+        const format = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+        for (let r = 0; r < 3; r++) {
+          const rgb = cell.rgb[r % cell.rgb.length];
+          const raw =
+            format === "rgb_triplet"
+              ? `${rgb[0]},${rgb[1]},${rgb[2]}`
+              : "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+          const base: ProbeSample = makeAnthropicSample({
+            trial_key: `t|${taskId}|${lang}|T1.0|r${r + 1}`,
+            claimed_model: "openai/gpt-4o",
+            reported_model: "gpt-4o",
+            task_id: taskId,
+            lang: lang as "en" | "zh",
+            format,
+            rep: r + 1,
+            raw_text: raw,
+            response_id: `msg_011ChiGDPi3B3wZs3yruSS7${["A", "B", "C"][r]}`,
+            usage: { input_tokens: 72, output_tokens: 8, reasoning_tokens: 0, cached_tokens: 0 },
+          });
+          out.push(mutator ? mutator(base, idx) : base);
+          idx++;
+        }
+      }
+      return out;
+    };
+
+    // 2. Clean genuine endpoint + live 1-bit signature boost (idempotent)
+    const cleanSamples = buildGenuineSamples();
+    const cleanRep = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: cleanSamples,
+      plannedCalls: cleanSamples.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 100,
+    });
+    expect(cleanRep.verdict).toBe("match");
+    expect(cleanRep.matchScore).toBeGreaterThanOrEqual(85);
+    expect(cleanRep.scoreBreakdown?.channelSignalsExcluded).toBe(false);
+    expect(cleanRep.scoreBreakdown?.channelPenaltyApplied).toBe(0);
+
+    const strictSig = {
+      status: "verified_strict" as const,
+      responseId: "msg_011ChiGDPi3B3wZs3yruSS7v",
+      signatureKind: "anthropic_proto" as const,
+      signatureLen: 140,
+      thinkingTokens: 32,
+      tamperHttpStatus: 400,
+      tamperDetail: "Invalid signature",
+      elapsedMs: 320,
+    };
+    const boosted = applySignatureCheckToReport(cleanRep, strictSig);
+    const boostedTwice = applySignatureCheckToReport(boosted, strictSig);
+    expect(boosted.matchScore).toBe(Math.min(100, cleanRep.matchScore + 4));
+    expect(boostedTwice.matchScore).toBe(boosted.matchScore);
+    expect(boosted.scoreBreakdown?.adjustments.some((a) => a.code === "sig_verified_strict")).toBe(
+      true
+    );
+
+    // 3. Reverse-engineered Kiro-style genuine base: forged UUID sig (-8) + heavy injection (-10) + non-canon ID (-4) = -22 raw -> capped at -15 pool!
+    const kiroSamples = buildGenuineSamples((s) => ({
+      ...s,
+      response_id: "msg_0100OIlINVALIDBASE58ID99",
+      usage: { input_tokens: 4200, output_tokens: 8, reasoning_tokens: 0, cached_tokens: 3800 },
+      anthropic_telemetry: {
+        has_thinking_block: true,
+        has_redacted_thinking: false,
+        thinking_signature_kind: "fake_uuid",
+        thinking_signature_len: 36,
+      },
+    }));
+    const kiroEndpointRep = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: kiroSamples,
+      plannedCalls: kiroSamples.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 100,
+      scoringMode: "endpoint",
+    });
+    expect(kiroEndpointRep.verdict).toBe("match");
+    expect(kiroEndpointRep.scoreBreakdown?.channelPenaltyCap).toBe(CHANNEL_PURITY_POOL_CAP);
+    expect(kiroEndpointRep.scoreBreakdown?.channelPenaltyRaw).toBe(22);
+    expect(kiroEndpointRep.scoreBreakdown?.channelPenaltyApplied).toBe(15);
+    // Genuine base model behind reverse proxy stays clearly above swap territory (73-88), NOT crushed to <50!
+    expect(kiroEndpointRep.matchScore).toBeGreaterThanOrEqual(73);
+    expect(kiroEndpointRep.matchScore).toBeLessThanOrEqual(88);
+
+    // 4. Same samples under `subagent_self_audit`: ALL channel/signature/token/ID signals excluded!
+    const subagentRep = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: kiroSamples,
+      plannedCalls: kiroSamples.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 100,
+      scoringMode: "subagent_self_audit",
+      signatureCheck: strictSig, // must be ignored in subagent_self_audit!
+    });
+    expect(subagentRep.scoreBreakdown?.scoringMode).toBe("subagent_self_audit");
+    expect(subagentRep.scoreBreakdown?.channelSignalsExcluded).toBe(true);
+    expect(subagentRep.scoreBreakdown?.channelPenaltyApplied).toBe(0);
+    expect(subagentRep.scoreBreakdown?.channelPenaltyCap).toBe(0);
+    expect(
+      subagentRep.scoreBreakdown?.adjustments.some(
+        (a) => a.category === "channel_purity" || a.code === "sig_verified_strict"
+      )
+    ).toBe(false);
+    expect(subagentRep.matchScore).toBeGreaterThanOrEqual(cleanRep.matchScore - 1);
+
+    // 5. Hard red-line cap: mixed_upstream_telemetry caps endpoint mode at <= 55, but is ignored in subagent_self_audit
+    const mixedSamples = buildGenuineSamples((s, i) => ({
+      ...s,
+      usage: {
+        input_tokens: i % 2 === 0 ? 75 : 2800,
+        output_tokens: 8,
+        reasoning_tokens: 0,
+        cached_tokens: 0,
+      },
+    }));
+    const mixedEndpoint = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: mixedSamples,
+      plannedCalls: mixedSamples.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+      scoringMode: "endpoint",
+    });
+    expect(mixedEndpoint.matchScore).toBeLessThanOrEqual(55);
+    expect(mixedEndpoint.scoreBreakdown?.effectiveCap).toBe(55);
+
+    // 6. Unattributed blind run fails ABG-Core and caps <= 58 in BOTH endpoint and subagent_self_audit
+    const randomUnlistedSamples = buildGenuineSamples((s, i) => {
+      const syntheticHex = i % 3 === 0 ? "#12EF34" : i % 3 === 1 ? "#FE12AB" : "#010203";
+      return {
+        ...s,
+        claimed_model: "mystery/unlisted-x",
+        reported_model: "mystery/unlisted-x",
+        format: "hex",
+        task_id: s.task_id.replace(/^rgb_/, "hex_"),
+        raw_text: syntheticHex,
+        parsed: parseColorResponse(syntheticHex, "hex", ""),
+      };
+    });
+    const blindSubagent = await verifyEndpoint({
+      claimedModel: "mystery/unlisted-x",
+      samples: randomUnlistedSamples,
+      plannedCalls: randomUnlistedSamples.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+      scoringMode: "subagent_self_audit",
+    });
+    expect(blindSubagent.verdict).toBe("unknown");
+    expect(blindSubagent.attributionGate?.passed).toBe(false);
+    expect(blindSubagent.matchScore).toBeLessThanOrEqual(58);
   });
 });
 

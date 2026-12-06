@@ -12,6 +12,7 @@ import {
   resolveModelBinding,
   type ModelBinding,
 } from "../../core/modelBinding.js";
+import { applySignatureCheckToReport } from "../../core/verdict.js";
 import type {
   ApiProtocol,
   Locale,
@@ -1039,6 +1040,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
     }
   };
 
+  const effectiveReport = useMemo(
+    () => (result?.report ? applySignatureCheckToReport(result.report, sigCheckResult) : undefined),
+    [result?.report, sigCheckResult]
+  );
+
   const sigCheckNotice =
     canRunSigCheck && sigCheckResult ? (
       <div
@@ -1511,7 +1517,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           runningSummary={runningSummary}
           runningFacts={runningFacts}
           onAbort={() => abortRef.current?.abort()}
-          verifyReport={result?.report}
+          verifyReport={effectiveReport}
           doneFacts={doneFacts}
           canStage2={canStage2}
           stage2ExtraCalls={
@@ -1547,8 +1553,8 @@ export const CheckView: React.FC<CheckViewProps> = ({
             result
               ? () =>
                   downloadJson(
-                    `hueprint-report-${shortModelId(result.report.claimedModelInput)}.json`,
-                    result
+                    `hueprint-report-${shortModelId((effectiveReport ?? result.report).claimedModelInput)}.json`,
+                    effectiveReport ? { ...result, report: effectiveReport } : result
                   )
               : undefined
           }

@@ -4,7 +4,7 @@ Below are the most frequently asked questions and design trade-offs to review be
 
 ## Where does ModelPrism's fingerprint library come from? Are the sources trustworthy?
 
-ModelPrism's entire fingerprint reference library is collected from OpenRouter and Cloudflare AI Gateway.
+ModelPrism's closed-source reference library is collected from OpenRouter and Cloudflare AI Gateway, while open-weights models come from OpenRouter, Cloudflare AI Gateway, Alibaba Cloud Bailian, and SiliconFlow.
 
 If you're skeptical about self-hosted open-weights models on OpenRouter, that's completely understandable — some upstream providers forcibly strip certain parameters during collection, and we've done our best to filter out and mitigate those effects.
 

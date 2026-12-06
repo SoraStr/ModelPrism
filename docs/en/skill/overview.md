@@ -1,6 +1,6 @@
 # ModelPrism Skill Overview
 
-`skills/modelprism/` is a standalone, zero-dependency Agent Skill compatible with Claude Code, Codex, Cursor, and Antigravity. It runs on **Node.js >= 18** with zero external `node_modules` dependencies and bundles the full 205-model compressed reference library (`data/reference-library.json.gz`).
+`skills/modelprism/` is a standalone, zero-dependency Agent Skill compatible with Claude Code, Codex, Cursor, and Antigravity. It runs on **Node.js >= 18** with zero external `node_modules` dependencies and bundles the full 221-model compressed reference library (`data/reference-library.json.gz`).
 
 ## Installation
 
@@ -25,4 +25,4 @@ npx skills add SoraStr/ModelPrismSkill
 | `sig-check` | Claude 1-bit thinking-signature self-check or cross-endpoint verification |
 | `forensics` | Zero-network offline audit JSON analysis (CLI or WebUI exports) |
 | `plan` / `score` / `score-compare` | Zero-key Subagent self-audit scheduling and offline scoring |
-| `library` / `baseline` | Inspect 205 built-in models and manage `~/.modelprism-skill/baselines.json` |
+| `library` / `baseline` | Inspect 221 built-in models and manage `~/.modelprism-skill/baselines.json` |

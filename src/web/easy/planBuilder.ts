@@ -1,3 +1,4 @@
+import { computeDualTrackCompositeScore } from "../../core/verdict.js";
 import type {
   AnomalyItem,
   Locale,
@@ -240,6 +241,22 @@ export function synthesizeModelOutcome(params: {
     (a) => a.code === "injected_system_prompt"
   );
 
+  const attachComposite = (
+    status: Exclude<EasyModelStatus, "insufficient_data" | "failed">
+  ) => {
+    const dual = computeDualTrackCompositeScore({
+      status,
+      standardReport: usableStdRep,
+      stealthReport: usableStlRep,
+      jointReport: jointResult?.report,
+      locale,
+    });
+    return {
+      compositeScore: dual.score,
+      ...(dual.breakdown ? { scoreBreakdown: dual.breakdown } : {}),
+    };
+  };
+
   if (plan.blindOnly || usableStdRep?.verdict === "unknown") {
     const activeRep =
       !hasInjection && jointResult?.report && !jointResult.report.insufficientData
@@ -247,15 +264,17 @@ export function synthesizeModelOutcome(params: {
         : usableStlRep ?? usableStdRep!;
     const top = activeRep.topCandidate;
     const passed = !activeRep.attributionGate || activeRep.attributionGate.passed;
+    const comp = attachComposite("blind_completed");
     const explanation = top && passed
       ? zh
-        ? `盲测完成，最接近参考样本 ${top.modelId}（匹配度 ${top.matchScore}/100）。`
-        : `Blind check complete. Closest reference is ${top.modelId} (${top.matchScore}/100).`
+        ? `盲测完成，最接近参考样本 ${top.modelId}（综合匹配度 ${comp.compositeScore}/100）。`
+        : `Blind check complete. Closest reference is ${top.modelId} (Composite ${comp.compositeScore}/100).`
       : formatAbgRejectionReason(activeRep, locale);
     return {
       requestModelId: plan.requestModelId,
       plan,
       status: "blind_completed",
+      ...comp,
       headline: zh ? "盲测完成" : "Blind Check Done",
       explanation,
       standardResult,
@@ -266,13 +285,15 @@ export function synthesizeModelOutcome(params: {
 
   if (usableStdRep && usableStlRep) {
     if (usableStdRep.verdict === "match" && usableStlRep.verdict === "match") {
+      const comp = attachComposite("verified_match");
       return {
         requestModelId: plan.requestModelId,
         plan,
         status: "verified_match",
+        ...comp,
         headline: zh
-          ? `验证一致（常规 ${usableStdRep.matchScore} 分，伪装 ${usableStlRep.matchScore} 分）`
-          : `Verified Match (Standard ${usableStdRep.matchScore}, Stealth ${usableStlRep.matchScore})`,
+          ? `验证一致（综合 ${comp.compositeScore} 分，常规 ${usableStdRep.matchScore} / 伪装 ${usableStlRep.matchScore}）`
+          : `Verified Match (Composite ${comp.compositeScore}, Standard ${usableStdRep.matchScore} / Stealth ${usableStlRep.matchScore})`,
         explanation: zh
           ? "常规测试与伪装测试均与参考样本一致，未发现替换。"
           : "Both Standard and Stealth tests align with the reference.",
@@ -283,13 +304,15 @@ export function synthesizeModelOutcome(params: {
     }
 
     if (usableStdRep.verdict !== "match" && usableStlRep.verdict === "match") {
+      const comp = attachComposite("base_match_with_prompt_offset");
       return {
         requestModelId: plan.requestModelId,
         plan,
         status: "base_match_with_prompt_offset",
+        ...comp,
         headline: zh
-          ? `底座一致（伪装 ${usableStlRep.matchScore} 分）`
-          : `Base Model Verified via Stealth (${usableStlRep.matchScore}/100)`,
+          ? `底座一致（综合 ${comp.compositeScore} 分，伪装 ${usableStlRep.matchScore} 分）`
+          : `Base Model Verified via Stealth (Composite ${comp.compositeScore}, Stealth ${usableStlRep.matchScore}/100)`,
         explanation: hasInjection
           ? zh
             ? `伪装测试确认底层模型与 ${usableStlRep.claimedModelResolved?.modelId ?? plan.requestModelId} 一致；常规测试偏移（${usableStdRep.matchScore} 分）主要源自接口悄悄加了系统提示词。`
@@ -307,10 +330,12 @@ export function synthesizeModelOutcome(params: {
       usableStdRep.verdict === "match" &&
       (usableStlRep.verdict === "mismatch" || usableStlRep.verdict === "suspicious")
     ) {
+      const comp = attachComposite("suspected_anti_probe");
       return {
         requestModelId: plan.requestModelId,
         plan,
         status: "suspected_anti_probe",
+        ...comp,
         headline: zh ? "疑似针对常规测试做了特殊路由" : "Suspected Anti-Probe Routing",
         explanation: zh
           ? `常规测试表现一致（${usableStdRep.matchScore} 分），换用伪装测试后明显偏离（${usableStlRep.matchScore} 分）。`
@@ -329,10 +354,12 @@ export function synthesizeModelOutcome(params: {
         ? usableStlRep ?? usableStdRep!
         : usableStdRep ?? usableStlRep!;
   if (primaryRep.verdict === "match" || primaryRep.sameModelVariant) {
+    const comp = attachComposite("verified_match");
     return {
       requestModelId: plan.requestModelId,
       plan,
       status: "verified_match",
+      ...comp,
       headline: primaryRep.headline,
       explanation: primaryRep.summary,
       standardResult,
@@ -345,6 +372,7 @@ export function synthesizeModelOutcome(params: {
   const status: EasyModelStatus = primaryRep.attributionConfirmed
     ? "mismatch_confirmed"
     : "mismatch_unattributed";
+  const comp = attachComposite(status);
 
   const alreadyExplainsGate =
     primaryRep.attributionGate != null &&
@@ -360,6 +388,7 @@ export function synthesizeModelOutcome(params: {
     requestModelId: plan.requestModelId,
     plan,
     status,
+    ...comp,
     headline: primaryRep.headline,
     explanation,
     standardResult,

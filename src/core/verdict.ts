@@ -22,6 +22,7 @@ import {
   summarizeReferenceCell,
 } from "./metrics.js";
 import type {
+  AnomalyItem,
   AttributionGateReason,
   AttributionGateResult,
   AttributionMode,
@@ -31,6 +32,8 @@ import type {
   CompareReport,
   CompareSamplingStats,
   CompareVerdictLevel,
+  CompositeScoreAdjustment,
+  CompositeScoreBreakdown,
   Locale,
   ProbeSample,
   RareColorEvidence,
@@ -38,11 +41,15 @@ import type {
   ReferenceCell,
   ReferenceLibraryData,
   ReferenceModel,
+  ScoringMode,
   Stage2Recommendation,
+  ThinkingSignatureCheckResult,
   ThresholdsData,
   VerificationReport,
   VerdictLevel,
 } from "./types.js";
+
+export const CHANNEL_PURITY_POOL_CAP = 15;
 
 export function distanceToMatchScore(energyReg: number, tauMid: number): number {
   if (!Number.isFinite(energyReg)) return 0;
@@ -53,6 +60,479 @@ export function distanceToMatchScore(energyReg: number, tauMid: number): number 
   }
   const excess = energyReg - safeTau;
   return Math.max(0, Math.min(67, Math.round(67 * Math.exp(-5.5 * excess))));
+}
+
+/**
+ * Scale-invariant color distance -> 0-100 score used as the base layer of the Composite Match Score.
+ * Anchors the calibrated verdict threshold `tauMid` at 75 and the 1.35*tau suspicious boundary at ~59,
+ * so genuine models land cleanly in 82-98 while swaps fall below 50 across all metric scales.
+ */
+export function distanceToCompositeColorScore(dist: number, tauMid: number): number {
+  if (!Number.isFinite(dist)) return 0;
+  if (dist <= 0) return 100;
+  const safeTau = Number.isFinite(tauMid) && tauMid > 0 ? tauMid : 0.0987;
+  const ratio = dist / safeTau;
+  if (ratio <= 1.0) {
+    return Math.max(75, Math.min(100, Math.round(100 - 25 * ratio)));
+  }
+  return Math.max(0, Math.min(74, Math.round(74 * Math.exp(-0.65 * (ratio - 1.0)))));
+}
+
+function severityRank(s: AnomalyItem["severity"]): number {
+  return s === "critical" ? 3 : s === "warning" ? 2 : 1;
+}
+
+function mergeAnomaliesByCode(lists: readonly (readonly AnomalyItem[] | undefined)[]): AnomalyItem[] {
+  const byCode = new Map<AnomalyItem["code"], AnomalyItem>();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const a of list) {
+      const prev = byCode.get(a.code);
+      if (!prev || severityRank(a.severity) > severityRank(prev.severity)) {
+        byCode.set(a.code, a);
+      }
+    }
+  }
+  return Array.from(byCode.values());
+}
+
+function composeFinalScoreFromBase(params: {
+  scoringMode: ScoringMode;
+  locale: Locale;
+  verdict: VerdictLevel;
+  baseColorScore: number;
+  primaryColorScore: number | null;
+  hybridColorScore: number | null;
+  anomalies: readonly AnomalyItem[];
+  attributionGate?: AttributionGateResult | null;
+  permutationPValue: number | null;
+  signatureCheck?: ThinkingSignatureCheckResult | null;
+  isQuickBudget: boolean;
+  extraHardCap?: { code: string; cap: number; labelZh: string; labelEn: string } | null;
+  extraAdjustments?: readonly CompositeScoreAdjustment[];
+}): CompositeScoreBreakdown {
+  const {
+    scoringMode,
+    locale,
+    verdict,
+    baseColorScore,
+    primaryColorScore,
+    hybridColorScore,
+    anomalies,
+    attributionGate,
+    permutationPValue,
+    signatureCheck,
+    isQuickBudget,
+    extraHardCap,
+    extraAdjustments,
+  } = params;
+  const zh = locale === "zh-CN";
+  const isSelfAudit = scoringMode === "subagent_self_audit";
+  const channelPenaltyCap = isSelfAudit ? 0 : CHANNEL_PURITY_POOL_CAP;
+  const byCode = new Map<AnomalyItem["code"], AnomalyItem>();
+  for (const a of anomalies) {
+    const prev = byCode.get(a.code);
+    if (!prev || severityRank(a.severity) > severityRank(prev.severity)) {
+      byCode.set(a.code, a);
+    }
+  }
+
+  const adjustments: CompositeScoreAdjustment[] = [...(extraAdjustments ?? [])];
+  const hardCaps: Array<{ code: string; cap: number; label: string }> = [];
+
+  // 1. Hard integrity caps (model/answer integrity)
+  if (byCode.has("probe_interception_pong")) {
+    hardCaps.push({
+      code: "cap_probe_pong",
+      cap: 15,
+      label: zh ? "探针被截胡返回 pong" : "Probe intercepted with pong",
+    });
+  }
+  if (extraHardCap) {
+    hardCaps.push({
+      code: extraHardCap.code,
+      cap: extraHardCap.cap,
+      label: zh ? extraHardCap.labelZh : extraHardCap.labelEn,
+    });
+  }
+  if (
+    attributionGate?.reason === "excess_dispersion" ||
+    (attributionGate?.excessDispersion != null &&
+      attributionGate.excessDispersion > ABG_CORE_MAX_EXCESS_DISPERSION)
+  ) {
+    hardCaps.push({
+      code: "cap_excess_dispersion",
+      cap: 55,
+      label: zh ? "色彩分布超散度偏高（疑似混流）" : "Elevated color dispersion (possible mixing)",
+    });
+  }
+  if (!isSelfAudit) {
+    if (byCode.has("mixed_upstream_telemetry")) {
+      hardCaps.push({
+        code: "cap_mixed_upstream",
+        cap: 55,
+        label: zh ? "检测到混合上游遥测特征" : "Mixed upstream telemetry detected",
+      });
+    }
+    if (byCode.has("response_caching_suspect") || byCode.has("low_entropy_replay_suspect")) {
+      hardCaps.push({
+        code: "cap_cache_replay",
+        cap: 55,
+        label: zh ? "疑似缓存或低熵重放" : "Suspected cache/low-entropy replay",
+      });
+    }
+  }
+  if (verdict === "unknown" && attributionGate && !attributionGate.passed) {
+    hardCaps.push({
+      code: "cap_unattributed_blind",
+      cap: 58,
+      label: zh ? "未通过库内归因门限" : "Below library attribution gate",
+    });
+  }
+
+  let runningScore = baseColorScore;
+
+  // 2. Statistical & cryptographic confidence bonuses (ONLY when verdict === "match" and no hard red-line cap)
+  if (verdict === "match" && hardCaps.length === 0) {
+    if (permutationPValue !== null && permutationPValue >= 0.25) {
+      runningScore += 3;
+      adjustments.push({
+        code: "permutation_strong",
+        category: "confidence",
+        delta: 3,
+        label: zh ? "置换检验高度一致" : "Permutation test strongly consistent",
+      });
+    } else if (permutationPValue !== null && permutationPValue >= 0.1) {
+      runningScore += 1;
+      adjustments.push({
+        code: "permutation_consistent",
+        category: "confidence",
+        delta: 1,
+        label: zh ? "置换检验一致" : "Permutation test consistent",
+      });
+    }
+    if (!isSelfAudit && signatureCheck?.status === "verified_strict") {
+      runningScore += 4;
+      adjustments.push({
+        code: "sig_verified_strict",
+        category: "confidence",
+        delta: 4,
+        label: zh ? "1-bit 思考签名验签通过" : "1-bit thinking signature verified",
+      });
+    }
+  }
+
+  // 3. Capped channel-purity deduction pool (endpoint mode ONLY; excluded in subagent self-audit)
+  let channelPenaltyRaw = 0;
+  let channelPenaltyApplied = 0;
+  if (!isSelfAudit) {
+    const channelItems: Array<{ code: string; penalty: number; label: string }> = [];
+
+    if (
+      signatureCheck?.status === "forged_uuid_signature" ||
+      byCode.has("forged_thinking_signature")
+    ) {
+      channelItems.push({
+        code: "channel_forged_signature",
+        penalty: 8,
+        label: zh ? "非原生思考签名（非纯官转）" : "Non-native thinking signature",
+      });
+    } else if (signatureCheck?.status === "ignored_by_proxy") {
+      channelItems.push({
+        code: "channel_signature_ignored",
+        penalty: 8,
+        label: zh ? "思考签名校验被代理放行" : "Thinking signature ignored by proxy",
+      });
+    }
+
+    const inj = byCode.get("injected_system_prompt");
+    if (inj) {
+      const heavy = inj.severity === "warning" || inj.severity === "critical";
+      channelItems.push({
+        code: heavy ? "channel_prompt_injection_heavy" : "channel_prompt_injection_mild",
+        penalty: heavy ? 10 : 6,
+        label: heavy
+          ? zh
+            ? "系统提示词强注入"
+            : "Heavy system prompt injection"
+          : zh
+            ? "轻度系统提示词注入"
+            : "Mild system prompt injection",
+      });
+    } else if (byCode.has("hidden_token_overhead")) {
+      channelItems.push({
+        code: "channel_hidden_token_overhead",
+        penalty: 5,
+        label: zh ? "存在隐藏 Token 开销" : "Hidden token overhead",
+      });
+    }
+
+    if (
+      byCode.has("non_canonical_anthropic_id") ||
+      byCode.has("thinking_signature_size_anomaly")
+    ) {
+      channelItems.push({
+        code: "channel_telemetry_shape",
+        penalty: 4,
+        label: zh ? "非标准 ID 或签名体积异常" : "Non-canonical ID or signature shape",
+      });
+    }
+
+    if (byCode.has("reported_model_mismatch")) {
+      channelItems.push({
+        code: "channel_reported_model_mismatch",
+        penalty: 10,
+        label: zh ? "接口返回模型名冲突" : "Reported model mismatch",
+      });
+    }
+
+    for (const item of channelItems) {
+      channelPenaltyRaw += item.penalty;
+      adjustments.push({
+        code: item.code,
+        category: "channel_purity",
+        delta: -item.penalty,
+        label: item.label,
+      });
+    }
+
+    channelPenaltyApplied = Math.min(channelPenaltyCap, channelPenaltyRaw);
+    if (channelPenaltyRaw > channelPenaltyCap) {
+      adjustments.push({
+        code: "channel_purity_pool_cap",
+        category: "channel_purity",
+        delta: channelPenaltyRaw - channelPenaltyCap,
+        label: zh
+          ? `非官转扣分池封顶（最多 -${channelPenaltyCap}）`
+          : `Channel-purity cap (max -${channelPenaltyCap})`,
+      });
+    }
+    runningScore -= channelPenaltyApplied;
+  }
+
+  // 4. Apply caps (hard integrity caps + quick-budget soft ceiling)
+  let effectiveCap: number | null = null;
+  if (hardCaps.length > 0) {
+    hardCaps.sort((a, b) => a.cap - b.cap);
+    const binding = hardCaps[0];
+    for (const hc of hardCaps) {
+      adjustments.push({
+        code: hc.code,
+        category: "integrity_cap",
+        delta: 0,
+        cap: hc.cap,
+        label: hc.label,
+      });
+    }
+    if (runningScore > binding.cap) {
+      runningScore = binding.cap;
+      effectiveCap = binding.cap;
+    }
+  } else if (
+    isQuickBudget &&
+    (isSelfAudit || signatureCheck?.status !== "verified_strict") &&
+    runningScore > 96
+  ) {
+    runningScore = 96;
+    effectiveCap = 96;
+    adjustments.push({
+      code: "cap_quick_budget",
+      category: "confidence",
+      delta: 0,
+      cap: 96,
+      label: zh ? "快速采样置信上限" : "Quick-sampling confidence cap",
+    });
+  }
+
+  const finalScore = Math.max(0, Math.min(100, Math.round(runningScore)));
+  return {
+    scoringMode,
+    channelSignalsExcluded: isSelfAudit,
+    baseColorScore,
+    primaryColorScore,
+    hybridColorScore,
+    channelPenaltyRaw,
+    channelPenaltyApplied,
+    channelPenaltyCap,
+    adjustments,
+    effectiveCap,
+    finalScore,
+  };
+}
+
+/**
+ * Re-computes a VerificationReport's composite match score after a live 1-bit Anthropic
+ * thinking-signature check completes (endpoint mode only; idempotent).
+ */
+export function applySignatureCheckToReport(
+  report: VerificationReport,
+  signatureCheck: ThinkingSignatureCheckResult | null | undefined
+): VerificationReport {
+  if (!signatureCheck || report.insufficientData || report.insufficientReference) {
+    return report;
+  }
+  const existing = report.scoreBreakdown;
+  if (!existing || existing.channelSignalsExcluded) {
+    return report;
+  }
+  const isQuickBudget =
+    report.queryStats.activeCells <= 12 && report.stageUsed !== "stage2";
+  const nextBreakdown = composeFinalScoreFromBase({
+    scoringMode: "endpoint",
+    locale: report.locale,
+    verdict: report.verdict,
+    baseColorScore: existing.baseColorScore,
+    primaryColorScore: existing.primaryColorScore,
+    hybridColorScore: existing.hybridColorScore,
+    anomalies: report.anomalies,
+    attributionGate: report.attributionGate,
+    permutationPValue: report.permutationPValue,
+    signatureCheck,
+    isQuickBudget,
+  });
+
+  let headline = report.headline;
+  if (report.verdict === "match" && report.claimedModelResolved) {
+    const dict = getDictionary(report.locale);
+    const hasSurfaceDrift = report.claimedModelResolved.metrics.hex_jsd >= 0.35;
+    headline = hasSurfaceDrift
+      ? dict.verdictHeadlines.matchWithSurfaceDrift(
+          report.claimedModelResolved.modelId,
+          nextBreakdown.finalScore
+        )
+      : dict.verdictHeadlines.match(
+          report.claimedModelResolved.modelId,
+          nextBreakdown.finalScore
+        );
+  }
+
+  return {
+    ...report,
+    matchScore: nextBreakdown.finalScore,
+    scoreBreakdown: nextBreakdown,
+    headline,
+  };
+}
+
+/**
+ * Synthesizes a dual-track (Standard + Stealth) composite match score for Easy Mode outcomes.
+ * - `verified_match`: prefers deep joint report when clean, otherwise fuses both tracks without quick cap.
+ * - `base_match_with_prompt_offset`: uses Stealth base score + merged Standard/Stealth channel purity pool (max -15).
+ * - `suspected_anti_probe`: enforces hard <= 45 cap for Standard/Stealth targeted evasion.
+ */
+export function computeDualTrackCompositeScore(params: {
+  status:
+    | "verified_match"
+    | "base_match_with_prompt_offset"
+    | "suspected_anti_probe"
+    | "mismatch_confirmed"
+    | "mismatch_unattributed"
+    | "blind_completed";
+  standardReport?: VerificationReport;
+  stealthReport?: VerificationReport;
+  jointReport?: VerificationReport;
+  locale: Locale;
+}): { score: number; breakdown: CompositeScoreBreakdown | undefined } {
+  const { status, standardReport, stealthReport, jointReport, locale } = params;
+  const zh = locale === "zh-CN";
+  const usableStd = standardReport && !standardReport.insufficientData ? standardReport : undefined;
+  const usableStl = stealthReport && !stealthReport.insufficientData ? stealthReport : undefined;
+  const usableJoint = jointReport && !jointReport.insufficientData ? jointReport : undefined;
+  const mergedAnomalies = mergeAnomaliesByCode([
+    usableStd?.anomalies,
+    usableStl?.anomalies,
+    usableJoint?.anomalies,
+  ]);
+  const hasInjection = mergedAnomalies.some((a) => a.code === "injected_system_prompt");
+
+  if (status === "suspected_anti_probe" && usableStl) {
+    const stlBase = usableStl.scoreBreakdown?.baseColorScore ?? usableStl.matchScore;
+    const stdBase = usableStd?.scoreBreakdown?.baseColorScore ?? usableStd?.matchScore ?? stlBase;
+    const blendedBase = Math.min(stlBase, Math.round(0.25 * stdBase + 0.75 * stlBase));
+    const breakdown = composeFinalScoreFromBase({
+      scoringMode: "endpoint",
+      locale,
+      verdict: usableStl.verdict,
+      baseColorScore: blendedBase,
+      primaryColorScore: usableStl.scoreBreakdown?.primaryColorScore ?? null,
+      hybridColorScore: usableStl.scoreBreakdown?.hybridColorScore ?? null,
+      anomalies: mergedAnomalies,
+      attributionGate: usableStl.attributionGate,
+      permutationPValue: usableStl.permutationPValue,
+      isQuickBudget: false,
+      extraHardCap: {
+        code: "cap_suspected_anti_probe",
+        cap: 45,
+        labelZh: "常规一致但伪装跑偏（疑似定向反探测）",
+        labelEn: "Standard/Stealth divergence (suspected anti-probe)",
+      },
+    });
+    return { score: breakdown.finalScore, breakdown };
+  }
+
+  if (status === "base_match_with_prompt_offset" && usableStl) {
+    const stlBase = usableStl.scoreBreakdown?.baseColorScore ?? usableStl.matchScore;
+    const breakdown = composeFinalScoreFromBase({
+      scoringMode: "endpoint",
+      locale,
+      verdict: "match",
+      baseColorScore: stlBase,
+      primaryColorScore: usableStl.scoreBreakdown?.primaryColorScore ?? null,
+      hybridColorScore: usableStl.scoreBreakdown?.hybridColorScore ?? null,
+      anomalies: mergedAnomalies,
+      attributionGate: usableStl.attributionGate,
+      permutationPValue: usableStl.permutationPValue,
+      isQuickBudget: false,
+      extraAdjustments: [
+        {
+          code: "dual_track_stealth_base",
+          category: "dual_track",
+          delta: 0,
+          label: zh ? "以伪装测试确认底座，合并常规异常项" : "Base confirmed via Stealth; merged channel checks",
+        },
+      ],
+    });
+    return { score: breakdown.finalScore, breakdown };
+  }
+
+  if (status === "verified_match") {
+    if (!hasInjection && usableJoint?.scoreBreakdown) {
+      return { score: usableJoint.matchScore, breakdown: usableJoint.scoreBreakdown };
+    }
+    if (usableStd && usableStl) {
+      const stdBase = usableStd.scoreBreakdown?.baseColorScore ?? usableStd.matchScore;
+      const stlBase = usableStl.scoreBreakdown?.baseColorScore ?? usableStl.matchScore;
+      const blendedBase = Math.max(75, Math.round(0.55 * stdBase + 0.45 * stlBase));
+      const bestP =
+        usableStd.permutationPValue != null && usableStl.permutationPValue != null
+          ? Math.max(usableStd.permutationPValue, usableStl.permutationPValue)
+          : usableStd.permutationPValue ?? usableStl.permutationPValue;
+      const breakdown = composeFinalScoreFromBase({
+        scoringMode: "endpoint",
+        locale,
+        verdict: "match",
+        baseColorScore: blendedBase,
+        primaryColorScore: usableStd.scoreBreakdown?.primaryColorScore ?? null,
+        hybridColorScore: usableStd.scoreBreakdown?.hybridColorScore ?? null,
+        anomalies: mergedAnomalies,
+        attributionGate: usableStd.attributionGate,
+        permutationPValue: bestP,
+        isQuickBudget: false,
+      });
+      return { score: breakdown.finalScore, breakdown };
+    }
+  }
+
+  const primary =
+    !hasInjection && usableJoint
+      ? usableJoint
+      : hasInjection
+        ? usableStl ?? usableStd
+        : usableStd ?? usableStl;
+  return {
+    score: primary?.matchScore ?? 0,
+    breakdown: primary?.scoreBreakdown,
+  };
 }
 
 /**
@@ -416,6 +896,14 @@ export interface VerifyOptions {
   stage?: "stage1" | "stage2" | "auto";
   permutations?: number;
   topK?: number;
+  /**
+   * Composite scoring mode:
+   * - `"endpoint"` (default): full API/relay audit including capped channel-purity deductions and signature checks.
+   * - `"subagent_self_audit"`: excludes API channel/signature/ID/token telemetry (unavailable in host subagents).
+   */
+  scoringMode?: ScoringMode;
+  /** Optional live 1-bit Anthropic thinking-signature check result (ignored in `subagent_self_audit`). */
+  signatureCheck?: ThinkingSignatureCheckResult | null;
 }
 
 /**
@@ -1132,6 +1620,85 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     }
   }
 
+  const scoringMode: ScoringMode = options.scoringMode ?? "endpoint";
+  const rawColorMatchScore = matchScore;
+  let scoreBreakdown: CompositeScoreBreakdown | undefined;
+
+  if (!insufficientData && !insufficientReference) {
+    let baseColorScore = 0;
+    let primaryColorScore: number | null = null;
+    let hybridColorScore: number | null = null;
+
+    if (claimedRef && claimedCandidate) {
+      const resolvedClaimed = effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, thresh);
+      primaryColorScore = distanceToCompositeColorScore(resolvedClaimed.dist, resolvedClaimed.tau);
+      hybridColorScore = distanceToCompositeColorScore(
+        claimedCandidate.metrics.hybrid,
+        thresh.tauHybrid
+      );
+      baseColorScore = Math.round(0.7 * primaryColorScore + 0.3 * hybridColorScore);
+      if (verdict === "match") {
+        baseColorScore = Math.max(75, baseColorScore);
+      } else if (verdict === "suspicious") {
+        baseColorScore = Math.max(55, Math.min(74, baseColorScore));
+      } else if (verdict === "mismatch") {
+        baseColorScore = Math.min(58, baseColorScore);
+      }
+    } else if (sameModelVariant && topCandidate) {
+      const effTop = candidateEffectiveMetric(topCandidate.metrics, thresh);
+      primaryColorScore = distanceToCompositeColorScore(effTop.dist, effTop.tau);
+      hybridColorScore = distanceToCompositeColorScore(
+        topCandidate.metrics.hybrid,
+        thresh.tauHybrid
+      );
+      baseColorScore = Math.max(
+        55,
+        Math.min(74, Math.round(0.7 * primaryColorScore + 0.3 * hybridColorScore))
+      );
+    } else if (topCandidate) {
+      const attrTop = attributionCompositeRatio(
+        topCandidate.metrics,
+        thresh.tauEnergy,
+        thresh.tauHybrid
+      );
+      primaryColorScore = distanceToCompositeColorScore(
+        topCandidate.metrics.energy_reg,
+        thresh.tauEnergy
+      );
+      hybridColorScore = distanceToCompositeColorScore(
+        topCandidate.metrics.hybrid,
+        thresh.tauHybrid
+      );
+      baseColorScore = distanceToCompositeColorScore(
+        attrTop * thresh.tauEnergy,
+        thresh.tauEnergy
+      );
+    }
+
+    const isQuickBudget = queryCellKeys.length <= 12 && thresh.stageUsed !== "stage2";
+    scoreBreakdown = composeFinalScoreFromBase({
+      scoringMode,
+      locale,
+      verdict,
+      baseColorScore,
+      primaryColorScore,
+      hybridColorScore,
+      anomalies,
+      attributionGate,
+      permutationPValue,
+      signatureCheck: scoringMode === "endpoint" ? options.signatureCheck : null,
+      isQuickBudget,
+    });
+    matchScore = scoreBreakdown.finalScore;
+
+    if (verdict === "match" && claimedRef && claimedCandidate) {
+      const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.35;
+      headline = hasSurfaceDrift
+        ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedRef.id, matchScore)
+        : dict.verdictHeadlines.match(claimedRef.id, matchScore);
+    }
+  }
+
   const corroboratedModelId =
     insufficientData
       ? null
@@ -1152,6 +1719,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     locale,
     verdict,
     matchScore,
+    rawColorMatchScore,
+    ...(scoreBreakdown ? { scoreBreakdown } : {}),
     headline,
     summary,
     claimedModelInput: options.claimedModel,
@@ -1386,19 +1955,37 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
     driftMax = effTauMid * 1.5;
   }
 
-  const similarityScore = distanceToMatchScore(distPrimary, effTauMid);
+  const rawSimilarityScore = distanceToMatchScore(distPrimary, effTauMid);
   const lowBudgetScreening = compareMode === "cross_provider" && nShared <= 12;
 
   let verdict: CompareVerdictLevel;
-  let headline: string;
-  let summary: string;
-
   if (
     compareMode === "cross_provider"
       ? distPrimary <= effTauMid
       : distPrimary <= effTauMid && agg.metrics.hex_jsd < 0.35
   ) {
     verdict = "same_model";
+  } else if (distPrimary <= driftMax) {
+    verdict = "drifted";
+  } else {
+    verdict = "different_model";
+  }
+
+  let similarityScore = distanceToCompositeColorScore(distPrimary, effTauMid);
+  if (verdict === "same_model") {
+    if (pVal !== null && pVal >= 0.25) similarityScore += 3;
+    else if (pVal !== null && pVal >= 0.1) similarityScore += 1;
+    const cap = lowBudgetScreening ? 92 : 100;
+    similarityScore = Math.max(75, Math.min(cap, similarityScore));
+  } else if (verdict === "drifted") {
+    similarityScore = Math.max(50, Math.min(74, similarityScore));
+  } else {
+    similarityScore = Math.max(0, Math.min(52, similarityScore));
+  }
+
+  let headline: string;
+  let summary: string;
+  if (verdict === "same_model") {
     headline = dict.compareHeadlines.same_model(similarityScore, lowBudgetScreening);
     summary = dict.compareSummaries.same_model(
       distPrimary,
@@ -1407,8 +1994,7 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
       compareMode,
       lowBudgetScreening
     );
-  } else if (distPrimary <= driftMax) {
-    verdict = "drifted";
+  } else if (verdict === "drifted") {
     headline = dict.compareHeadlines.drifted(similarityScore, lowBudgetScreening);
     summary = dict.compareSummaries.drifted(
       distPrimary,
@@ -1419,7 +2005,6 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
       lowBudgetScreening
     );
   } else {
-    verdict = "different_model";
     headline = dict.compareHeadlines.different_model(similarityScore, lowBudgetScreening);
     summary = dict.compareSummaries.different_model(
       distPrimary,
@@ -1445,6 +2030,7 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
     verdict,
     ...(lowBudgetScreening ? { lowBudgetScreening: true } : {}),
     similarityScore,
+    rawSimilarityScore,
     headline,
     summary,
     sharedCells: agg.sharedCells.length,

@@ -1,4 +1,10 @@
-import type { ApiProtocol, CompareMode, ProbePreset, TransportMode } from "../../core/types.js";
+import type {
+  ApiProtocol,
+  CompareMode,
+  CompositeScoreBreakdown,
+  ProbePreset,
+  TransportMode,
+} from "../../core/types.js";
 import type { AuditResultPayload, CompareResultPayload } from "../types.js";
 
 export type EasyScenario = "third_party_relay" | "official_cloud" | "compare_two";
@@ -66,6 +72,10 @@ export interface EasyModelOutcome {
   requestModelId: string;
   plan: EasyModelPlan;
   status: EasyModelStatus;
+  /** Synthesized composite match score (0-100) across Standard + Stealth tracks. */
+  compositeScore?: number;
+  /** Transparent breakdown explaining how `compositeScore` was derived. */
+  scoreBreakdown?: CompositeScoreBreakdown;
   headline: string;
   explanation: string;
   standardResult?: AuditResultPayload;

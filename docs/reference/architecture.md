@@ -4,7 +4,7 @@ ModelPrism 在设计上坚持 **“零信任隐私”** 与 **“100% 浏览器�
 
 ## 1. 计算与数据零服务端落盘
 
-- **浏览器端核心引擎**：205 模型参考指纹库（`public/data/reference-library.json`）、探针题库（`public/data/prompts.json`）、校准阈值（`public/data/thresholds.json`）、RGB100 距离矩阵、999 次置换检验与 3D 点云画布全部在用户浏览器本地运行。
+- **浏览器端核心引擎**：221 模型参考指纹库（`public/data/reference-library.json`）、探针题库（`public/data/prompts.json`）、校准阈值（`public/data/thresholds.json`）、RGB100 距离矩阵、999 次置换检验与 3D 点云画布全部在用户浏览器本地运行。
 - **密钥内存生命周期**：API Key 仅驻留 React 标签页内存，不写入 `localStorage`、Cookie 或导出的审计 JSON；本地仅保存用户录入的自定义模型**色彩分布**（键名 `hueprint-public-baselines-v1`）。
 - **零日志 Worker 配置（`wrangler.jsonc`）**：
   - `observability.enabled: false`：禁用 Workers 请求与运行日志。

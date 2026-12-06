@@ -13,7 +13,7 @@ import type {
 import { safeCssHex } from "../utils/color.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
 import { MatchRanking } from "./MatchRanking.js";
-import { RareColorEvidenceItem } from "./ProofSheet.js";
+import { RareColorEvidenceItem, ScoreBreakdownStrip } from "./ProofSheet.js";
 
 type Tone = "ok" | "warn" | "bad" | "info";
 
@@ -74,6 +74,7 @@ function primaryPayloadOf(outcome: EasyModelOutcome): AuditResultPayload | undef
 
 function scoreOf(outcome: EasyModelOutcome): number | null {
   if (outcome.status === "insufficient_data" || outcome.status === "failed") return null;
+  if (typeof outcome.compositeScore === "number") return outcome.compositeScore;
   const payload = primaryPayloadOf(outcome);
   if (!payload || payload.report.insufficientData) return null;
   return payload.report.matchScore;
@@ -842,6 +843,15 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                           </span>
                         </div>
                         <div className="easy-score-group">
+                          {typeof outcome.compositeScore === "number" &&
+                            outcome.status !== "insufficient_data" &&
+                            outcome.status !== "failed" && (
+                              <span className={`easy-score-chip is-primary is-${tone}`}>
+                                <span className="k">{strings.easy.scoreCompositeLabel}</span>
+                                <span className="v">{outcome.compositeScore}</span>
+                                <small>/100</small>
+                              </span>
+                            )}
                           {stdRep && !stdRep.insufficientData && (
                             <span className="easy-score-chip">
                               <span className="k">{strings.easy.scoreStandardLabel}</span>
@@ -861,6 +871,14 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
 
                       <div className="easy-model-headline">{outcome.headline}</div>
                       <p className="easy-model-desc">{outcome.explanation}</p>
+                      {outcome.scoreBreakdown &&
+                        outcome.status !== "insufficient_data" &&
+                        outcome.status !== "failed" && (
+                          <ScoreBreakdownStrip
+                            breakdown={outcome.scoreBreakdown}
+                            baseLabel={strings.results.scoreBaseLabel}
+                          />
+                        )}
 
                       <div className="easy-model-actions">
                         {primaryPayload && (

@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.5.1";
+export const APP_VERSION = "1.5.2";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,68 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "1.5.2",
+    date: "2026-12-06",
+    headline: {
+      "zh-CN": "全新综合匹配度与加减分明细、指纹库扩至 221 模型 48 厂商，以及 Skill 子代理无渠道评分升级",
+      "en-US": "New Composite Match Score with breakdown, 221-model 48-vendor library, and channel-free Skill self-audit scoring",
+    },
+    items: [
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "全新综合匹配度与透明加减分明细（同步覆盖简易模式、专业模式与 Skill 子代理自检）",
+          "en-US": "Composite Match Score with transparent breakdown across Easy Mode, Expert Mode, and Skill self-audit",
+        },
+        detail: {
+          "zh-CN":
+            "主评分升级为面向普通用户更直觉的综合匹配度，并保留原始色彩分与透明拆解标签：基底融合无偏能量距离与混合距离并按标度无关曲线映射（阈值锚定 75 分、可疑上限 59 分），叠加置换检验与 1-bit 思考签名正向佐证；对截胡 pong、定向反探测、混合路由、高超散度与盲测未过归因门限实施硬红线封顶；对非原生签名、系统提示词注入与非标准 ID 等非纯官转特征设立最多扣 15 分的渠道扣分池，避免误杀真底座逆向渠道。Skill 子代理自检同步升级为无渠道版综合匹配度，自动排除无法读取的签名与 Token 等渠道遥测项。",
+          "en-US":
+            "Upgraded the primary score to an intuitive Composite Match Score with inline breakdown chips while preserving raw color scores: fuses unbiased energy and hybrid distance on a scale-invariant curve (threshold at 75, suspicious boundary at 59) with permutation and live 1-bit signature corroboration; enforces hard integrity caps for pong interception, anti-probe routing divergence, mixed upstream telemetry, excess dispersion, and unattributed blind runs; and caps non-native channel deductions (forged signatures, prompt injection, non-canonical IDs) at -15 total so genuine reverse-engineered bases are distinguished from model swaps. Skill subagent self-audit automatically runs channel-free composite scoring without unavailable API telemetry.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "内置参考库扩至 221 模型、48 家厂商：新增 16 款开源及国产新模型",
+          "en-US": "Reference library grown to 221 models across 48 vendors: 16 newly enrolled models",
+        },
+        detail: {
+          "zh-CN":
+            "内置参考库现覆盖 48 家厂商共 221 个模型（其中 210 个含隐式 CSS 基线、135 个含双档思考基线）。本次新增 16 款模型：DeepSeek R1、DeepSeek V3、DeepSeek V3.1 Terminus、Qwen3 32B/14B/8B、Qwen3 Coder 30B A3B、Qwen2.5 72B/32B/14B/7B Instruct、GLM-4.5 Air，以及国产新锐 LongCat-2.0（美团）、Xing4.1-Preview（中国电信/星辰）、Seed-OSS-36B Instruct（字节跳动）与 Ling-flash-2.0（InclusionAI），并已同步至 ModelPrism Skill 离线库及双语文档。",
+          "en-US":
+            "The built-in reference library now spans 221 models across 48 vendors (210 with Stealth implicit CSS baselines and 135 with dual-profile CoT baselines). Newly enrolled 16 models: DeepSeek R1, DeepSeek V3, DeepSeek V3.1 Terminus, Qwen3 32B/14B/8B, Qwen3 Coder 30B A3B, Qwen2.5 72B/32B/14B/7B Instruct, GLM-4.5 Air, plus Meituan LongCat-2.0, China Telecom TeleAI Xing4.1-Preview, ByteDance Seed-OSS-36B Instruct, and InclusionAI Ling-flash-2.0, synced across the offline ModelPrism Skill library and bilingual docs.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "七款主力模型首次补齐或翻倍扩容思考与标准基线",
+          "en-US": "CoT backfill and baseline expansion across 7 existing models",
+        },
+        detail: {
+          "zh-CN":
+            "为 GLM-5.3 与 GLM-5.3 Flash 首次补齐标准与隐式 CoT 基线；将 Qwen3.6 27B、Qwen3.6 35B A3B 与混元 HY4-Preview 的低样本思考基线扩充至完整覆盖；将 Kimi K2.7 Code 的 CoT 基线翻倍至 456 条样本，并将 DeepSeek V4 Flash 0731 的标准与隐式基线翻倍至 456 条样本。S6a 未见模型回归检查保持标准档误归因 3/142 不变。",
+          "en-US":
+            "Added brand-new standard and stealth CoT baselines for GLM-5.3 and GLM-5.3 Flash; expanded sparse CoT baselines for Qwen3.6 27B, Qwen3.6 35B A3B, and Hunyuan HY4-Preview to full coverage; doubled CoT samples for Kimi K2.7 Code (to 456 calls) and doubled standard plus stealth samples for DeepSeek V4 Flash 0731 (to 456 calls). Study S6a unseen-model regression stays steady at 3/142 in Standard mode.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "参考库新增美团与中国电信/星辰厂商标签并支持中文厂商名检索",
+          "en-US": "Meituan and China Telecom/TeleAI vendor labels with localized vendor search",
+        },
+        detail: {
+          "zh-CN":
+            "参考库浏览页新增美团（Meituan 美团）与中国电信/星辰（China Telecom / TeleAI）专属厂商分组与显示名，并扩展检索逻辑以匹配本地化厂商展示名称，现在可直接输入中国电信、星辰或美团快速筛选对应模型与别名。",
+          "en-US":
+            "Added dedicated vendor labels for Meituan and China Telecom / TeleAI in the Reference Library view and extended library search to match localized vendor display labels, allowing instant filtering by vendor name in either Chinese or English.",
+        },
+      },
+    ],
+  },
   {
     version: "1.5.1",
     date: "2026-12-06",

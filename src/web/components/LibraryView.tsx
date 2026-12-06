@@ -85,6 +85,10 @@ function vendorDisplayLabel(key: string, locale: Locale): string {
       return "Upstage";
     case "inclusionai":
       return "InclusionAI";
+    case "meituan":
+      return locale === "zh-CN" ? "Meituan 美团" : "Meituan";
+    case "chinatelecom":
+      return locale === "zh-CN" ? "中国电信 / 星辰" : "China Telecom / TeleAI";
     case "nex-agi":
       return "Nex-AGI";
     default:
@@ -184,6 +188,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         m.displayName.toLowerCase().includes(q) ||
         m.family.toLowerCase().includes(q) ||
         m.vendor.toLowerCase().includes(q) ||
+        vendorDisplayLabel(canonicalVendorKey(m), locale).toLowerCase().includes(q) ||
         m.aliases.some((a) => a.toLowerCase().includes(q))
       );
     });

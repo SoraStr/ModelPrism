@@ -15,7 +15,7 @@
 | `plan` | 离线生成 1:1 Subagent 自检调度单 | `[--preset stealth\|quick\|standard]` `[--claimed <refId>]` `--out plan.json` |
 | `score` | 对 Subagent 答卷或外部样本离线评分 | `--input responses.json` `--plan plan.json` `[--source-mode subagent_self_audit]` |
 | `score-compare` | 同宿主双档位 Subagent 答卷离线 A/B 对比 | `--input-a a.json` `--input-b b.json` `--plan-a plan.json` `--mode same_gateway` |
-| `library` | 查询内置 205 模型与本地基线库 | `library list [--query claude]` / `library show --id <id>` |
+| `library` | 查询内置 221 模型与本地基线库 | `library list [--query claude]` / `library show --id <id>` |
 | `baseline` | 本地自定义基线持久化管理 | `baseline enroll` / `baseline list` / `baseline delete` |
 
 ## 2. 配套生态仓库

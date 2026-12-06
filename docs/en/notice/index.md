@@ -15,7 +15,7 @@ Color-preference geometry measures implicit palette priors learned during pre-tr
 | **Mild quantization on the same weights** (`bf16`/`fp8` vs `int4`/`fp4`) | **No** | Empirical results show color priors stay virtually unchanged across mild quantization; this also keeps fingerprints resilient across compliant inference engines |
 | **Reduced `reasoning_effort` on the same weights** | **No** | Color geometry tests underlying model identity, not lower reasoning-budget degradation |
 | **Multi-provider load balancing vs. mixed-model adulteration** | **Signal only, not proof** | Split response IDs or mild dispersion shifts can reflect normal load balancing of the same weights |
-| **Explicit prompt filtering (`pong` traps) or long system prompts** | **Switch strategy** | Switch to **Stealth implicit CSS probes** (`194/205` built-in models covered) when gateways intercept explicit color prompts or inject long system prompts |
+| **Explicit prompt filtering (`pong` traps) or long system prompts** | **Switch strategy** | Switch to **Stealth implicit CSS probes** (`210/221` built-in models covered) when gateways intercept explicit color prompts or inject long system prompts |
 
 When auditing **Claude endpoints**, pair color fingerprinting with **Anthropic 1-bit thinking-signature verification** whenever native `/v1/messages` thinking blocks are available.
 
@@ -25,7 +25,7 @@ When auditing **Claude endpoints**, pair color fingerprinting with **Anthropic 1
    - Quick mode (30 calls, ~220 visible output tokens) is an initial screen. Whenever it crosses threshold, run the **independent 60-call Stage-2 confirmation (`stage2_confirm`)**.
    - Stage 2 resamples the same prompts with fresh, non-overlapping repetition indices and scores only the new batch, lowering same-label false positives from `14/100` down to `1/100`.
 2. **Use Standard (60 calls) for unlisted / blind-test models**:
-   - Easy Mode defaults to **Standard (60 calls, 20 prompts × 3)** for models outside the 205-model library, reducing false attribution candidates from `12/142` (Quick) down to `2/142` on the S6a benchmark.
+   - Easy Mode defaults to **Standard (60 calls, 20 prompts × 3)** for models outside the 221-model library, reducing false attribution candidates from `12/142` (Quick) down to `2/142` on the S6a benchmark.
 3. **Pick the right mode for A/B comparisons**:
    - Use `cross_provider` (Study S2 calibrated `hybrid` distance) and Standard budget when comparing the same model across distinct cloud hosts. Runs with `<= 12` shared prompts are flagged as `lowBudgetScreening`.
 4. **Respect `insufficient_data` and `highDispersionUShrinkageRisk`**:

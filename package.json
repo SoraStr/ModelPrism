@@ -1,6 +1,6 @@
 {
   "name": "hueprint-web",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "private": true,
   "description": "Public stateless WebUI edition of HuePrint on Cloudflare Workers + Static Assets",
   "author": "Kirarin <kirarin@kirarin.dev>",

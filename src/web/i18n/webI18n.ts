@@ -125,6 +125,7 @@ export interface WebStrings {
   };
   results: {
     matchScoreLabel: string;
+    scoreBaseLabel: string;
     similarityScoreLabel: string;
     stage2Btn: (extraCalls: number) => string;
     stage2IndependentBtn: (extraCalls: number) => string;
@@ -418,6 +419,7 @@ export interface WebStrings {
     retryModelBtn: string;
     exportSiteJsonBtn: string;
     restartBtn: string;
+    scoreCompositeLabel: string;
     scoreStandardLabel: string;
     scoreStealthLabel: string;
     statusLabels: {
@@ -582,8 +584,9 @@ const ZH_CN: WebStrings = {
     acqPending: "等待",
   },
   results: {
-    matchScoreLabel: "匹配度",
-    similarityScoreLabel: "相似度",
+    matchScoreLabel: "综合匹配度",
+    scoreBaseLabel: "色彩基底",
+    similarityScoreLabel: "综合相似度",
     stage2Btn: (extraCalls) => `加测复核 (+${extraCalls} 题)`,
     stage2IndependentBtn: (extraCalls) => `独立复核 (+${extraCalls} 题)`,
     stage2AppendBtn: (extraCalls) => `追加采样 (+${extraCalls} 题)`,
@@ -928,6 +931,7 @@ const ZH_CN: WebStrings = {
     retryModelBtn: "重试",
     exportSiteJsonBtn: "导出完整 JSON",
     restartBtn: "重新检测",
+    scoreCompositeLabel: "综合",
     scoreStandardLabel: "常规分",
     scoreStealthLabel: "隐蔽分",
     statusLabels: {
@@ -1092,7 +1096,8 @@ const EN_US: WebStrings = {
     acqPending: "Queued",
   },
   results: {
-    matchScoreLabel: "Match Score",
+    matchScoreLabel: "Composite Match",
+    scoreBaseLabel: "Color Base",
     similarityScoreLabel: "Similarity",
     stage2Btn: (extraCalls) => `Re-check (+${extraCalls})`,
     stage2IndependentBtn: (extraCalls) => `Independent Re-check (+${extraCalls})`,
@@ -1438,6 +1443,7 @@ const EN_US: WebStrings = {
     retryModelBtn: "Retry",
     exportSiteJsonBtn: "Export Full JSON",
     restartBtn: "New Check",
+    scoreCompositeLabel: "Composite",
     scoreStandardLabel: "Standard",
     scoreStealthLabel: "Stealth",
     statusLabels: {

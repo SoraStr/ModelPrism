@@ -15,7 +15,7 @@ Entrypoint: `node <SKILL_DIR>/scripts/modelprism.mjs <command> [options]`
 | `plan` | Generate 1:1 Subagent self-audit plan | `[--preset stealth\|quick\|standard]` `[--claimed <refId>]` `--out plan.json` |
 | `score` | Score Subagent or external responses offline | `--input responses.json` `--plan plan.json` `[--source-mode subagent_self_audit]` |
 | `score-compare` | Compare two host tiers offline | `--input-a a.json` `--input-b b.json` `--plan-a plan.json` `--mode same_gateway` |
-| `library` | Query 205-model reference & custom store | `library list [--query claude]` / `library show --id <id>` |
+| `library` | Query 221-model reference & custom store | `library list [--query claude]` / `library show --id <id>` |
 | `baseline` | Manage custom local baselines | `baseline enroll` / `baseline list` / `baseline delete` |
 
 ## 2. Companion Tools

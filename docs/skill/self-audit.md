@@ -15,7 +15,7 @@
 
 ### 第 1 步：生成双盲调度单
 
-对于编码助手宿主（如 Claude Code、Cursor、Codex、Antigravity），**优先使用 `stealth`（32 题隐式前端 CSS 变量探针）**——内置指纹库已覆盖 194/205 个模型，且天然契合前端工程语境，能大幅削弱宿主身份提示词（例如 `You are Claude`）对显式喜好题的偏置：
+对于编码助手宿主（如 Claude Code、Cursor、Codex、Antigravity），**优先使用 `stealth`（32 题隐式前端 CSS 变量探针）**——内置指纹库已覆盖 210/221 个模型，且天然契合前端工程语境，能大幅削弱宿主身份提示词（例如 `You are Claude`）对显式喜好题的偏置：
 
 ```sh
 node <SKILL_DIR>/scripts/modelprism.mjs plan \
@@ -55,6 +55,10 @@ node <SKILL_DIR>/scripts/modelprism.mjs score \
   --out self-scored.json \
   --report-md self-report.md
 ```
+
+::: tip 无渠道版综合匹配度口径
+使用 `--source-mode subagent_self_audit` 时，引擎会自动启用无渠道综合评分模式（`scoreBreakdown.channelSignalsExcluded = true`）：仅基于融合色彩基底分（$\tau \mapsto 75$）、置换检验置信度、色彩超散度与 ABG-Core 归因门限计算综合匹配度，**不会叠加思考签名、response_id、Token 或提示词注入等渠道遥测加扣分**（因为宿主机子代理无法读取底层接口遥测）。
+:::
 
 ## 同宿主双档位对照（抵消系统提示词偏移）
 

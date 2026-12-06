@@ -2,9 +2,9 @@
 
 **Expert Mode** exposes three persistent workspaces from the centered pill navigation bar (preserving form inputs and paid results across tab switches):
 
-- `01` **Check**: Single-endpoint fingerprinting against the 205-model reference library.
+- `01` **Check**: Single-endpoint fingerprinting against the 221-model reference library.
 - `02` **Compare**: Live A/B endpoint comparison (`same_gateway` vs `cross_provider`).
-- `03` **Library**: Browse 205 built-in models and manage browser-local custom baselines.
+- `03` **Library**: Browse 221 built-in models and manage browser-local custom baselines.
 
 ## Single-Endpoint Check
 
@@ -28,5 +28,5 @@ Easy Mode automatically upgrades cross-provider comparisons to **Standard (60 ca
 
 ## Reference Library & Custom Enrollment
 
-- Ships **205 models across 46 vendors** (`194` with Stealth implicit CSS baselines, `125` with dual-profile `cot_low` thinking baselines).
+- Ships **221 models across 48 vendors** (`210` with Stealth implicit CSS baselines, `135` with dual-profile `cot_low` thinking baselines).
 - Custom baseline enrollment saves color distributions only in browser `localStorage` and enforces minimum coverage (`>= 4` valid groups, `>= 3` groups with `>= 2` repeats, `>= 8` valid colors).

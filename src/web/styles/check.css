@@ -201,6 +201,35 @@
 .summary { margin: 0; max-width: 66ch; color: var(--ink-2); font-size: 14.5px; line-height: 1.7; }
 .summary code.mid { font-weight: 600; }
 
+.score-breakdown {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px;
+}
+.sb-chip {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 3px 9px; border-radius: var(--r-pill);
+  background: var(--sunken); color: var(--ink-2);
+  font-size: 12px; line-height: 1.4;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.sb-chip b {
+  font: 600 12px/1 var(--f-mono); font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.sb-chip.is-ok {
+  background: var(--ok-soft); color: var(--ok-text, var(--ok));
+  box-shadow: inset 0 0 0 1px var(--ok-line);
+}
+.sb-chip.is-ok b { color: var(--ok-text, var(--ok)); }
+.sb-chip.is-warn {
+  background: var(--warn-soft); color: var(--warn-text, var(--warn));
+  box-shadow: inset 0 0 0 1px var(--warn-line);
+}
+.sb-chip.is-warn b { color: var(--warn-text, var(--warn)); }
+.sb-chip.is-bad {
+  background: var(--bad-soft); color: var(--bad-text, var(--bad));
+  box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+.sb-chip.is-bad b { color: var(--bad-text, var(--bad)); }
+
 .anomaly-list {
   margin: 16px 0 0; padding: 0; list-style: none; display: grid; gap: 8px;
 }

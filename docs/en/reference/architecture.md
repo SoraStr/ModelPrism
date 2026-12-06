@@ -4,7 +4,7 @@ ModelPrism enforces **zero-trust privacy** and **100% browser-side statistical e
 
 ## 1. Zero-Persistence Client Architecture
 
-- **Browser-Local Scoring**: The 205-model reference library (`/data/reference-library.json`), prompt battery (`/data/prompts.json`), calibrated thresholds (`/data/thresholds.json`), RGB100 distance metrics, 999-permutation tests, and 3D point-cloud renderer run strictly inside the browser.
+- **Browser-Local Scoring**: The 221-model reference library (`/data/reference-library.json`), prompt battery (`/data/prompts.json`), calibrated thresholds (`/data/thresholds.json`), RGB100 distance metrics, 999-permutation tests, and 3D point-cloud renderer run strictly inside the browser.
 - **Ephemeral Keys**: API keys live only in React tab memory and vanish on tab close. Custom baselines store color distributions only in `localStorage` (`hueprint-public-baselines-v1`).
 - **Zero-Logging Worker (`wrangler.jsonc`)**: Deployed with `observability.enabled = false` and zero KV/D1/R2 bindings.
 
