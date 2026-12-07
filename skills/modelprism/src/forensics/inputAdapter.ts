@@ -53,7 +53,7 @@ function normalizeSamples(rawList: unknown[], defaultClaimedModel?: string): Pro
       const claimed = defaultClaimedModel || "unknown";
       const parsed = parseColorResponse(normalizedRaw, format, "");
       out.push({
-        trial_key: `${claimed}|${taskId}|${lang}|T1|r${rep}`,
+        trial_key: `${claimed}|${taskId}|${lang}|r${rep}`,
         timestamp_utc: new Date().toISOString(),
         target_id: `compact:${claimed}`,
         protocol: "unknown",
@@ -96,7 +96,11 @@ function normalizeSamples(rawList: unknown[], defaultClaimedModel?: string): Pro
         : parseColorResponse(rawText, s.format, explicitReasoning);
     const claimed = s.claimed_model ?? defaultClaimedModel ?? "unknown";
     out.push({
-      trial_key: s.trial_key ?? `${claimed}|${s.task_id}|${s.lang}|T${s.temperature ?? 1}|r${s.rep ?? 1}`,
+      trial_key:
+        s.trial_key ??
+        (typeof s.temperature === "number" && Math.abs(s.temperature - 1.0) > 1e-4
+          ? `${claimed}|${s.task_id}|${s.lang}|T${s.temperature}|r${s.rep ?? 1}`
+          : `${claimed}|${s.task_id}|${s.lang}|r${s.rep ?? 1}`),
       timestamp_utc: s.timestamp_utc ?? new Date().toISOString(),
       target_id: s.target_id ?? `${s.protocol ?? "unknown"}:${claimed}`,
       protocol: s.protocol ?? "unknown",

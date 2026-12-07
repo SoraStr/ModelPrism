@@ -27,10 +27,10 @@
 | `compare` | 双端 A/B 实时对比 | `--base-url-a <urlA>` `--model-a <idA>` `[--base-url-b <urlB>]` `--model-b <idB>` `[--mode same_gateway\|cross_provider]` `[--preset standard]` `[--with-cross-sig]` `[--api-key-env-a VAR]` `[--api-key-env-b VAR]` `[--header-a ...]` `[--header-b ...]` |
 | `sig-check` | Claude 1-bit 思考签名自验或双端互验 | `--base-url <url>` `--model <id>` `[--peer-base-url <urlB>]` `[--peer-model <idB>]` `[--peer-api-key-env VAR]` |
 | `forensics` | 零网络离线深度取证（兼容 CLI 产物与 ModelPrism WebUI `hueprint-site-audit-*.json`） | `--input <file.json>` `[--out forensics.json]` `[--report-md report.md]` `[--locale zh-CN\|en-US]` |
-| `plan` | 生成无污染 1:1 Subagent 自检调度单（离线） | `[--preset stealth\|quick\|standard\|deep\|stage2_confirm\|stealth_stage2]` `[--claimed <refId>]` `[--seed 20260711]` `[--out plan.json]` |
+| `plan` | 生成无污染 1:1 Subagent 自检调度单（离线，不含温度参数，直接使用宿主默认采样） | `[--preset stealth\|quick\|standard\|deep\|stage2_confirm\|stealth_stage2]` `[--claimed <refId>]` `[--seed 20260711]` `[--out plan.json]` |
 | `score` | 对 Subagent 自检或外部采集答卷离线评分与取证 | `--input <responses.json>` `[--plan plan.json]` `[--claimed <refId>]` `[--source-mode subagent_self_audit\|external_samples]` `[--harness "Claude Code"]` `[--previous s1.json]` `[--stage2-mode append\|independent]` `[--out scored.json]` `[--report-md report.md]` |
 | `score-compare` | 对同宿主机两组不同档位 Subagent 答卷做离线 A/B 对照 | `--input-a <a.json>` `--input-b <b.json>` `[--plan-a plan.json]` `[--label-a "默认档"]` `[--label-b "轻量档"]` `[--mode same_gateway\|cross_provider]` `[--report-md cmp.md]` |
-| `library` | 查询内置 221 模型 + 本地自定义基线库 | `library list [--query claude] [--vendor anthropic]` \| `library show --id <modelId>` |
+| `library` | 查询内置 223 模型 + 本地自定义基线库 | `library list [--query claude] [--vendor anthropic]` \| `library show --id <modelId>` |
 | `baseline` | 本地自定义与子代理封装基线管理（默认 `~/.modelprism-skill/baselines.json`） | `baseline enroll --base-url <url> --model <id> --id custom/x [--preset standard] [--merge]` \| `baseline subagent-plan --model <m> --agent <a> --subscription <s> [--agent-version <v>] [--reasoning-effort <e>] [--suite both\|standard\|stealth] [--reps 5]` \| `baseline subagent-enroll --input <resp.json> --plan <plan.json> [--merge] [--force] [--export-entry <f.json>]` \| `baseline merge-library --target <reference-library.json> [--id <id1,id2>] [--sync-skill-gz <f.json.gz>] [--dry-run]` \| `baseline list` \| `baseline delete --id <id>` |
 
 ---
@@ -40,12 +40,12 @@
 ```json
 [
   {
-    "trialKey": "subagent:anthropic/claude-opus-5.5|imp_brand_primary|en|T1.0|r1",
+    "trialKey": "subagent:anthropic/claude-opus-5.5|imp_brand_primary|en|r1",
     "rawText": "--brand-primary: #3A7FC4;",
     "latencyMs": 1450
   },
   {
-    "trialKey": "subagent:anthropic/claude-opus-5.5|imp_ocean_surface|zh|T1.0|r1",
+    "trialKey": "subagent:anthropic/claude-opus-5.5|imp_ocean_surface|zh|r1",
     "error": "Subagent timed out"
   }
 ]

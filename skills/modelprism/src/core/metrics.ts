@@ -1339,7 +1339,7 @@ export function detectQueryAnomalies(
     }
   }
 
-  // Response caching screen at T=1.0
+  // Response caching screen for primary sampling cells
   const t1Latencies = t1Samples
     .map((s) => s.latency_ms)
     .filter((v): v is number => v != null && Number.isFinite(v));

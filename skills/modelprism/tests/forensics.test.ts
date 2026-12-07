@@ -21,7 +21,7 @@ function makeRichSample(
 ): ProbeSample {
   const format = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
   return {
-    trial_key: `openai-chat:${model}|${taskId}|${lang}|T1.0|r${rep}`,
+    trial_key: `openai-chat:${model}|${taskId}|${lang}|r${rep}`,
     timestamp_utc: "2026-12-05T08:29:00.000Z",
     target_id: `openai-chat:${model}`,
     protocol: "openai-chat",
@@ -325,10 +325,30 @@ describe("Forensics Engine & Subagent Self-Audit Suite", () => {
     expect(stealthForensics.endpoints[0].topPureColorCandidates.length).toBeGreaterThan(0);
 
     // 6. Blind subagent self-audit (empty claimedModel): never prints "未收录模型：self" or "该网关采用混合路由",
-    //    and Stealth budgetDisclosure honestly mentions possible brief explanations.
+    //    never emits temperature / T1.0 / T=1.0 on dispatch jobs, and Stealth budgetDisclosure mentions brief explanations.
     const blindPlan = await generateSubagentAuditPlan({ preset: "stealth" });
     expect(blindPlan.claimedModel).toBeNull();
     expect(blindPlan.budgetDisclosure.zhCN).toContain("简短说明");
+    const serializedBlindPlan = JSON.stringify(blindPlan);
+    expect(serializedBlindPlan).not.toMatch(/T=1\.0|T1\.0/);
+    expect(blindPlan.jobs.every((j) => !("temperature" in j))).toBe(true);
+    expect(blindPlan.isolationRules.some((r) => /never refuse/i.test(r))).toBe(true);
+
+    // Also verify planless ingest supports both new 4-part keys and legacy 5-part keys
+    const mixedIngest = ingestSubagentResponses({
+      rawInput: [
+        { trialKey: "subagent:test|imp_brand_primary|en|r2", rawText: "--brand: #3A7FC4;" },
+        { trialKey: "subagent:test|imp_ocean_surface|zh|T1.0|r3", rawText: "--ocean: #1B3A5C;" },
+      ],
+      sourceMode: "subagent_self_audit",
+    });
+    expect(mixedIngest.samples).toHaveLength(2);
+    expect(mixedIngest.samples[0].task_id).toBe("imp_brand_primary");
+    expect(mixedIngest.samples[0].lang).toBe("en");
+    expect(mixedIngest.samples[0].rep).toBe(2);
+    expect(mixedIngest.samples[1].task_id).toBe("imp_ocean_surface");
+    expect(mixedIngest.samples[1].lang).toBe("zh");
+    expect(mixedIngest.samples[1].rep).toBe(3);
 
     const blindResponses = blindPlan.jobs.map((j, i) => ({
       trialKey: j.trialKey,

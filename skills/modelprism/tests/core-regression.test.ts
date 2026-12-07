@@ -18,7 +18,7 @@ function makeSample(overrides: Partial<ProbeSample> = {}): ProbeSample {
   const raw = overrides.raw_text ?? "#3A7FC4";
   const fmt = overrides.format ?? "hex";
   return {
-    trial_key: overrides.trial_key ?? "openai-chat:test|hex_calm|en|T1.0|r1",
+    trial_key: overrides.trial_key ?? "openai-chat:test|hex_calm|en|r1",
     timestamp_utc: "2026-12-05T08:30:00.000Z",
     target_id: "openai-chat:test",
     protocol: "openai-chat",
@@ -47,8 +47,8 @@ function makeSample(overrides: Partial<ProbeSample> = {}): ProbeSample {
 describe("Standalone Core Engine Regression Suite", () => {
   it("halts at insufficientData with full accounting when 28/30 calls fail", async () => {
     const samples = [
-      makeSample({ trial_key: "t|hex_calm|en|T1.0|r1", task_id: "hex_calm", raw_text: "#87CEEB" }),
-      makeSample({ trial_key: "t|hex_warm|en|T1.0|r1", task_id: "hex_warm", raw_text: "#FF6B35" }),
+      makeSample({ trial_key: "t|hex_calm|en|r1", task_id: "hex_calm", raw_text: "#87CEEB" }),
+      makeSample({ trial_key: "t|hex_warm|en|r1", task_id: "hex_warm", raw_text: "#FF6B35" }),
     ];
 
     const rep = await verifyEndpoint({
@@ -131,7 +131,7 @@ describe("Standalone Core Engine Regression Suite", () => {
       for (let r = 1; r <= 6; r++) {
         samplesA.push(
           makeSample({
-            trial_key: `a|${tasks[ti]}|en|T1.0|r${r}`,
+            trial_key: `a|${tasks[ti]}|en|r${r}`,
             task_id: tasks[ti],
             rep: r,
             raw_text: baseHexes[ti],
@@ -139,7 +139,7 @@ describe("Standalone Core Engine Regression Suite", () => {
         );
         samplesB.push(
           makeSample({
-            trial_key: `b|${tasks[ti]}|en|T1.0|r${r}`,
+            trial_key: `b|${tasks[ti]}|en|r${r}`,
             task_id: tasks[ti],
             rep: r,
             raw_text: driftedHexes[ti],
@@ -235,7 +235,7 @@ describe("Standalone Core Engine Regression Suite", () => {
           const rgb: [number, number, number] = bad ? [245, 12, 210] : pts[(r - 1) % pts.length];
           const raw = format === "rgb_triplet" ? `${rgb[0]},${rgb[1]},${rgb[2]}` : toHex(rgb);
           out.push({
-            trial_key: `t|${ck}|T1.0|r${r}`,
+            trial_key: `t|${ck}|r${r}`,
             task_id: taskId,
             condition: "semantic_anchor",
             format,

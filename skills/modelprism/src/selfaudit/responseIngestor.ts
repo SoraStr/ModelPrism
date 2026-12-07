@@ -70,7 +70,8 @@ function inferTaskMetaFromKey(
   temperature: number;
   rep: number;
 } {
-  // Expected format: "<targetId>|<taskId>|<lang>|T<temp>|r<rep>"
+  // Current format: "<targetId>|<taskId>|<lang>|r<rep>"
+  // Legacy format:  "<targetId>|<taskId>|<lang>|T<temp>|r<rep>"
   const parts = trialKey.split("|");
   const taskId = entry.taskId ?? entry.task_id ?? parts[1] ?? "hex_random";
   const rawLang = (entry.lang ?? parts[2] ?? "en") as ProbeLang;
@@ -78,9 +79,10 @@ function inferTaskMetaFromKey(
     rawLang === "en" || rawLang === "zh" || rawLang === "ru" || rawLang === "ar"
       ? rawLang
       : "en";
-  const tempMatch = parts[3] ? /^T([0-9.]+)$/i.exec(parts[3]) : null;
-  const temperature = entry.temperature ?? (tempMatch ? Number(tempMatch[1]) : 1.0);
-  const repMatch = parts[4] ? /^r(\d+)$/i.exec(parts[4]) : null;
+  const legacyTempMatch = parts[3] ? /^T([0-9.]+)$/i.exec(parts[3]) : null;
+  const repToken = legacyTempMatch ? parts[4] : parts[3];
+  const repMatch = repToken ? /^r(\d+)$/i.exec(repToken) : null;
+  const temperature = entry.temperature ?? (legacyTempMatch ? Number(legacyTempMatch[1]) : 1.0);
   const rep = entry.rep ?? (repMatch ? Number(repMatch[1]) : 1);
 
   const format: ProbeFormat =
@@ -117,14 +119,14 @@ export function buildSelfAuditCaveat(
       "协议边界提醒：把裸 API 协议校准的冻结阈值直接套到带长系统提示词的 IDE/Agent 宿主答卷上，可能产生显著误拒；只有同一宿主包装下的同端对比（`score-compare`）或直接裸 API 核验（`check`）才严格满足同包装前提。",
       "若高分吻合标称模型：属于强正面证据，说明即使叠加宿主系统提示词，指纹仍稳定匹配。",
       "若高分归因到另一完全不同家族/档位的模型（通过 ABG 归因门限）：属于强换芯或降级信号，务必用裸 API 直连 `check` / `sig-check` 复核后再下结论。",
-      "若呈偏离且全库未归因：不要定罪换芯，优先考虑宿主系统提示词、默认温度或内置思考档位引起的包装偏移，可加测 `stealth` 模式或用同宿主 `score-compare` 对照不同模型档位。",
+      "若呈偏离且全库未归因：不要定罪换芯，优先考虑宿主系统提示词、默认采样策略或内置思考档位引起的包装偏移，可加测 `stealth` 模式或用同宿主 `score-compare` 对照不同模型档位。",
     ],
     guidanceEn: [
       "Subagent self-audit composite match scores are computed purely from color distribution fusion, permutation confidence, excess dispersion, and ABG-Core gating—channel telemetry (signatures, response IDs, tokens, prompt injection) is excluded because host subagents cannot read raw API telemetry.",
       "Protocol boundary: applying raw-API-calibrated frozen thresholds to replies generated under a heavy IDE/agent system prompt violates same-wrapper enrollment and can produce false rejections; only same-harness `score-compare` or direct raw API `check` strictly satisfies same-wrapper parity.",
       "Strong match to the claimed model is strong positive evidence despite host system prompt overhead.",
       "High-confidence attribution (passing the ABG gate) to a different family/tier is a strong substitution signal; always confirm with direct raw-API `check` / `sig-check` before concluding.",
-      "Unattributed mismatch under a wrapped host must NOT be treated as proven substitution—it frequently reflects host system prompts, tool definitions, temperature, or reasoning defaults. Cross-check with `stealth` mode or same-harness `score-compare`.",
+      "Unattributed mismatch under a wrapped host must NOT be treated as proven substitution—it frequently reflects host system prompts, tool definitions, sampling, or reasoning defaults. Cross-check with `stealth` mode or same-harness `score-compare`.",
     ],
   };
 }
@@ -203,7 +205,7 @@ export function ingestSubagentResponses(options: {
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (!e || typeof e !== "object") continue;
-    const trialKey = (e.trialKey ?? e.trial_key ?? `subagent:${targetSlug}|unknown|en|T1.0|r${i + 1}`).trim();
+    const trialKey = (e.trialKey ?? e.trial_key ?? `subagent:${targetSlug}|unknown|en|r${i + 1}`).trim();
     if (e.error) {
       explicitErrorCount++;
       seenKeys.add(trialKey);
@@ -219,7 +221,10 @@ export function ingestSubagentResponses(options: {
           lang: planJob.lang,
           format: planJob.format,
           condition: planJob.condition,
-          temperature: planJob.temperature,
+          temperature:
+            typeof (planJob as { temperature?: number }).temperature === "number"
+              ? (planJob as { temperature?: number }).temperature!
+              : 1.0,
           rep: planJob.rep,
         }
       : inferTaskMetaFromKey(trialKey, e);

@@ -287,9 +287,14 @@ describe("Black-Box Standalone CLI E2E (Zero node_modules Isolation)", () => {
       env
     );
     expect(pl.json.totalCalls).toBe(32);
-    const planObj = JSON.parse(readFileSync(planPath, "utf8")) as {
-      jobs: Array<{ trialKey: string }>;
+    const planRaw = readFileSync(planPath, "utf8");
+    expect(planRaw).not.toMatch(/T=1\.0|T1\.0/);
+    const planObj = JSON.parse(planRaw) as {
+      jobs: Array<{ trialKey: string; temperature?: unknown }>;
     };
+    expect(planObj.jobs.every((j) => j.temperature === undefined && !j.trialKey.includes("T1"))).toBe(
+      true
+    );
     const respPathA = join(isolatedDir, "resp-a.json");
     const respPathB = join(isolatedDir, "resp-b.json");
     writeFileSync(
@@ -517,9 +522,14 @@ describe("Black-Box Standalone CLI E2E (Zero node_modules Isolation)", () => {
     );
     expect(enrollPlanRes.json.totalCalls).toBe(72); // (20 std + 16 stealth) * 2
 
-    const enrollPlanObj = JSON.parse(readFileSync(enrollPlanPath, "utf8")) as {
-      jobs: Array<{ trialKey: string; format: string; taskId: string; rep: number }>;
+    const enrollPlanRaw = readFileSync(enrollPlanPath, "utf8");
+    expect(enrollPlanRaw).not.toMatch(/T=1\.0|T1\.0/);
+    const enrollPlanObj = JSON.parse(enrollPlanRaw) as {
+      jobs: Array<{ trialKey: string; format: string; taskId: string; rep: number; temperature?: unknown }>;
     };
+    expect(
+      enrollPlanObj.jobs.every((j) => j.temperature === undefined && !j.trialKey.includes("T1"))
+    ).toBe(true);
     const enrollRespPath = join(isolatedDir, "enroll-resp.json");
     writeFileSync(
       enrollRespPath,

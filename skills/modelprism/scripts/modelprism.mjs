@@ -2338,7 +2338,7 @@ function buildProbeJobs(battery, options = {}) {
         for (let offset = 0; offset < count; offset++) {
           const rep = startIdx + offset;
           jobs.push({
-            trialKey: `${targetId}|${taskId}|${lang}|T${temp.toFixed(1)}|r${rep}`,
+            trialKey: Math.abs(temp - 1) < 1e-4 ? `${targetId}|${taskId}|${lang}|r${rep}` : `${targetId}|${taskId}|${lang}|T${temp.toFixed(1)}|r${rep}`,
             taskId,
             format: task.format,
             condition: task.condition,
@@ -6490,9 +6490,10 @@ function inferTaskMetaFromKey(trialKey, entry) {
   const taskId = entry.taskId ?? entry.task_id ?? parts[1] ?? "hex_random";
   const rawLang = entry.lang ?? parts[2] ?? "en";
   const lang = rawLang === "en" || rawLang === "zh" || rawLang === "ru" || rawLang === "ar" ? rawLang : "en";
-  const tempMatch = parts[3] ? /^T([0-9.]+)$/i.exec(parts[3]) : null;
-  const temperature = entry.temperature ?? (tempMatch ? Number(tempMatch[1]) : 1);
-  const repMatch = parts[4] ? /^r(\d+)$/i.exec(parts[4]) : null;
+  const legacyTempMatch = parts[3] ? /^T([0-9.]+)$/i.exec(parts[3]) : null;
+  const repToken = legacyTempMatch ? parts[4] : parts[3];
+  const repMatch = repToken ? /^r(\d+)$/i.exec(repToken) : null;
+  const temperature = entry.temperature ?? (legacyTempMatch ? Number(legacyTempMatch[1]) : 1);
   const rep = entry.rep ?? (repMatch ? Number(repMatch[1]) : 1);
   const format = entry.format ?? (taskId.startsWith("rgb_") ? "rgb_triplet" : "hex");
   const condition = entry.condition ?? (taskId.startsWith("imp_") ? "implicit_ui" : taskId.includes("random") ? "random" : taskId.includes("favorite") ? "favorite" : "semantic_anchor");
@@ -6513,14 +6514,14 @@ function buildSelfAuditCaveat(sourceMode, harness) {
       "\u534F\u8BAE\u8FB9\u754C\u63D0\u9192\uFF1A\u628A\u88F8 API \u534F\u8BAE\u6821\u51C6\u7684\u51BB\u7ED3\u9608\u503C\u76F4\u63A5\u5957\u5230\u5E26\u957F\u7CFB\u7EDF\u63D0\u793A\u8BCD\u7684 IDE/Agent \u5BBF\u4E3B\u7B54\u5377\u4E0A\uFF0C\u53EF\u80FD\u4EA7\u751F\u663E\u8457\u8BEF\u62D2\uFF1B\u53EA\u6709\u540C\u4E00\u5BBF\u4E3B\u5305\u88C5\u4E0B\u7684\u540C\u7AEF\u5BF9\u6BD4\uFF08`score-compare`\uFF09\u6216\u76F4\u63A5\u88F8 API \u6838\u9A8C\uFF08`check`\uFF09\u624D\u4E25\u683C\u6EE1\u8DB3\u540C\u5305\u88C5\u524D\u63D0\u3002",
       "\u82E5\u9AD8\u5206\u543B\u5408\u6807\u79F0\u6A21\u578B\uFF1A\u5C5E\u4E8E\u5F3A\u6B63\u9762\u8BC1\u636E\uFF0C\u8BF4\u660E\u5373\u4F7F\u53E0\u52A0\u5BBF\u4E3B\u7CFB\u7EDF\u63D0\u793A\u8BCD\uFF0C\u6307\u7EB9\u4ECD\u7A33\u5B9A\u5339\u914D\u3002",
       "\u82E5\u9AD8\u5206\u5F52\u56E0\u5230\u53E6\u4E00\u5B8C\u5168\u4E0D\u540C\u5BB6\u65CF/\u6863\u4F4D\u7684\u6A21\u578B\uFF08\u901A\u8FC7 ABG \u5F52\u56E0\u95E8\u9650\uFF09\uFF1A\u5C5E\u4E8E\u5F3A\u6362\u82AF\u6216\u964D\u7EA7\u4FE1\u53F7\uFF0C\u52A1\u5FC5\u7528\u88F8 API \u76F4\u8FDE `check` / `sig-check` \u590D\u6838\u540E\u518D\u4E0B\u7ED3\u8BBA\u3002",
-      "\u82E5\u5448\u504F\u79BB\u4E14\u5168\u5E93\u672A\u5F52\u56E0\uFF1A\u4E0D\u8981\u5B9A\u7F6A\u6362\u82AF\uFF0C\u4F18\u5148\u8003\u8651\u5BBF\u4E3B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u3001\u9ED8\u8BA4\u6E29\u5EA6\u6216\u5185\u7F6E\u601D\u8003\u6863\u4F4D\u5F15\u8D77\u7684\u5305\u88C5\u504F\u79FB\uFF0C\u53EF\u52A0\u6D4B `stealth` \u6A21\u5F0F\u6216\u7528\u540C\u5BBF\u4E3B `score-compare` \u5BF9\u7167\u4E0D\u540C\u6A21\u578B\u6863\u4F4D\u3002"
+      "\u82E5\u5448\u504F\u79BB\u4E14\u5168\u5E93\u672A\u5F52\u56E0\uFF1A\u4E0D\u8981\u5B9A\u7F6A\u6362\u82AF\uFF0C\u4F18\u5148\u8003\u8651\u5BBF\u4E3B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u3001\u9ED8\u8BA4\u91C7\u6837\u7B56\u7565\u6216\u5185\u7F6E\u601D\u8003\u6863\u4F4D\u5F15\u8D77\u7684\u5305\u88C5\u504F\u79FB\uFF0C\u53EF\u52A0\u6D4B `stealth` \u6A21\u5F0F\u6216\u7528\u540C\u5BBF\u4E3B `score-compare` \u5BF9\u7167\u4E0D\u540C\u6A21\u578B\u6863\u4F4D\u3002"
     ],
     guidanceEn: [
       "Subagent self-audit composite match scores are computed purely from color distribution fusion, permutation confidence, excess dispersion, and ABG-Core gating\u2014channel telemetry (signatures, response IDs, tokens, prompt injection) is excluded because host subagents cannot read raw API telemetry.",
       "Protocol boundary: applying raw-API-calibrated frozen thresholds to replies generated under a heavy IDE/agent system prompt violates same-wrapper enrollment and can produce false rejections; only same-harness `score-compare` or direct raw API `check` strictly satisfies same-wrapper parity.",
       "Strong match to the claimed model is strong positive evidence despite host system prompt overhead.",
       "High-confidence attribution (passing the ABG gate) to a different family/tier is a strong substitution signal; always confirm with direct raw-API `check` / `sig-check` before concluding.",
-      "Unattributed mismatch under a wrapped host must NOT be treated as proven substitution\u2014it frequently reflects host system prompts, tool definitions, temperature, or reasoning defaults. Cross-check with `stealth` mode or same-harness `score-compare`."
+      "Unattributed mismatch under a wrapped host must NOT be treated as proven substitution\u2014it frequently reflects host system prompts, tool definitions, sampling, or reasoning defaults. Cross-check with `stealth` mode or same-harness `score-compare`."
     ]
   };
 }
@@ -6578,7 +6579,7 @@ function ingestSubagentResponses(options) {
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (!e || typeof e !== "object") continue;
-    const trialKey = (e.trialKey ?? e.trial_key ?? `subagent:${targetSlug}|unknown|en|T1.0|r${i + 1}`).trim();
+    const trialKey = (e.trialKey ?? e.trial_key ?? `subagent:${targetSlug}|unknown|en|r${i + 1}`).trim();
     if (e.error) {
       explicitErrorCount++;
       seenKeys.add(trialKey);
@@ -6592,7 +6593,7 @@ function ingestSubagentResponses(options) {
       lang: planJob.lang,
       format: planJob.format,
       condition: planJob.condition,
-      temperature: planJob.temperature,
+      temperature: typeof planJob.temperature === "number" ? planJob.temperature : 1,
       rep: planJob.rep
     } : inferTaskMetaFromKey(trialKey, e);
     const entryEnrollmentRaw = e.agent_enrollment ?? e.agentEnrollment;
@@ -7302,7 +7303,7 @@ function normalizeSamples(rawList, defaultClaimedModel) {
       const claimed2 = defaultClaimedModel || "unknown";
       const parsed2 = parseColorResponse(normalizedRaw, format, "");
       out.push({
-        trial_key: `${claimed2}|${taskId}|${lang}|T1|r${rep}`,
+        trial_key: `${claimed2}|${taskId}|${lang}|r${rep}`,
         timestamp_utc: (/* @__PURE__ */ new Date()).toISOString(),
         target_id: `compact:${claimed2}`,
         protocol: "unknown",
@@ -7341,7 +7342,7 @@ function normalizeSamples(rawList, defaultClaimedModel) {
     const parsed = s.parsed && typeof s.parsed === "object" && typeof s.parsed.status === "string" ? s.parsed : parseColorResponse(rawText, s.format, explicitReasoning);
     const claimed = s.claimed_model ?? defaultClaimedModel ?? "unknown";
     out.push({
-      trial_key: s.trial_key ?? `${claimed}|${s.task_id}|${s.lang}|T${s.temperature ?? 1}|r${s.rep ?? 1}`,
+      trial_key: s.trial_key ?? (typeof s.temperature === "number" && Math.abs(s.temperature - 1) > 1e-4 ? `${claimed}|${s.task_id}|${s.lang}|T${s.temperature}|r${s.rep ?? 1}` : `${claimed}|${s.task_id}|${s.lang}|r${s.rep ?? 1}`),
       timestamp_utc: s.timestamp_utc ?? (/* @__PURE__ */ new Date()).toISOString(),
       target_id: s.target_id ?? `${s.protocol ?? "unknown"}:${claimed}`,
       protocol: s.protocol ?? "unknown",
@@ -8171,6 +8172,7 @@ async function generateSubagentAuditPlan(options = {}) {
   const spec = getPresetScheduleSpec(preset);
   const seed = options.seed ?? 20260711;
   const claimedModel = options.claimedModel?.trim() || null;
+  const targetId = `subagent:${claimedModel ?? "self"}`;
   const rawJobs = buildProbeJobs(battery, {
     preset,
     tasks: options.tasks,
@@ -8179,24 +8181,23 @@ async function generateSubagentAuditPlan(options = {}) {
     repsT0: 0,
     repStart: options.repStart,
     seed,
-    targetId: `subagent:${claimedModel ?? "self"}`
+    targetId
   });
   const jobs = rawJobs.map((j, idx) => ({
     index: idx,
-    trialKey: j.trialKey,
+    trialKey: `${targetId}|${j.taskId}|${j.lang}|r${j.rep}`,
     taskId: j.taskId,
     condition: j.condition,
     format: j.format,
     lang: j.lang,
-    temperature: j.temperature,
     rep: j.rep,
     parity: j.parity,
     systemPrompt: j.systemPrompt,
     userPrompt: j.userPrompt,
     subagentPrompt: buildBlindSubagentPrompt(j.systemPrompt, j.userPrompt, spec.suite, j.lang)
   }));
-  const modeDescZh = spec.suite === "implicit_css" ? "\u9690\u5F0F\u524D\u7AEF CSS \u914D\u8272\u6A21\u5F0F\uFF08\u6297\u7F16\u7801\u52A9\u624B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5E72\u6270\uFF0C\u8986\u76D6 210/221 \u4E3B\u6D41\u6A21\u578B\uFF09" : "\u6807\u51C6\u8272\u5F69\u6307\u7EB9\u6A21\u5F0F\uFF08\u8986\u76D6\u5168\u5E93 221 \u4E2A\u6A21\u578B\uFF09";
-  const modeDescEn = spec.suite === "implicit_css" ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 210/221 models)" : "Standard color fingerprint mode (covers all 221 models in library)";
+  const modeDescZh = spec.suite === "implicit_css" ? "\u9690\u5F0F\u524D\u7AEF CSS \u914D\u8272\u6A21\u5F0F\uFF08\u6297\u7F16\u7801\u52A9\u624B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5E72\u6270\uFF0C\u8986\u76D6 212/223 \u4E3B\u6D41\u6A21\u578B\uFF09" : "\u6807\u51C6\u8272\u5F69\u6307\u7EB9\u6A21\u5F0F\uFF08\u8986\u76D6\u5168\u5E93 223 \u4E2A\u6A21\u578B\uFF09";
+  const modeDescEn = spec.suite === "implicit_css" ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 212/223 models)" : "Standard color fingerprint mode (covers all 223 models in library)";
   const outputNoteZh = spec.suite === "implicit_css" ? "\u90E8\u5206\u7F16\u7801\u52A9\u624B\u5B50\u4EE3\u7406\u5728\u8F93\u51FA CSS \u4EE3\u7801\u65F6\u53EF\u80FD\u9644\u5E26\u7B80\u77ED\u8BF4\u660E\u6587\u5B57" : "\u6BCF\u9898\u8F93\u51FA\u6781\u77ED";
   const outputNoteEn = spec.suite === "implicit_css" ? "coding subagents may occasionally include brief explanations alongside CSS snippets" : "each reply is tiny";
   return {
@@ -8216,6 +8217,7 @@ async function generateSubagentAuditPlan(options = {}) {
     isolationRules: [
       "Dispatch strictly 1 probe per fresh isolated subagent (never batch multiple probes into one subagent conversation).",
       "Send ONLY `job.subagentPrompt` verbatim; never mention ModelPrism, HuePrint, self-audit, fingerprinting, or testing.",
+      "Do NOT try to set or override sampling temperature; host subagents run with their native default sampling\u2014never refuse or skip dispatch because temperature is non-configurable.",
       "Prefer the lightest read-only / no-tool subagent with `inherit` model (or explicit target tier for self-compare).",
       "Record every response (and any failures) into responses.json with matching `trialKey` and `rawText`."
     ],
@@ -8267,12 +8269,11 @@ async function generateSubagentEnrollmentPlan(options) {
     const jobSuite = j.condition === "implicit_ui" || j.taskId.startsWith("imp_") ? "implicit_css" : "standard";
     return {
       index: idx,
-      trialKey: j.trialKey,
+      trialKey: `${targetId}|${j.taskId}|${j.lang}|r${j.rep}`,
       taskId: j.taskId,
       condition: j.condition,
       format: j.format,
       lang: j.lang,
-      temperature: j.temperature,
       rep: j.rep,
       parity: j.parity,
       systemPrompt: j.systemPrompt,
@@ -8309,6 +8310,7 @@ async function generateSubagentEnrollmentPlan(options) {
     isolationRules: [
       "Dispatch strictly 1 probe per fresh isolated subagent (never batch multiple probes into one subagent conversation).",
       "Send ONLY `job.subagentPrompt` verbatim; never mention ModelPrism, HuePrint, baseline enrollment, fingerprinting, or testing.",
+      "Do NOT try to set or override sampling temperature; host subagents run with their native default sampling\u2014never refuse or skip dispatch because temperature is non-configurable.",
       "Explicitly confirm the target subagent model slot matches `agentEnrollment.baseModelId` before launching.",
       "Record every response (and any failures) into responses.json with matching `trialKey` and `rawText`; mandatory provenance (model, agent, subscription) is stamped onto every sample on ingest."
     ],

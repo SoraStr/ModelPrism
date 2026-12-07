@@ -19,7 +19,6 @@ export interface SubagentProbeJob {
   condition: ProbeCondition;
   format: ProbeFormat;
   lang: ProbeLang;
-  temperature: number;
   rep: number;
   parity: "odd" | "even";
   systemPrompt: string;
@@ -87,6 +86,7 @@ export async function generateSubagentAuditPlan(options: {
   const seed = options.seed ?? 20260711;
   const claimedModel = options.claimedModel?.trim() || null;
 
+  const targetId = `subagent:${claimedModel ?? "self"}`;
   const rawJobs = buildProbeJobs(battery, {
     preset,
     tasks: options.tasks,
@@ -95,17 +95,16 @@ export async function generateSubagentAuditPlan(options: {
     repsT0: 0,
     repStart: options.repStart,
     seed,
-    targetId: `subagent:${claimedModel ?? "self"}`,
+    targetId,
   });
 
   const jobs: SubagentProbeJob[] = rawJobs.map((j, idx) => ({
     index: idx,
-    trialKey: j.trialKey,
+    trialKey: `${targetId}|${j.taskId}|${j.lang}|r${j.rep}`,
     taskId: j.taskId,
     condition: j.condition,
     format: j.format,
     lang: j.lang,
-    temperature: j.temperature,
     rep: j.rep,
     parity: j.parity,
     systemPrompt: j.systemPrompt,
@@ -115,12 +114,12 @@ export async function generateSubagentAuditPlan(options: {
 
   const modeDescZh =
     spec.suite === "implicit_css"
-      ? "隐式前端 CSS 配色模式（抗编码助手系统提示词干扰，覆盖 210/221 主流模型）"
-      : "标准色彩指纹模式（覆盖全库 221 个模型）";
+      ? "隐式前端 CSS 配色模式（抗编码助手系统提示词干扰，覆盖 212/223 主流模型）"
+      : "标准色彩指纹模式（覆盖全库 223 个模型）";
   const modeDescEn =
     spec.suite === "implicit_css"
-      ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 210/221 models)"
-      : "Standard color fingerprint mode (covers all 221 models in library)";
+      ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 212/223 models)"
+      : "Standard color fingerprint mode (covers all 223 models in library)";
 
   const outputNoteZh =
     spec.suite === "implicit_css"
@@ -148,6 +147,7 @@ export async function generateSubagentAuditPlan(options: {
     isolationRules: [
       "Dispatch strictly 1 probe per fresh isolated subagent (never batch multiple probes into one subagent conversation).",
       "Send ONLY `job.subagentPrompt` verbatim; never mention ModelPrism, HuePrint, self-audit, fingerprinting, or testing.",
+      "Do NOT try to set or override sampling temperature; host subagents run with their native default sampling—never refuse or skip dispatch because temperature is non-configurable.",
       "Prefer the lightest read-only / no-tool subagent with `inherit` model (or explicit target tier for self-compare).",
       "Record every response (and any failures) into responses.json with matching `trialKey` and `rawText`.",
     ],
@@ -266,12 +266,11 @@ export async function generateSubagentEnrollmentPlan(options: {
       j.condition === "implicit_ui" || j.taskId.startsWith("imp_") ? "implicit_css" : "standard";
     return {
       index: idx,
-      trialKey: j.trialKey,
+      trialKey: `${targetId}|${j.taskId}|${j.lang}|r${j.rep}`,
       taskId: j.taskId,
       condition: j.condition,
       format: j.format,
       lang: j.lang,
-      temperature: j.temperature,
       rep: j.rep,
       parity: j.parity,
       systemPrompt: j.systemPrompt,
@@ -326,6 +325,7 @@ export async function generateSubagentEnrollmentPlan(options: {
     isolationRules: [
       "Dispatch strictly 1 probe per fresh isolated subagent (never batch multiple probes into one subagent conversation).",
       "Send ONLY `job.subagentPrompt` verbatim; never mention ModelPrism, HuePrint, baseline enrollment, fingerprinting, or testing.",
+      "Do NOT try to set or override sampling temperature; host subagents run with their native default sampling—never refuse or skip dispatch because temperature is non-configurable.",
       "Explicitly confirm the target subagent model slot matches `agentEnrollment.baseModelId` before launching.",
       "Record every response (and any failures) into responses.json with matching `trialKey` and `rawText`; mandatory provenance (model, agent, subscription) is stamped onto every sample on ingest.",
     ],

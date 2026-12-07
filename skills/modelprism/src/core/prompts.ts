@@ -265,7 +265,10 @@ export function buildProbeJobs(
         for (let offset = 0; offset < count; offset++) {
           const rep = startIdx + offset;
           jobs.push({
-            trialKey: `${targetId}|${taskId}|${lang}|T${temp.toFixed(1)}|r${rep}`,
+            trialKey:
+              Math.abs(temp - 1.0) < 1e-4
+                ? `${targetId}|${taskId}|${lang}|r${rep}`
+                : `${targetId}|${taskId}|${lang}|T${temp.toFixed(1)}|r${rep}`,
             taskId,
             format: task.format,
             condition: task.condition,
