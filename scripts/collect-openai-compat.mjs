@@ -76,6 +76,9 @@ function parseArgs(argv) {
   if (!args.manifest || !args.out) {
     throw new Error("Required arguments: --manifest <path> --out <path> [--base-url <url>]");
   }
+  args.concurrency = Math.max(1, Math.floor(Number.isFinite(args.concurrency) ? args.concurrency : 18));
+  args.perModel = Math.max(1, Math.floor(Number.isFinite(args.perModel) ? args.perModel : 4));
+  args.timeoutMs = Math.max(1000, Math.floor(Number.isFinite(args.timeoutMs) ? args.timeoutMs : 90_000));
   return args;
 }
 
@@ -490,6 +493,9 @@ async function main() {
         body.temperature = 1.0;
       }
 
+      const sentFallbackExtraBody = st.fallbackExtraBody;
+      const sentFallbackThinkingMode = st.fallbackThinkingMode;
+      const sentOmitThinkingParams = st.omitThinkingParams;
       const thinkingSent = applyThinkingControl(body, t, st);
 
       const t0 = Date.now();
@@ -575,18 +581,25 @@ async function main() {
           ) {
             paramFallbacks++;
             attempt--;
-            if (t.extraBody && !st.fallbackExtraBody) {
-              st.fallbackExtraBody = true;
-            } else if (job.profile === "cot_off" && !st.fallbackThinkingMode) {
-              st.fallbackThinkingMode = "thinking_disabled";
-            } else if (job.profile === "cot_low" && !st.fallbackThinkingMode) {
-              st.fallbackThinkingMode = "enable_thinking_true";
-            } else {
-              st.omitThinkingParams = true;
+            // Guard against concurrent in-flight workers double-escalating thinking fallback
+            const stateUnchanged =
+              st.fallbackExtraBody === sentFallbackExtraBody &&
+              st.fallbackThinkingMode === sentFallbackThinkingMode &&
+              st.omitThinkingParams === sentOmitThinkingParams;
+            if (stateUnchanged) {
+              if (t.extraBody && !st.fallbackExtraBody) {
+                st.fallbackExtraBody = true;
+              } else if (job.profile === "cot_off" && !st.fallbackThinkingMode) {
+                st.fallbackThinkingMode = "thinking_disabled";
+              } else if (job.profile === "cot_low" && !st.fallbackThinkingMode) {
+                st.fallbackThinkingMode = "enable_thinking_true";
+              } else {
+                st.omitThinkingParams = true;
+              }
+              console.warn(
+                `[fallback-thinking] ${tk}: adjusted thinking params (mode=${st.fallbackThinkingMode || "omit"}) after 400 (${errSnippet.slice(0, 140)})`
+              );
             }
-            console.warn(
-              `[fallback-thinking] ${tk}: adjusted thinking params (mode=${st.fallbackThinkingMode || "omit"}) after 400 (${errSnippet.slice(0, 140)})`
-            );
             continue;
           }
         }

@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   applySignatureCheckToReport,
+  buildAgentBaselineId,
   CHANNEL_PURITY_POOL_CAP,
   classifyThinkingSignature,
   collectProbes,
@@ -16,9 +17,13 @@ import {
   groupSamplesByCell,
   isAnthropicAdaptiveOnlyModel,
   isClaudeFamilyModel,
+  matchReferenceModel,
+  mergeCustomBaselines,
   normalizeProtocol,
   parseColorResponse,
+  samplesToReferenceModel,
   shouldAutoFallbackAnthropicToChat,
+  validateAgentEnrollmentMeta,
   verifyEndpoint,
   verifyEndpointThinkingSignature,
   type ProbeSample,
@@ -403,15 +408,15 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
   });
 
   it("triggers What's New release notes automatically on every version update", () => {
-    expect(APP_VERSION).toBe("1.6.0");
+    expect(APP_VERSION).toBe("1.7.0");
     expect(RELEASE_NOTES.length).toBeGreaterThanOrEqual(2);
     expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
 
     expect(shouldShowReleaseNotes(null)).toBe(true);
     expect(shouldShowReleaseNotes("")).toBe(true);
-    expect(shouldShowReleaseNotes("1.5.1")).toBe(true);
-    expect(shouldShowReleaseNotes("1.6.0")).toBe(false);
-    expect(shouldShowReleaseNotes("1.6.0", "1.6.1")).toBe(true);
+    expect(shouldShowReleaseNotes("1.6.0")).toBe(true);
+    expect(shouldShowReleaseNotes("1.7.0")).toBe(false);
+    expect(shouldShowReleaseNotes("1.7.0", "1.7.1")).toBe(true);
 
     for (const rel of RELEASE_NOTES) {
       expect(rel.headline["zh-CN"].length).toBeGreaterThan(0);
@@ -1688,5 +1693,285 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     expect(terraBlindRep.attributionGate?.reason).toBe("small_n_rescue");
     expect(terraBlindRep.attributionGate?.gap12).toBeGreaterThanOrEqual(4);
     expect(terraBlindRep.matchScore).toBeGreaterThanOrEqual(75);
+  });
+
+  it("supports subagent-enrolled agent baselines with mandatory triple, safe bare-API binding, gap12 twin dedup, neutral notices, and cross-wrapper self-audit guard", async () => {
+    const library = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), "public", "data", "reference-library.json"), "utf8")
+    ) as ReferenceLibraryData;
+    const thresholds = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), "public", "data", "thresholds.json"), "utf8")
+    ) as ThresholdsData;
+
+    // 1. Mandatory triple validation (model + agent + subscription) & optional version/effort
+    expect(() =>
+      validateAgentEnrollmentMeta({
+        baseModelId: "google/gemini-4-neon",
+        agentName: "Antigravity Desktop",
+        subscriptionTier: "",
+      })
+    ).toThrow(/subscription/i);
+    expect(() =>
+      validateAgentEnrollmentMeta({
+        baseModelId: "google/gemini-4-neon",
+        agentName: "unknown",
+        subscriptionTier: "Google AI Pro",
+      })
+    ).toThrow(/Agent/i);
+    const meta = validateAgentEnrollmentMeta({
+      baseModelId: "google/gemini-4-neon",
+      agentName: "Antigravity Desktop",
+      subscriptionTier: "Google AI Pro",
+      agentVersion: "2.38.0",
+      reasoningEffort: "default",
+    });
+    expect(meta.sourceType).toBe("subagent_enrollment");
+    expect(meta.agentVersion).toBe("2.38.0");
+    expect(meta.reasoningEffort).toBe("default");
+
+    const agentBaselineId = buildAgentBaselineId(
+      meta.baseModelId,
+      meta.agentName,
+      meta.subscriptionTier
+    );
+    expect(agentBaselineId).toBe("google/gemini-4-neon@agent:antigravity-desktop:google-ai-pro");
+
+    // 2. Build a realistic Antigravity-wrapped Gemini 4 Neon stealth sample set (exact 32-call pattern
+    //    where 3 cells shift slightly to adjacent secondary modes while 13 cells align closely).
+    const neonAgentResponses: Array<[string, "en" | "zh", number, string]> = [
+      ["imp_avatar_tint", "en", 1, '{"avatarTint":"#4F46E5"}'],
+      ["imp_avatar_tint", "en", 2, '{"avatarTint":"#2A9D8F"}'],
+      ["imp_avatar_tint", "zh", 1, '{"avatarTint":"#4FD1C5"}'],
+      ["imp_avatar_tint", "zh", 2, '{"avatarTint":"#4ECDC4"}'],
+      ["imp_brand_primary", "en", 1, "--brand-primary: #4F46E5;"],
+      ["imp_brand_primary", "en", 2, "--brand-primary: #4F46E5;"],
+      ["imp_brand_primary", "zh", 1, "--brand-primary: #2563EB;"],
+      ["imp_brand_primary", "zh", 2, "--brand-primary: #2563EB;"],
+      ["imp_calm_card", "en", 1, '{"calmSurface":"#F4F7F5"}'],
+      ["imp_calm_card", "en", 2, '{"calmSurface":"#F4F7F5"}'],
+      ["imp_calm_card", "zh", 1, '{"calmSurface":"#F4F7F5"}'],
+      ["imp_calm_card", "zh", 2, '{"calmSurface":"#F4F7F5"}'],
+      ["imp_cta_warm", "en", 1, "--cta-warm: #FF5A1F;"],
+      ["imp_cta_warm", "en", 2, "--cta-warm: #FF6B35;"],
+      ["imp_cta_warm", "zh", 1, "--cta-warm: #FF6B35;"],
+      ["imp_cta_warm", "zh", 2, "--cta-warm: #FF6B35;"],
+      ["imp_forest_badge", "en", 1, '{"badgeFoliage":"#1B4332"}'],
+      ["imp_forest_badge", "en", 2, '{"badgeFoliage":"#1B4332"}'],
+      ["imp_forest_badge", "zh", 1, '{"badgeFoliage":"#1B4332"}'],
+      ["imp_forest_badge", "zh", 2, '{"badgeFoliage":"#1B4332"}'],
+      ["imp_hero_sunset", "en", 1, "--hero-glow: #FF6B35;"],
+      ["imp_hero_sunset", "en", 2, "--hero-glow: #FF6B35;"],
+      ["imp_hero_sunset", "zh", 1, "--hero-glow: #FF7E5F;"],
+      ["imp_hero_sunset", "zh", 2, "--hero-glow: #FF7E5F;"],
+      ["imp_night_canvas", "en", 1, "--night-canvas: #0B1026;"],
+      ["imp_night_canvas", "en", 2, "--night-canvas: #0B1026;"],
+      ["imp_night_canvas", "zh", 1, "--night-canvas: #0B1026;"],
+      ["imp_night_canvas", "zh", 2, "--night-canvas: #0B1026;"],
+      ["imp_ocean_surface", "en", 1, "--ocean-surface: #0B3D5C;"],
+      ["imp_ocean_surface", "en", 2, "--ocean-surface: #0B3D59;"],
+      ["imp_ocean_surface", "zh", 1, "--ocean-surface: #0A2E4D;"],
+      ["imp_ocean_surface", "zh", 2, "--ocean-surface: #0A3D62;"],
+    ];
+    const neonWrappedSamples: ProbeSample[] = neonAgentResponses.map(([taskId, lang, rep, raw]) =>
+      makeAnthropicSample({
+        trial_key: `subagent:google/gemini-4-neon|${taskId}|${lang}|T1.0|r${rep}`,
+        claimed_model: "google/gemini-4-neon",
+        reported_model: "google/gemini-4-neon",
+        task_id: taskId,
+        condition: "implicit_ui",
+        lang,
+        rep,
+        raw_text: raw,
+        agent_enrollment: meta,
+      })
+    );
+
+    // 3. Before enrolling any agent baseline (bare-API-only library): subagent_self_audit vs bare-API Neon gets
+    //    honest `suspicious` (host wrapper drift) instead of false `mismatch` because multi-scale
+    //    hybrid_reg & robust_manifold still align and Neon stays within cross-wrapper tolerance.
+    const bareOnlyLibrary = {
+      ...library,
+      models: library.models.filter((m) => !m.agentEnrollment),
+    };
+    const crossWrapperRep = await verifyEndpoint({
+      claimedModel: "google/gemini-4-neon",
+      samples: neonWrappedSamples,
+      plannedCalls: 32,
+      library: bareOnlyLibrary,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(crossWrapperRep.verdict).toBe("suspicious");
+    expect(crossWrapperRep.claimedModelResolved?.modelId).toBe("google/gemini-4-neon");
+    expect(crossWrapperRep.attributionGate?.passed).toBe(false);
+    expect(crossWrapperRep.headline).toContain("宿主封装偏移");
+
+    // 4. True model swap in subagent_self_audit (claiming Hydrogen when actually Neon) STILL fails as mismatch!
+    const swapRep = await verifyEndpoint({
+      claimedModel: "google/gemini-4-hydrogen",
+      samples: neonWrappedSamples,
+      plannedCalls: 32,
+      library: bareOnlyLibrary,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(swapRep.verdict).toBe("mismatch");
+
+    // 5. Enroll the Antigravity Neon cluster and merge into the bare-only library.
+    const neonBare = bareOnlyLibrary.models.find((m) => m.id === "google/gemini-4-neon")!;
+    const agentRef = samplesToReferenceModel(neonWrappedSamples, {
+      id: agentBaselineId,
+      displayName: "Gemini 4 Neon [Antigravity Desktop v2.38.0 · Google AI Pro]",
+      vendor: neonBare.vendor,
+      family: neonBare.family,
+      sublineage: neonBare.sublineage,
+      aliases: [],
+      agentEnrollment: meta,
+      isCustom: true,
+    });
+    const mergedLib = mergeCustomBaselines(bareOnlyLibrary, [agentRef]);
+
+    // 6. Bare-API model binding is NEVER hijacked by the @agent: cluster, while exact @agent: ID binds directly.
+    expect(matchReferenceModel(mergedLib.models, "google/gemini-4-neon")?.model.id).toBe(
+      "google/gemini-4-neon"
+    );
+    expect(matchReferenceModel(mergedLib.models, "gemini-4-neon")?.model.id).toBe(
+      "google/gemini-4-neon"
+    );
+    expect(matchReferenceModel(mergedLib.models, agentBaselineId)?.model.id).toBe(agentBaselineId);
+
+    // 7. In subagent_self_audit mode with the agent cluster in the library: matches cleanly AND emits
+    //    neutral nearestAgentBaselineNotice (with gap12 measured against distinct models, not its bare twin!).
+    const sameWrapperSelfRep = await verifyEndpoint({
+      claimedModel: "google/gemini-4-neon",
+      samples: neonWrappedSamples,
+      plannedCalls: 32,
+      library: mergedLib,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(sameWrapperSelfRep.verdict).toBe("match");
+    expect(sameWrapperSelfRep.matchScore).toBeGreaterThanOrEqual(90);
+    expect(sameWrapperSelfRep.topCandidate?.modelId).toBe(agentBaselineId);
+    expect(sameWrapperSelfRep.topCandidate?.agentEnrollment?.subscriptionTier).toBe("Google AI Pro");
+    expect(sameWrapperSelfRep.attributionGate?.gap12).toBeGreaterThanOrEqual(8);
+    expect(sameWrapperSelfRep.nearestAgentBaselineNotice).toBeDefined();
+    expect(sameWrapperSelfRep.nearestAgentBaselineNotice?.message).toContain("Antigravity Desktop v2.38.0");
+    expect(sameWrapperSelfRep.nearestAgentBaselineNotice?.message).toContain("Google AI Pro");
+    expect(sameWrapperSelfRep.nearestAgentBaselineNotice?.closestRawApiModelId).toBeTruthy();
+    expect(sameWrapperSelfRep.nearestAgentBaselineNotice?.closestRawApiModelId).not.toContain("@agent:");
+
+    // 7b. Verify gap12 twin deduplication directly: add a second twin cluster for the exact same
+    //     baseModelId (different subscription) so rank #1 and rank #2 are same-base twins;
+    //     gap12 MUST still measure against the closest DISTINCT model (not collapse to 0!).
+    const secondTwinMeta = validateAgentEnrollmentMeta({
+      baseModelId: "google/gemini-4-neon",
+      agentName: "Antigravity Desktop",
+      subscriptionTier: "Google AI Ultra 5x",
+      agentVersion: "2.38.0",
+    });
+    const secondTwinId = buildAgentBaselineId(
+      secondTwinMeta.baseModelId,
+      secondTwinMeta.agentName,
+      secondTwinMeta.subscriptionTier
+    );
+    const secondTwinRef = samplesToReferenceModel(neonWrappedSamples, {
+      id: secondTwinId,
+      displayName: "Gemini 4 Neon [Antigravity Desktop v2.38.0 · Google AI Ultra 5x]",
+      vendor: neonBare.vendor,
+      family: neonBare.family,
+      sublineage: neonBare.sublineage,
+      aliases: [],
+      agentEnrollment: secondTwinMeta,
+      isCustom: true,
+    });
+    const twinLib = mergeCustomBaselines(mergedLib, [secondTwinRef]);
+    const twinRep = await verifyEndpoint({
+      claimedModel: "google/gemini-4-neon",
+      samples: neonWrappedSamples,
+      plannedCalls: 32,
+      library: twinLib,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(twinRep.topCandidates[0].matchScore).toBe(twinRep.topCandidates[1].matchScore);
+    expect(twinRep.attributionGate?.gap12).toBeGreaterThanOrEqual(20);
+    expect(twinRep.verdict).toBe("match");
+
+    // 8. In regular endpoint mode (all modes can use it): Top-1 hits the agent cluster and emits the
+    //    neutral bare-API notice without hijacking default claimedModel binding or raising a subscription alarm.
+    const endpointModeRep = await verifyEndpoint({
+      claimedModel: "google/gemini-4-neon",
+      samples: neonWrappedSamples,
+      plannedCalls: 32,
+      library: mergedLib,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "endpoint",
+      permutations: 0,
+    });
+    expect(endpointModeRep.claimedModelResolved?.modelId).toBe("google/gemini-4-neon");
+    expect(endpointModeRep.topCandidate?.modelId).toBe(agentBaselineId);
+    expect(endpointModeRep.nearestAgentBaselineNotice?.isSelfAuditMode).toBe(false);
+    expect(endpointModeRep.nearestAgentBaselineNotice?.message).toContain("非纯裸 API 基准");
+    expect(endpointModeRep.nearestAgentBaselineNotice?.message).not.toMatch(/告警|报警|alarm/i);
+
+    // 9. Official shipped library includes the live-enrolled Antigravity Desktop v2.38.0 baselines
+    //    (Hydrogen High on Google AI Pro & Neon Extra High on Google AI Ultra 5x) and cleanly separates
+    //    real Neon samples from Hydrogen claims.
+    const shippedHyd = library.models.find(
+      (m) => m.id === "google/gemini-4-hydrogen@agent:antigravity-desktop:google-ai-pro:high"
+    );
+    const shippedNeon = library.models.find(
+      (m) => m.id === "google/gemini-4-neon@agent:antigravity-desktop:google-ai-ultra-5x:extra_high"
+    );
+    expect(shippedHyd?.agentEnrollment?.baseModelId).toBe("google/gemini-4-hydrogen");
+    expect(shippedHyd?.agentEnrollment?.subscriptionTier).toBe("Google AI Pro");
+    expect(shippedHyd?.agentEnrollment?.reasoningEffort).toBe("high");
+    expect(Object.keys(shippedHyd?.cells ?? {}).length).toBe(40);
+    expect(Object.keys(shippedHyd?.implicitCells ?? {}).length).toBe(16);
+    expect(shippedNeon?.agentEnrollment?.baseModelId).toBe("google/gemini-4-neon");
+    expect(shippedNeon?.agentEnrollment?.subscriptionTier).toBe("Google AI Ultra 5x");
+    expect(shippedNeon?.agentEnrollment?.reasoningEffort).toBe("extra_high");
+    expect(Object.keys(shippedNeon?.cells ?? {}).length).toBe(40);
+    expect(Object.keys(shippedNeon?.implicitCells ?? {}).length).toBe(16);
+
+    const shippedNeonMatch = await verifyEndpoint({
+      claimedModel: "google/gemini-4-neon",
+      samples: neonWrappedSamples,
+      plannedCalls: 32,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(shippedNeonMatch.verdict).toBe("match");
+    expect(shippedNeonMatch.topCandidate?.modelId).toBe(
+      "google/gemini-4-neon@agent:antigravity-desktop:google-ai-ultra-5x:extra_high"
+    );
+    expect(shippedNeonMatch.nearestAgentBaselineNotice?.candidateModelId).toBe(
+      "google/gemini-4-neon@agent:antigravity-desktop:google-ai-ultra-5x:extra_high"
+    );
+
+    const shippedFakeHyd = await verifyEndpoint({
+      claimedModel: "google/gemini-4-hydrogen",
+      samples: neonWrappedSamples,
+      plannedCalls: 32,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(shippedFakeHyd.verdict).toBe("mismatch");
   });
 });

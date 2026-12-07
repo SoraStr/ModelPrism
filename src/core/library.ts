@@ -1,7 +1,8 @@
 import { isValidParsedColorResponse, parseColorResponse } from "./parser.js";
 import { rgbToHex } from "./metrics.js";
-import { matchReferenceModel } from "./modelBinding.js";
+import { matchReferenceModel, validateAgentEnrollmentMeta } from "./modelBinding.js";
 import type {
+  AgentEnrollmentMeta,
   DemoScenariosData,
   ProbeSample,
   ReferenceCell,
@@ -91,6 +92,7 @@ export function samplesToReferenceModel(
     sublineage?: string;
     aliases?: string[];
     isCustom?: boolean;
+    agentEnrollment?: Partial<AgentEnrollmentMeta>;
   }
 ): ReferenceModel {
   const cellsByKey = new Map<string, ProbeSample[]>();
@@ -193,7 +195,11 @@ export function samplesToReferenceModel(
     swatches.push(hx);
   }
 
-  const vendor = meta.vendor ?? (meta.id.includes("/") ? meta.id.split("/")[0] : "custom");
+  const validatedAgentMeta = meta.agentEnrollment
+    ? validateAgentEnrollmentMeta(meta.agentEnrollment)
+    : undefined;
+  const vendorBase = validatedAgentMeta?.baseModelId ?? meta.id;
+  const vendor = meta.vendor ?? (vendorBase.includes("/") ? vendorBase.split("/")[0] : "custom");
   const model: ReferenceModel = {
     id: meta.id,
     displayName: meta.displayName ?? meta.id,
@@ -202,10 +208,11 @@ export function samplesToReferenceModel(
     family: meta.family ?? vendor,
     sublineage: meta.sublineage ?? meta.id,
     isSingleton: false,
-    sources: ["custom"],
+    sources: validatedAgentMeta ? ["subagent_enrollment"] : ["custom"],
     signatureSwatches: swatches,
     cellCount: Object.keys(primaryCellsForMeta).length,
     cells,
+    ...(validatedAgentMeta ? { agentEnrollment: validatedAgentMeta } : {}),
     isCustom: meta.isCustom ?? true,
   };
   if (Object.keys(implicitCells).length > 0) {
@@ -264,6 +271,21 @@ export function mergeCustomBaselines(
       if (!nextModel.cotImplicitCells && prev.cotImplicitCells) {
         nextModel = { ...nextModel, cotImplicitCells: prev.cotImplicitCells };
       }
+      if (!nextModel.agentEnrollment && prev.agentEnrollment) {
+        nextModel = { ...nextModel, agentEnrollment: prev.agentEnrollment };
+      }
+      const mergedAliases = Array.from(
+        new Set([...(prev.aliases ?? []), ...(nextModel.aliases ?? [])])
+      );
+      nextModel = {
+        ...nextModel,
+        aliases: mergedAliases,
+        family:
+          nextModel.family && nextModel.family !== "custom" && nextModel.family !== nextModel.vendor
+            ? nextModel.family
+            : prev.family || nextModel.family,
+        isSingleton: prev.isSingleton,
+      };
     }
     byId.set(key, nextModel);
   }

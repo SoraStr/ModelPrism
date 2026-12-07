@@ -98,9 +98,9 @@ function SignatureRow(props: {
     <div className="sig-row">
       <span className="sig-k">{props.label}</span>
       <span className="sig" aria-hidden="true">
-        {props.swatches.map((hx) => (
+        {props.swatches.map((hx, idx) => (
           <i
-            key={hx}
+            key={`${hx}-${idx}`}
             style={{ backgroundColor: safeCssHex(hx) }}
             data-hex={hx}
             data-tip={props.tipText}
@@ -231,12 +231,25 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           </div>
         )}
 
-        {payload.report.rareColorEvidence && payload.report.rareColorEvidence.hits.length > 0 && (
+        {((payload.report.rareColorEvidence && payload.report.rareColorEvidence.hits.length > 0) ||
+          payload.report.nearestAgentBaselineNotice) && (
           <ul className="anomaly-list" style={{ marginTop: 0, marginBottom: 12 }}>
-            <RareColorEvidenceItem
-              evidence={payload.report.rareColorEvidence}
-              locale={locale}
-            />
+            {payload.report.nearestAgentBaselineNotice && (
+              <li key="nearest-agent-baseline">
+                <span>
+                  <strong>
+                    {locale === "zh-CN" ? "最近邻命中子代理封装基准" : "Nearest Agent-Wrapped Baseline"}
+                  </strong>{" "}
+                  {payload.report.nearestAgentBaselineNotice.message}
+                </span>
+              </li>
+            )}
+            {payload.report.rareColorEvidence && payload.report.rareColorEvidence.hits.length > 0 && (
+              <RareColorEvidenceItem
+                evidence={payload.report.rareColorEvidence}
+                locale={locale}
+              />
+            )}
           </ul>
         )}
 
@@ -311,10 +324,17 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           </div>
         </div>
 
-        {activePayload ? (
+        {activePayload && (
           <p className="easy-model-desc">{activePayload.report.summary}</p>
-        ) : (
-          cmp.error && <p className="field-err">{cmp.error}</p>
+        )}
+        {cmp.error && (
+          <p className="field-err">
+            {activePayload
+              ? locale === "zh-CN"
+                ? `补充轮次失败：${cmp.error}`
+                : `Follow-up round failed: ${cmp.error}`
+              : cmp.error}
+          </p>
         )}
 
         <div className="easy-model-actions">
@@ -369,12 +389,16 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   const siteTone: Tone = useMemo(() => {
     if (modelOutcomes.length === 0) return "info";
     if (mismatchCount > 0) return "bad";
-    if (failedCount > 0 || modelOutcomes.some((m) => statusTone(m.status) === "warn")) {
+    if (
+      failedCount > 0 ||
+      (insufficientCount > 0 && completedModels.length > 0) ||
+      modelOutcomes.some((m) => statusTone(m.status) === "warn")
+    ) {
       return "warn";
     }
     if (completedModels.length === 0) return "info";
     return "ok";
-  }, [modelOutcomes, completedModels.length, mismatchCount, failedCount]);
+  }, [modelOutcomes, completedModels.length, mismatchCount, failedCount, insufficientCount]);
 
   const siteVerdict = useMemo(() => {
     const n = modelOutcomes.length;
@@ -445,6 +469,19 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
       };
     }
     if (siteTone === "warn") {
+      if (warn === 0 && insufficientCount > 0) {
+        return {
+          badge: locale === "zh-CN" ? "部分模型样本不足" : "Some models had insufficient samples",
+          lede:
+            locale === "zh-CN"
+              ? `共检测 ${n} 个模型：${completedModels.length} 个与参考样本一致，另有 ${insufficientCount} 个有效采样不足未能核验。`
+              : `Checked ${n} model(s): ${completedModels.length} matched their references, and ${insufficientCount} had insufficient samples to verify.`,
+          note:
+            locale === "zh-CN"
+              ? "请检查采样不足模型的接口稳定性、限流或参考基线覆盖后重试。"
+              : "Check endpoint stability, rate limits, or baseline coverage for the insufficient model(s) and retry.",
+        };
+      }
       return {
         badge: locale === "zh-CN" ? "存在迹象或盲测" : "Signals or blind check",
         lede:
@@ -507,7 +544,10 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
       .filter((id) => !doneById.has(id) && progressText.includes(id))
       .sort((a, b) => b.length - a.length);
     const runningId = inText[0] ?? null;
-    const doneCalls = modelOutcomes.reduce((sum, m) => sum + m.plan.estimatedCalls, 0);
+    const doneCalls = modelOutcomes.reduce(
+      (sum, m) => sum + (plannedCallsById?.[m.requestModelId] ?? m.plan.estimatedCalls),
+      0
+    );
     const activeTotal = runningId ? (plannedCallsById?.[runningId] ?? 0) : 0;
     const activeCurrent = Math.max(
       0,

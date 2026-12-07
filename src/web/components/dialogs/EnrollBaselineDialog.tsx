@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { rowsToExtraHeaders, type CustomHeaderRow } from "../../../core/customHeaders.js";
 import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../../core/i18n.js";
 import type {
@@ -70,6 +70,12 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
   const abortRef = useRef<AbortController | null>(null);
   const runSeqRef = useRef(0);
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const inflight = running
     ? Math.min(concurrency, Math.max(0, Math.min(120, total) - samples.length))
     : 0;
@@ -121,16 +127,24 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
         },
         {
           onStart: (d) => {
+            if (runSeqRef.current !== seq) return;
             if (typeof d.total === "number" && d.total > 0) setTotal(d.total);
           },
-          onSample: (d) => setSamples((prev) => [...prev, d.sample]),
+          onSample: (d) => {
+            if (runSeqRef.current !== seq) return;
+            setSamples((prev) => [...prev, d.sample]);
+          },
           onResult: (res) => {
+            if (runSeqRef.current !== seq) return;
             onAnnounce(strings.results.savedBaselineDone);
             onSaved(res.savedModel);
             setRunning(false);
             onClose();
           },
-          onError: (msg) => setError(msg),
+          onError: (msg) => {
+            if (runSeqRef.current !== seq) return;
+            setError(msg);
+          },
         },
         controller.signal
       );

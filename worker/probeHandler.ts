@@ -92,6 +92,43 @@ interface RateBucket {
   resetAt: number;
 }
 
+export function parseIpv6Groups(rawHost: string): number[] | null {
+  const clean = rawHost.trim().replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (!clean || !clean.includes(":")) return null;
+
+  let work = clean;
+  // Convert embedded trailing dotted-quad IPv4 (e.g. ::ffff:127.0.0.1, ::127.0.0.1) to two 16-bit hex groups
+  const lastColon = work.lastIndexOf(":");
+  const tail = work.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(tail);
+    if (!m) return null;
+    const oct = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    if (!oct.every((n) => n >= 0 && n <= 255)) return null;
+    const hi = ((oct[0] << 8) | oct[1]).toString(16);
+    const lo = ((oct[2] << 8) | oct[3]).toString(16);
+    work = `${work.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const halves = work.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  if (left.some((s) => !/^[0-9a-f]{1,4}$/.test(s))) return null;
+  if (right.some((s) => !/^[0-9a-f]{1,4}$/.test(s))) return null;
+
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+
+  const groups: number[] = [];
+  for (const s of left) groups.push(parseInt(s, 16));
+  if (halves.length === 2) {
+    for (let i = 0; i < missing; i++) groups.push(0);
+  }
+  for (const s of right) groups.push(parseInt(s, 16));
+  return groups.length === 8 ? groups : null;
+}
+
 export function normalizeRateLimitKey(rawIp: string): string {
   const trimmed = rawIp.trim().replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
   if (!trimmed) return "local-client";
@@ -104,21 +141,9 @@ export function normalizeRateLimitKey(rawIp: string): string {
     return trimmed;
   }
   // Bucket IPv6 addresses by /64 prefix so rotating interface IDs within a single /64 share one quota
-  const halves = trimmed.split("::");
-  if (halves.length > 2) return trimmed;
-  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
-  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
-  const missing = 8 - (left.length + right.length);
-  if (missing < 0) return trimmed;
-  const full = [
-    ...left,
-    ...Array.from({ length: halves.length === 2 ? missing : 0 }, () => "0"),
-    ...right,
-  ];
-  if (full.length !== 8 || !full.every((h) => /^[0-9a-f]{1,4}$/.test(h))) {
-    return trimmed;
-  }
-  return `${full.slice(0, 4).map((h) => parseInt(h, 16).toString(16)).join(":")}::/64`;
+  const groups = parseIpv6Groups(trimmed);
+  if (!groups) return trimmed;
+  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(":")}::/64`;
 }
 
 const fallbackBuckets = new Map<string, RateBucket>();
@@ -311,23 +336,38 @@ export function assertPublicOutboundUrl(
     return parsed;
   }
 
-  // IPv6 literal checks
+  // IPv6 literal checks: parse all 8 16-bit groups and allow ONLY public Global Unicast (2000::/3)
+  // minus reserved/documentation/tunneling ranges (Teredo, 6to4, ORCHID, benchmarking, doc).
+  // Automatically blocks ::/96 (IPv4-compatible), ::ffff:0:0:0/96 (SIIT), 64:ff9b:: (NAT64),
+  // 100::/64 (discard), fc00::/7 (ULA), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8.
   if (host.includes(":")) {
-    const isIpv6Loopback = host === "::1" || /^(?:0+:){7}0*1$/i.test(host);
+    const groups = parseIpv6Groups(host);
+    if (!groups) {
+      throw new Error("Invalid or malformed IPv6 endpoint address");
+    }
+    const isIpv6Loopback =
+      groups[0] === 0 &&
+      groups[1] === 0 &&
+      groups[2] === 0 &&
+      groups[3] === 0 &&
+      groups[4] === 0 &&
+      groups[5] === 0 &&
+      groups[6] === 0 &&
+      groups[7] === 1;
     if (isIpv6Loopback && options.allowLoopbackForTest) {
       return parsed;
     }
-    const isBlockedIpv6 =
-      isIpv6Loopback ||
-      host === "::" ||
-      /^(?:0+:){7}0*$/i.test(host) ||
-      /^fe[89ab][0-9a-f]:/i.test(host) ||
-      /^f[cd][0-9a-f]{2}:/i.test(host) ||
-      /^ff[0-9a-f]{2}:/i.test(host) ||
-      /^(?:0*64:0*ff9b:(?:0*1:|0*:|:))/i.test(host) ||
-      /^2001:db8:/i.test(host) ||
-      /^2002:/i.test(host);
-    if (isBlockedIpv6) {
+
+    const isGlobalUnicast = (groups[0] & 0xe000) === 0x2000;
+    const isReservedGlobalUnicast =
+      (groups[0] === 0x2001 && groups[1] === 0x0000) || // Teredo (2001::/32)
+      (groups[0] === 0x2001 && groups[1] === 0x0002 && groups[2] === 0x0000) || // Benchmarking (2001:2::/48)
+      (groups[0] === 0x2001 && (groups[1] & 0xfff0) === 0x0010) || // ORCHID (2001:10::/28)
+      (groups[0] === 0x2001 && (groups[1] & 0xfff0) === 0x0020) || // ORCHIDv2 (2001:20::/28)
+      (groups[0] === 0x2001 && groups[1] === 0x0db8) || // Documentation (2001:db8::/32)
+      groups[0] === 0x2002; // 6to4 (2002::/16)
+
+    if (!isGlobalUnicast || isReservedGlobalUnicast) {
       throw new Error(
         "Private, loopback, or reserved IPv6 addresses cannot be reached via public Edge Relay. Switch transport to Browser Direct for local endpoints."
       );
@@ -721,37 +761,83 @@ export async function handleWorkerApiRequest(
 ): Promise<Response> {
   const reqUrl = new URL(request.url);
   const pathname = reqUrl.pathname;
-
-  // Reject cross-site and untrusted subdomain requests early via Fetch Metadata
-  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase() ?? "";
-  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
-    return jsonResponse(403, { error: "Cross-site API requests are forbidden" });
-  }
-
-  if (pathname === "/api/health" && request.method === "GET") {
-    return jsonResponse(200, {
-      ok: true,
-      stateless: true,
-      edgeRateLimiter: Boolean(env.PROBE_RATE_LIMITER),
-      mode: "stateless-edge-relay",
-      version: "1.0.0",
-    });
-  }
-
-  if (pathname !== "/api/probe" && pathname !== "/api/models") {
-    return jsonResponse(404, { error: `Unknown API route: ${request.method} ${pathname}` });
-  }
-
-  if (request.method !== "POST") {
-    return jsonResponse(405, { error: "Method not allowed; expected POST" }, { Allow: "POST" });
-  }
-
-  // Strict Same-Origin verification on POST /api/probe and POST /api/models
-  const originHeader = request.headers.get("origin") ?? "";
+  const originHeader = request.headers.get("origin")?.trim() ?? "";
   const extraOrigins = (env.ALLOWED_ORIGINS ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const isTrustedExtraOrigin =
+    extraOrigins.length > 0 &&
+    Boolean(originHeader) &&
+    extraOrigins.some((allowed) => isTrustedSameOrigin(originHeader, allowed));
+
+  const attachCorsIfTrustedExtra = (resp: Response): Response => {
+    if (!isTrustedExtraOrigin || !originHeader) return resp;
+    const headers = new Headers(resp.headers);
+    headers.set("Access-Control-Allow-Origin", originHeader);
+    headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+    return new Response(resp.body, {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers,
+    });
+  };
+
+  // Handle CORS preflight exclusively for explicitly configured ALLOWED_ORIGINS
+  if (request.method === "OPTIONS" && (pathname === "/api/probe" || pathname === "/api/models")) {
+    if (!isTrustedExtraOrigin) {
+      return jsonResponse(403, { error: "Forbidden cross-origin preflight request" });
+    }
+    return new Response(null, {
+      status: 204,
+      headers: {
+        ...API_SECURITY_HEADERS,
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Access-Control-Allow-Origin": originHeader,
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Max-Age": "600",
+      },
+    });
+  }
+
+  // Reject cross-site and untrusted subdomain requests early via Fetch Metadata
+  // (permit explicitly allowlisted ALLOWED_ORIGINS preview domains)
+  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase() ?? "";
+  if (
+    secFetchSite &&
+    secFetchSite !== "same-origin" &&
+    secFetchSite !== "none" &&
+    !isTrustedExtraOrigin
+  ) {
+    return jsonResponse(403, { error: "Cross-site API requests are forbidden" });
+  }
+
+  if (pathname === "/api/health" && request.method === "GET") {
+    return attachCorsIfTrustedExtra(
+      jsonResponse(200, {
+        ok: true,
+        stateless: true,
+        edgeRateLimiter: Boolean(env.PROBE_RATE_LIMITER),
+        mode: "stateless-edge-relay",
+        version: "1.0.0",
+      })
+    );
+  }
+
+  if (pathname !== "/api/probe" && pathname !== "/api/models") {
+    return attachCorsIfTrustedExtra(
+      jsonResponse(404, { error: `Unknown API route: ${request.method} ${pathname}` })
+    );
+  }
+
+  if (request.method !== "POST") {
+    return attachCorsIfTrustedExtra(
+      jsonResponse(405, { error: "Method not allowed; expected POST" }, { Allow: "POST" })
+    );
+  }
+
+  // Strict Same-Origin verification on POST /api/probe and POST /api/models
   if (!isTrustedSameOrigin(originHeader, request.url, extraOrigins)) {
     return jsonResponse(403, { error: `Forbidden Origin; ${pathname} only accepts same-origin WebUI requests` });
   }
@@ -806,7 +892,7 @@ export async function handleWorkerApiRequest(
     const headerRes = collectForwardHeaders(payload.headers, false);
     if (!headerRes.ok) return headerRes.response;
 
-    return executeGuardedRelayFetch({
+    const modelsResp = await executeGuardedRelayFetch({
       rawTargetUrl,
       initialMethod: "GET",
       forwardHeaders: headerRes.headers,
@@ -815,6 +901,7 @@ export async function handleWorkerApiRequest(
       options,
       validateUrl: assertModelsEndpointPath,
     });
+    return attachCorsIfTrustedExtra(modelsResp);
   }
 
   const reqParsed = await readRelayJsonObject(
@@ -822,32 +909,40 @@ export async function handleWorkerApiRequest(
     MAX_PROBE_REQUEST_BYTES,
     "Probe request payload"
   );
-  if (!reqParsed.ok) return reqParsed.response;
+  if (!reqParsed.ok) return attachCorsIfTrustedExtra(reqParsed.response);
   const payload = reqParsed.obj as Partial<ProbeRelayRequestPayload>;
 
   const rawTargetUrl = typeof payload.url === "string" ? payload.url.trim() : "";
   const rawBody = typeof payload.body === "string" ? payload.body : "";
   if (!rawTargetUrl || !rawBody) {
-    return jsonResponse(400, { error: "Missing required `url` or `body` string" });
+    return attachCorsIfTrustedExtra(
+      jsonResponse(400, { error: "Missing required `url` or `body` string" })
+    );
   }
   if (rawBody.length > 32 * 1024) {
-    return jsonResponse(413, { error: "Forwarded LLM prompt payload exceeds 32 KiB limit" });
+    return attachCorsIfTrustedExtra(
+      jsonResponse(413, { error: "Forwarded LLM prompt payload exceeds 32 KiB limit" })
+    );
   }
 
   // Ensure forwarded body is a valid JSON object (prevents abusing relay for non-LLM payloads)
   try {
     const parsedForwardBody = JSON.parse(rawBody) as unknown;
     if (!parsedForwardBody || typeof parsedForwardBody !== "object" || Array.isArray(parsedForwardBody)) {
-      return jsonResponse(400, { error: "Forwarded `body` must be a JSON object" });
+      return attachCorsIfTrustedExtra(
+        jsonResponse(400, { error: "Forwarded `body` must be a JSON object" })
+      );
     }
   } catch {
-    return jsonResponse(400, { error: "Forwarded `body` must be valid JSON" });
+    return attachCorsIfTrustedExtra(
+      jsonResponse(400, { error: "Forwarded `body` must be valid JSON" })
+    );
   }
 
   const headerRes = collectForwardHeaders(payload.headers, true);
-  if (!headerRes.ok) return headerRes.response;
+  if (!headerRes.ok) return attachCorsIfTrustedExtra(headerRes.response);
 
-  return executeGuardedRelayFetch({
+  const probeResp = await executeGuardedRelayFetch({
     rawTargetUrl,
     initialMethod: "POST",
     initialBody: rawBody,
@@ -856,4 +951,5 @@ export async function handleWorkerApiRequest(
     timeoutMs: UPSTREAM_TIMEOUT_MS,
     options,
   });
+  return attachCorsIfTrustedExtra(probeResp);
 }

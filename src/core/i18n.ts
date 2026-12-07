@@ -1,12 +1,16 @@
 import type {
+  AgentEnrollmentMeta,
   ApiProtocol,
   AttributionGateResult,
   AttributionMode,
+  CandidateMatch,
   CompareMode,
   CompareSamplingStats,
   CompareVerdictLevel,
   Locale,
+  NearestAgentBaselineNotice,
   NormalizedProtocol,
+  ScoringMode,
   Stage2Recommendation,
   VerdictLevel,
 } from "./types.js";
@@ -51,6 +55,7 @@ export interface I18nDictionary {
     matchWithSurfaceDrift: (claimed: string, score: number) => string;
     suspicious: (claimed: string, top: string) => string;
     suspiciousLowNeighbors: (claimed: string) => string;
+    suspiciousSubagentWrapperDrift: (claimed: string) => string;
     sameModelVariant: (claimed: string, top: string) => string;
     mismatchSwap: (claimed: string, top: string) => string;
     mismatchDowngrade: (claimed: string, top: string) => string;
@@ -71,6 +76,17 @@ export interface I18nDictionary {
     matchWithSurfaceDrift: (claimed: string, energy: number, tau: number, hexJsd: number) => string;
     suspicious: (claimed: string, energy: number, tau: number, top: string, recommendStage2: boolean, stage2Plan?: Stage2Recommendation) => string;
     suspiciousLowNeighbors: (claimed: string, energy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult, stage2Plan?: Stage2Recommendation) => string;
+    suspiciousSubagentWrapperDrift: (
+      claimed: string,
+      energy: number,
+      tau: number,
+      hybridReg: number,
+      tauHybridReg: number,
+      manifold: number,
+      tauManifold: number,
+      topId: string,
+      claimedIsTop1: boolean
+    ) => string;
     suspiciousTightUnlisted: (claimed: string, energy: number, tau: number, cutoff: number, excessDispersion: number, recommendStage2: boolean, stage2Plan?: Stage2Recommendation) => string;
     sameModelVariant: (claimed: string, top: string, claimedDist: number, tau: number, topEnergy: number, recommendStage2: boolean, unlistedClaimed?: boolean, stage2Plan?: Stage2Recommendation) => string;
     mismatchSwap: (claimed: string, top: string, topScore: number, claimedEnergy: number, topEnergy: number, recommendStage2?: boolean, stage2Plan?: Stage2Recommendation) => string;
@@ -207,6 +223,8 @@ const EN_US: I18nDictionary = {
     suspicious: (claimed) => `Borderline match for ${claimed}`,
     suspiciousLowNeighbors: (claimed) =>
       `Borderline match for ${claimed} — No close model in library / gateway uses mixed routing`,
+    suspiciousSubagentWrapperDrift: (claimed) =>
+      `Aligned with ${claimed} under host wrapper shift (borderline vs bare-API baseline)`,
     sameModelVariant: (_claimed, top) => `Same model (suspected variant): closer to ${top}`,
     mismatchSwap: (claimed, top) => `Likely swapped to ${top} (declared ${claimed})`,
     mismatchDowngrade: (claimed, top) => `Likely substituted with same-family ${top} (declared ${claimed})`,
@@ -250,6 +268,18 @@ const EN_US: I18nDictionary = {
       `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}); closest match is ${top}.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
     suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate, stage2Plan) =>
       `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
+    suspiciousSubagentWrapperDrift: (
+      claimed,
+      energy,
+      tau,
+      hybridReg,
+      tauHybridReg,
+      manifold,
+      tauManifold,
+      topId,
+      claimedIsTop1
+    ) =>
+      `Single-scale distance to bare-API ${claimed} (${energy.toFixed(4)} > τ ${tau.toFixed(4)}) is slightly elevated by host Agent system-prompt wrapping, while cross-wrapper multi-scale metrics remain aligned (hybrid_reg ${hybridReg.toFixed(4)} vs ${tauHybridReg.toFixed(4)}, manifold ${manifold.toFixed(4)} vs ${tauManifold.toFixed(4)})${claimedIsTop1 ? ` and ${topId} ranks #1` : " with no other library model passing attribution"}. This does not prove model substitution; enroll a same-agent baseline or run same-harness A/B comparison to verify cleanly.`,
     suspiciousTightUnlisted: (claimed, energy, tau, cutoff, disp, recS2, stage2Plan) =>
       `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}). All Top-10 matches scored below ${cutoff} while answers stayed consistent (Δ=${disp.toFixed(3)}).${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
     sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted, stage2Plan) =>
@@ -476,6 +506,8 @@ const ZH_CN: I18nDictionary = {
     suspicious: (claimed) => `与 ${claimed} 差异临界`,
     suspiciousLowNeighbors: (claimed) =>
       `与 ${claimed} 差异临界，指纹库无相近模型/该网关采用混合路由`,
+    suspiciousSubagentWrapperDrift: (claimed) =>
+      `核心特征贴合 ${claimed}，存在宿主封装偏移（对照裸 API 临界）`,
     sameModelVariant: (_claimed, top) => `同模型（疑似变体）：更接近 ${top}`,
     mismatchSwap: (claimed, top) => `声明 ${claimed}，实测更接近 ${top}`,
     mismatchDowngrade: (claimed, top) => `声明 ${claimed}，实测更接近同家族模型 ${top}`,
@@ -519,6 +551,18 @@ const ZH_CN: I18nDictionary = {
       `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），目前最接近 ${top}。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
     suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate, stage2Plan) =>
       `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），且${formatLowNeighborReason("zh-CN", gate)}。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
+    suspiciousSubagentWrapperDrift: (
+      claimed,
+      energy,
+      tau,
+      hybridReg,
+      tauHybridReg,
+      manifold,
+      tauManifold,
+      topId,
+      claimedIsTop1
+    ) =>
+      `对照裸 API 基线 ${claimed} 时，单尺度无偏距离（${energy.toFixed(4)} > τ ${tau.toFixed(4)}）受宿主系统提示词封装偏移略超阈值，但抗封装多尺度指标仍贴合（hybrid_reg ${hybridReg.toFixed(4)} vs ${tauHybridReg.toFixed(4)}，流形 ${manifold.toFixed(4)} vs ${tauManifold.toFixed(4)}）${claimedIsTop1 ? `且 ${topId} 仍居全库第 1` : "且库内无其他模型通过高置信归因门限"}，不构成换芯证据；建议在当前 Agent 下录入同封装基准或运行同宿主 A/B 对照确认。`,
     suspiciousTightUnlisted: (claimed, energy, tau, cutoff, disp, recS2, stage2Plan) =>
       `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}）。模型库前 10 名均低于 ${cutoff} 分，但回答稳定收敛（Δ=${disp.toFixed(3)}）。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
     sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted, stage2Plan) =>
@@ -889,6 +933,67 @@ export function getLowNeighborNotice(
   return locale === "zh-CN"
     ? `Top-${shownN} 最近邻均低于 ${cutoff} 分：${LOW_NEIGHBOR_COPY_ZH}。`
     : `All Top-${shownN} nearest neighbors < ${cutoff}: ${LOW_NEIGHBOR_COPY_EN}.`;
+}
+
+/** Format compact metadata summary for a subagent-enrolled baseline cluster. */
+export function formatAgentEnrollmentBadge(
+  meta: AgentEnrollmentMeta,
+  locale: Locale = "zh-CN"
+): string {
+  const agentPart = meta.agentVersion ? `${meta.agentName} v${meta.agentVersion}` : meta.agentName;
+  const parts = [agentPart, meta.subscriptionTier];
+  if (meta.reasoningEffort) {
+    parts.push(
+      locale === "zh-CN" ? `思考:${meta.reasoningEffort}` : `effort:${meta.reasoningEffort}`
+    );
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * Build a neutral informational notice whenever the Top-1 nearest neighbor is a
+ * subagent-enrolled wrapper cluster. Subscription tier is stated matter-of-factly
+ * as provenance context (never raised as an alarm).
+ */
+export function buildNearestAgentBaselineNotice(
+  candidates: readonly Pick<CandidateMatch, "modelId" | "matchScore" | "agentEnrollment">[],
+  locale: Locale = "zh-CN",
+  options: { scoringMode?: ScoringMode } = {}
+): NearestAgentBaselineNotice | null {
+  const top = candidates[0];
+  if (!top?.agentEnrollment) return null;
+
+  const e = top.agentEnrollment;
+  const isSelfAuditMode = options.scoringMode === "subagent_self_audit";
+  const closestRaw = candidates.find((c) => !c.agentEnrollment) ?? null;
+  const agentLabel = e.agentVersion ? `${e.agentName} v${e.agentVersion}` : e.agentName;
+  const enrolledDate = (e.enrolledAt || "").slice(0, 10) || "unknown";
+  const effortZh = e.reasoningEffort ? ` ｜ 思考档位：${e.reasoningEffort}` : "";
+  const effortEn = e.reasoningEffort ? ` | Reasoning: ${e.reasoningEffort}` : "";
+  const rawRefZh = closestRaw
+    ? `（最近邻纯裸 API 参考：${closestRaw.modelId}，${closestRaw.matchScore}/100）`
+    : "";
+  const rawRefEn = closestRaw
+    ? ` (closest bare-API reference: ${closestRaw.modelId}, ${closestRaw.matchScore}/100)`
+    : "";
+
+  const message =
+    locale === "zh-CN"
+      ? isSelfAuditMode
+        ? `提示：最近邻命中子代理封装样本簇（模型：${e.baseModelId} ｜ Agent：${agentLabel} ｜ 订阅：${e.subscriptionTier}${effortZh}，采集于 ${enrolledDate}），可作为 Agent 封装环境参考${rawRefZh}。`
+        : `提示：最近邻命中子代理封装样本簇（模型：${e.baseModelId} ｜ Agent：${agentLabel} ｜ 订阅：${e.subscriptionTier}${effortZh}，采集于 ${enrolledDate}）。该基准包含宿主机 Agent 系统提示词封装，非纯裸 API 基准${rawRefZh}。`
+      : isSelfAuditMode
+        ? `Note: Nearest neighbor matched a subagent-enrolled wrapper cluster (Model: ${e.baseModelId} | Agent: ${agentLabel} | Subscription: ${e.subscriptionTier}${effortEn}, enrolled ${enrolledDate}), serving as a wrapped-Agent reference${rawRefEn}.`
+        : `Note: Nearest neighbor matched a subagent-enrolled wrapper cluster (Model: ${e.baseModelId} | Agent: ${agentLabel} | Subscription: ${e.subscriptionTier}${effortEn}, enrolled ${enrolledDate}). This cluster reflects host Agent system-prompt wrapping rather than a bare API call${rawRefEn}.`;
+
+  return {
+    candidateModelId: top.modelId,
+    enrollment: e,
+    closestRawApiModelId: closestRaw?.modelId ?? null,
+    closestRawApiMatchScore: closestRaw?.matchScore ?? null,
+    isSelfAuditMode,
+    message,
+  };
 }
 
 export const SELECTABLE_PROTOCOLS: readonly ApiProtocol[] = [

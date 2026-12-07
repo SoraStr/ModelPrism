@@ -56,8 +56,10 @@ export function buildModelsCandidateUrls(rawBaseUrl: string): string[] {
 
   const buildUrl = (targetPath: string): string => {
     const copy = new URL(parsed.toString());
+    copy.username = "";
+    copy.password = "";
     copy.pathname = targetPath;
-    copy.search = "";
+    copy.search = parsed.search;
     copy.hash = "";
     return copy.toString();
   };
@@ -230,6 +232,44 @@ export interface DiscoverModelsOptions {
   signal?: AbortSignal;
 }
 
+const MAX_MODELS_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MODELS_FETCH_TIMEOUT_MS = 15_000;
+
+async function readTextBounded(resp: Response, maxBytes: number): Promise<string> {
+  if (!resp.body) {
+    const text = await resp.text();
+    if (text.length > maxBytes) {
+      throw new Error(`Upstream /models response exceeded ${maxBytes} bytes`);
+    }
+    return text;
+  }
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`Upstream /models response exceeded ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 export async function discoverEndpointModels(
   options: DiscoverModelsOptions
 ): Promise<{
@@ -261,6 +301,9 @@ export async function discoverEndpointModels(
       forwardHeaders.Authorization = `Bearer ${apiKey}`;
     }
   }
+  if (isAnthropic && options.transport === "direct") {
+    forwardHeaders["anthropic-dangerous-direct-browser-access"] = "true";
+  }
   const extraHeaders = sanitizeExtraHeaders(options.extraHeaders);
   if (extraHeaders) {
     for (const [hk, hv] of Object.entries(extraHeaders)) {
@@ -273,6 +316,15 @@ export async function discoverEndpointModels(
 
   for (let i = 0; i < candidates.length; i++) {
     const targetUrl = candidates[i];
+    const attemptController = new AbortController();
+    const onParentAbort = () => attemptController.abort();
+    if (options.signal?.aborted) {
+      attemptController.abort();
+    } else {
+      options.signal?.addEventListener("abort", onParentAbort, { once: true });
+    }
+    const timer = setTimeout(() => attemptController.abort(), MODELS_FETCH_TIMEOUT_MS);
+
     try {
       let ok = false;
       let status = 0;
@@ -283,7 +335,7 @@ export async function discoverEndpointModels(
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: targetUrl, headers: forwardHeaders }),
-          signal: options.signal,
+          signal: attemptController.signal,
         });
         const relayData = (await relayResp.json().catch(() => null)) as
           | { ok?: boolean; status?: number; body?: string; error?: string }
@@ -302,7 +354,7 @@ export async function discoverEndpointModels(
         const directInit: RequestInit & { targetAddressSpace?: "local" | "loopback" } = {
           method: "GET",
           headers: forwardHeaders,
-          signal: options.signal,
+          signal: attemptController.signal,
         };
         if (
           typeof window !== "undefined" &&
@@ -316,7 +368,7 @@ export async function discoverEndpointModels(
           const directResp = await fetchImpl(targetUrl, directInit);
           ok = directResp.ok;
           status = directResp.status;
-          bodyText = await directResp.text();
+          bodyText = await readTextBounded(directResp, MAX_MODELS_RESPONSE_BYTES);
         } catch (fetchErr) {
           if (
             typeof window !== "undefined" &&
@@ -336,7 +388,7 @@ export async function discoverEndpointModels(
 
       if (!ok) {
         lastError = `HTTP ${status}${bodyText ? `: ${bodyText.slice(0, 180)}` : ""}`;
-        if (status === 404 && i < candidates.length - 1) {
+        if ((status === 404 || status === 405 || status === 501) && i < candidates.length - 1) {
           continue;
         }
         break;
@@ -347,8 +399,15 @@ export async function discoverEndpointModels(
       return { entries, resolvedUrl: targetUrl };
     } catch (err) {
       if (options.signal?.aborted) throw err;
-      lastError = err instanceof Error ? err.message : String(err);
+      if (attemptController.signal.aborted) {
+        lastError = `Request to /models timed out after ${Math.round(MODELS_FETCH_TIMEOUT_MS / 1000)}s`;
+      } else {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
       if (i === candidates.length - 1) break;
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onParentAbort);
     }
   }
 

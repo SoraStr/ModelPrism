@@ -57,6 +57,9 @@ function parseArgs(argv) {
   if (!args.manifest || !args.out) {
     throw new Error("Required arguments: --manifest <path> --out <path>");
   }
+  args.concurrency = Math.max(1, Math.floor(Number.isFinite(args.concurrency) ? args.concurrency : 28));
+  args.perModel = Math.max(1, Math.floor(Number.isFinite(args.perModel) ? args.perModel : 3));
+  args.timeoutMs = Math.max(1000, Math.floor(Number.isFinite(args.timeoutMs) ? args.timeoutMs : 90_000));
   return args;
 }
 
@@ -392,11 +395,12 @@ async function main() {
         body.temperature = 1.0;
       }
 
+      const sentFallbackReasoning = st.fallbackReasoning;
       if (t.profile === "cot_off") {
         body.reasoning = { enabled: false };
-      } else if (st.fallbackReasoning === "omit") {
+      } else if (sentFallbackReasoning === "omit") {
         // omit reasoning field
-      } else if (st.fallbackReasoning === "enabled_true") {
+      } else if (sentFallbackReasoning === "enabled_true") {
         body.reasoning = { enabled: true };
       } else {
         body.reasoning = { ...t.reasoningBody };
@@ -412,7 +416,7 @@ async function main() {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
             Accept: "application/json",
-            "HTTP-Referer": "https://modelprism.app",
+            "HTTP-Referer": "https://modelprism.ink",
             "X-Title": "ModelPrism CoT-Low Baseline Collector",
           },
           body: JSON.stringify(body),
@@ -478,13 +482,15 @@ async function main() {
             continue;
           }
           if (lowErr.includes("reasoning") || lowErr.includes("effort") || lowErr.includes("thinking") || lowErr.includes("budget")) {
-            if (!st.fallbackReasoning) {
-              st.fallbackReasoning = t.paramClass === "D_toggle_only" ? "omit" : "enabled_true";
-            } else if (st.fallbackReasoning === "enabled_true") {
-              st.fallbackReasoning = "omit";
+            if (st.fallbackReasoning === sentFallbackReasoning) {
+              if (!st.fallbackReasoning) {
+                st.fallbackReasoning = t.paramClass === "D_toggle_only" ? "omit" : "enabled_true";
+              } else if (st.fallbackReasoning === "enabled_true") {
+                st.fallbackReasoning = "omit";
+              }
+              console.warn(`[fallback-reasoning] ${tk}: -> ${st.fallbackReasoning} after 400 (${errSnippet.slice(0, 120)})`);
             }
             didParamFallback = true;
-            console.warn(`[fallback-reasoning] ${tk}: -> ${st.fallbackReasoning} after 400 (${errSnippet.slice(0, 120)})`);
             continue;
           }
         }
@@ -553,7 +559,13 @@ async function main() {
           : 0;
 
       let costUsd = typeof usage.cost === "number" && Number.isFinite(usage.cost) ? usage.cost : null;
-      if (costUsd === null && promptTok !== null && compTok !== null) {
+      if (
+        costUsd === null &&
+        promptTok !== null &&
+        compTok !== null &&
+        typeof t.pricingPerM?.prompt === "number" &&
+        typeof t.pricingPerM?.completion === "number"
+      ) {
         costUsd =
           (promptTok * t.pricingPerM.prompt + compTok * t.pricingPerM.completion) / 1e6;
       }

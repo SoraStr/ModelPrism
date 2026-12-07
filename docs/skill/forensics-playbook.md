@@ -6,7 +6,7 @@ ModelPrism 鼓励在拿到初步统计结果后遵循 **「三步数据侦探工
 
 ### 模式 A：正文泄漏非官方控制标签
 
-- **特征**：原始文本中出现 `<thinking_mode>enabled</thinking_mode>`、`<max_thinking_length>`、未剥离的 `<think>` 或模板残余 `<|im_start|>`、`[INST]`。
+- **特征**：原始文本中出现 `<thinking_mode>enabled</thinking_mode>`、`<max_thinking_length>`、`<antThinking>` 或模板残余 `<|im_start|>`、`[INST]`（常规推理块 `<think>...</think>` 由解析器正常提取，不视为控制标签泄漏）。
 - **机制**：Anthropic 官方原生 API 仅通过 JSON 结构化字段配置思考模式，不会在正文吐出 `<thinking_mode>`。该特征常见于逆向桥接网关（如 `kiro2api`、`kiro-gateway`）向提示词注入控制标签的行为。
 - **验证动作**：若标称 Claude 且开放 `/v1/messages`，立即执行 `sig-check` 做 3 次调用 1-bit 签名校验（确认原样对照组 200 且翻转 1 bit 返回 400；需排除自签自验时加 `--peer-base-url` 对照可信官方端）。
 
@@ -30,7 +30,7 @@ ModelPrism 鼓励在拿到初步统计结果后遵循 **「三步数据侦探工
 
 ### 模式 E：高超散度导致无偏 U 距离假归因陷阱
 
-- **陷阱机制**：无偏 U 统计量会扣除待测端自身组内散度 `d_UU`。当待测端极其发散（`excessDispersion > +0.08`，如混流或极高温度）时，过大的 `d_UU` 会压低计算出的 `u_reg_clipped`，看似贴近某个无关模型，但其 `hex_jsd` 仍高于 `0.60` 且 `hybrid > 0.38`。
+- **陷阱机制**：无偏 U 统计量会扣除待测端自身组内散度 `d_UU`。当待测端极其发散（`excessDispersion > +0.08`，如混流或极高温度）时，过大的 `d_UU` 会压低计算出的 `u_reg_clipped`，看似贴近某个无关模型，但其 `hex_jsd` 仍高于 `0.55` 且 `hybrid > 0.35`。
 - **处置原则**：出现 `highDispersionUShrinkageRisk: true` 时，严禁据此硬性宣称替身身份，应如实报告“分布异常发散且库内无可靠归因”。
 
 ### 模式 F：Claude 1-bit 思考签名验证结果解读

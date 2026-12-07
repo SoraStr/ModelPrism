@@ -48,6 +48,12 @@ function withSecurityHeaders(resp: Response, pathname: string): Response {
   if (ct.includes("text/html") || pathname === "/" || pathname.endsWith(".html")) {
     headers.set("Content-Security-Policy", HTML_CSP);
     headers.set("Cache-Control", "no-cache");
+  } else if (!headers.has("Cache-Control")) {
+    if (pathname.startsWith("/assets/")) {
+      headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (pathname.startsWith("/data/") && pathname.endsWith(".json")) {
+      headers.set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
+    }
   }
   return new Response(resp.body, {
     status: resp.status,

@@ -172,10 +172,24 @@ function mergeCellMaps(existingMap, incomingMap, mode, maxPerCell) {
     const scaleCounts = (dict) => {
       if (!dict) return undefined;
       if (ratio >= 1) return dict;
+      const entries = Object.entries(dict).filter(([, v]) => typeof v === "number" && v > 0);
+      if (entries.length === 0) return {};
+      const total = entries.reduce((sum, [, v]) => sum + v, 0);
+      const targetSum = Math.min(takeRgb.length, Math.max(0, Math.round(total * ratio)));
+      if (targetSum === 0) return {};
+      const parts = entries.map(([k, v]) => {
+        const exact = (v * targetSum) / total;
+        const floorVal = Math.floor(exact);
+        return { k, floorVal, frac: exact - floorVal };
+      });
+      let rem = targetSum - parts.reduce((sum, p) => sum + p.floorVal, 0);
+      parts.sort((a, b) => b.frac - a.frac || a.k.localeCompare(b.k));
+      for (let i = 0; i < parts.length && rem > 0; i++, rem--) {
+        parts[i].floorVal += 1;
+      }
       const scaled = {};
-      for (const [k, v] of Object.entries(dict)) {
-        const sv = Math.max(1, Math.round(v * ratio));
-        scaled[k] = sv;
+      for (const p of parts) {
+        if (p.floorVal > 0) scaled[p.k] = p.floorVal;
       }
       return scaled;
     };
@@ -229,7 +243,7 @@ function main() {
     args.sourceTagCot ||
     manifest.sourceTagCot ||
     (args.sourceTag || manifest.sourceTag ? `${defaultOffTag}_COT_LOW` : "OR_202612_COT_LOW");
-  const defaultMergeMode = args.mergeMode || manifest.mergeMode || "replace";
+  const defaultMergeMode = args.mergeMode || manifest.mergeMode || "append";
 
   // Deduplicate JSONL by trial_key (prefer valid over invalid/error, latest wins among same validity)
   const byTrial = new Map();
@@ -275,7 +289,19 @@ function main() {
   let addedNew = 0;
 
   for (const [id, targetList] of manifestById.entries()) {
-    const primaryTarget = targetList[0];
+    const primaryTarget = targetList.reduce((acc, t) => ({
+      ...acc,
+      ...t,
+      aliases: Array.from(
+        new Set([...(Array.isArray(acc.aliases) ? acc.aliases : []), ...(Array.isArray(t.aliases) ? t.aliases : [])])
+      ),
+      isNewModel: Boolean(acc.isNewModel || t.isNewModel),
+      alsoMergeIntoPrimaryCells: Boolean(acc.alsoMergeIntoPrimaryCells || t.alsoMergeIntoPrimaryCells),
+      populateCotOnMandatory: Boolean(acc.populateCotOnMandatory || t.populateCotOnMandatory),
+      sourceTag: t.sourceTag || acc.sourceTag,
+      sourceTagCot: t.sourceTagCot || acc.sourceTagCot,
+      mergeMode: t.mergeMode || acc.mergeMode,
+    }), {});
     const mode = primaryTarget.mergeMode || defaultMergeMode;
     const cotLowSamples = grouped.get(`${id}|cot_low`) || [];
     const cotOffSamples = grouped.get(`${id}|cot_off`) || [];
@@ -419,11 +445,15 @@ function main() {
   };
 
   const jsonStr = JSON.stringify(outLib);
-  fs.writeFileSync(args.out, jsonStr);
+  const outTmp = `${args.out}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(outTmp, jsonStr);
+  fs.renameSync(outTmp, args.out);
 
   if (args.syncSkill && fs.existsSync(path.dirname(SKILL_LIB_GZ))) {
     const gz = zlib.gzipSync(Buffer.from(jsonStr, "utf8"), { level: 9 });
-    fs.writeFileSync(SKILL_LIB_GZ, gz);
+    const gzTmp = `${SKILL_LIB_GZ}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(gzTmp, gz);
+    fs.renameSync(gzTmp, SKILL_LIB_GZ);
     console.log(
       `[synced-skill] ${SKILL_LIB_GZ} (${(gz.length / 1024).toFixed(1)} KiB)`
     );

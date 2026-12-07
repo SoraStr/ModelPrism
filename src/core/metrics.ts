@@ -1357,11 +1357,13 @@ export function detectQueryAnomalies(
     }
     const suspectCells: string[] = [];
     for (const [ck, cRows] of byCell.entries()) {
-      const validHexes = new Set(
-        cRows.filter((r) => r.parsed?.status === "valid" && r.parsed.canonical_hex).map((r) => r.parsed.canonical_hex!)
+      const validRows = cRows.filter(
+        (r) => r.parsed?.status === "valid" && Boolean(r.parsed.canonical_hex)
       );
-      if (validHexes.size === 1 && cRows.length >= 2) {
-        const cLats = cRows
+      if (validRows.length < 2) continue;
+      const validHexes = new Set(validRows.map((r) => r.parsed!.canonical_hex!));
+      if (validHexes.size === 1) {
+        const cLats = validRows
           .map((r) => r.latency_ms)
           .filter((v): v is number => v != null && Number.isFinite(v));
         const cMed = median(cLats) ?? medLat;

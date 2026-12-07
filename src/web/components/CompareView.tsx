@@ -156,6 +156,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
   } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const crossSigAbortRef = useRef<AbortController | null>(null);
+  const crossSigSeqRef = useRef(0);
   const runSeqRef = useRef(0);
   const deepSecRef = useRef<HTMLElement | null>(null);
   const lastInjectedTokenRef = useRef<number | null>(null);
@@ -163,6 +165,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      crossSigAbortRef.current?.abort();
     };
   }, []);
 
@@ -184,8 +187,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
     if (!injectedCompare || lastInjectedTokenRef.current === injectedCompare.token) return;
     lastInjectedTokenRef.current = injectedCompare.token;
     runSeqRef.current += 1;
+    crossSigSeqRef.current += 1;
     abortRef.current?.abort();
+    crossSigAbortRef.current?.abort();
     setRunning(false);
+    setCrossSigRunning(false);
+    setCrossSigResult(null);
     setSideA({
       provider: "custom",
       baseUrl: injectedCompare.endpointA.baseUrl,
@@ -292,6 +299,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
 
     abortRef.current?.abort();
+    crossSigSeqRef.current += 1;
+    crossSigAbortRef.current?.abort();
+    setCrossSigRunning(false);
+    setCrossSigResult(null);
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++runSeqRef.current;
@@ -337,6 +348,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         },
         {
           onStart: (d) => {
+            if (runSeqRef.current !== seq) return;
             if (typeof d.totalPerSide === "number" && d.totalPerSide > 0) {
               setTotalPerSide(d.totalPerSide);
             } else if (typeof d.total === "number" && d.total > 0) {
@@ -344,16 +356,19 @@ export const CompareView: React.FC<CompareViewProps> = ({
             }
           },
           onSample: (d) => {
+            if (runSeqRef.current !== seq) return;
             if (d.side === "A") setSamplesA((prev) => [...prev, d.sample]);
             else if (d.side === "B") setSamplesB((prev) => [...prev, d.sample]);
           },
           onResult: (payload) => {
+            if (runSeqRef.current !== seq) return;
             setResult(payload);
             setSamplesA(payload.samplesA);
             setSamplesB(payload.samplesB);
             onAnnounce(payload.report.headline);
           },
           onError: (msg) => {
+            if (runSeqRef.current !== seq) return;
             setAborted(false);
             setErrorMsg(msg);
           },
@@ -649,7 +664,13 @@ export const CompareView: React.FC<CompareViewProps> = ({
   );
 
   const handleRunCrossSig = async () => {
+    crossSigAbortRef.current?.abort();
+    const controller = new AbortController();
+    crossSigAbortRef.current = controller;
+    const sigSeq = ++crossSigSeqRef.current;
+    const activeRunSeq = runSeqRef.current;
     setCrossSigRunning(true);
+    setErrorMsg(null);
     try {
       const epA = {
         baseUrl: sideA.baseUrl.trim(),
@@ -668,12 +689,20 @@ export const CompareView: React.FC<CompareViewProps> = ({
         extraHeaders: rowsToExtraHeaders(sideB.customHeaders),
       };
       const [aToB, bToA] = await Promise.all([
-        runCrossSignatureCheck({ source: epA, verifier: epB, transport }),
-        runCrossSignatureCheck({ source: epB, verifier: epA, transport }),
+        runCrossSignatureCheck({ source: epA, verifier: epB, transport }, controller.signal),
+        runCrossSignatureCheck({ source: epB, verifier: epA, transport }, controller.signal),
       ]);
+      if (crossSigSeqRef.current !== sigSeq || runSeqRef.current !== activeRunSeq) return;
       setCrossSigResult({ aToB, bToA });
+    } catch (err) {
+      if (crossSigSeqRef.current !== sigSeq || runSeqRef.current !== activeRunSeq) return;
+      if ((err as Error).name !== "AbortError") {
+        setErrorMsg((err as Error).message);
+      }
     } finally {
-      setCrossSigRunning(false);
+      if (crossSigSeqRef.current === sigSeq) {
+        setCrossSigRunning(false);
+      }
     }
   };
 
@@ -959,6 +988,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
             <DistanceReadoutTable
               metrics={result.report.metrics}
               tauMid={result.report.thresholdTauMid}
+              driftMax={result.report.thresholdDriftMax}
+              primaryMetric={result.report.thresholdMetric}
               permutationPValue={result.report.permutationPValue}
               permLabel={strings.compare.permLabel}
               locale={locale}

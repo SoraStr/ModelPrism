@@ -1,4 +1,5 @@
 import type {
+  AgentEnrollmentMeta,
   ApiProtocol,
   CompareReport,
   Locale,
@@ -31,6 +32,7 @@ export interface LibraryModelSummary {
   hasCotProfile?: boolean;
   cotCellCount?: number;
   totalPoints?: number;
+  agentEnrollment?: AgentEnrollmentMeta;
   isCustom?: boolean;
 }
 

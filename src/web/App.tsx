@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
   Locale,
   PromptsBatteryData,
@@ -129,6 +129,7 @@ export const App: React.FC = () => {
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [inspectedModel, setInspectedModel] = useState<ReferenceModel | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
+  const inspectSeqRef = useRef(0);
   const [prefillModel, setPrefillModel] = useState<string | null>(null);
   const [stampColors, setStampColors] = useState<string[] | undefined>(undefined);
 
@@ -290,18 +291,23 @@ export const App: React.FC = () => {
   }, []);
 
   const handleInspectModel = useCallback(async (id: string) => {
+    const seq = ++inspectSeqRef.current;
     setInspectLoading(true);
     setInspectedModel(null);
     try {
       const detail = await getLibraryDetail(id);
+      if (inspectSeqRef.current !== seq) return;
       setInspectedModel(detail);
       if (detail.signatureSwatches?.length) {
         setStampColors(detail.signatureSwatches);
       }
     } catch (err) {
+      if (inspectSeqRef.current !== seq) return;
       setLoadError((err as Error).message);
     } finally {
-      setInspectLoading(false);
+      if (inspectSeqRef.current === seq) {
+        setInspectLoading(false);
+      }
     }
   }, []);
 

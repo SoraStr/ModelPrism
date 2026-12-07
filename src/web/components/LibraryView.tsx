@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { formatAgentEnrollmentBadge } from "../../core/i18n.js";
 import type { Locale } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { LibraryModelSummary } from "../types.js";
@@ -375,6 +376,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {m.hasCotProfile && (
                         <span className="lm-tag is-accent" title={strings.library.dualThinkingBadge}>
                           {locale === "zh-CN" ? "思考" : "Think"}
+                        </span>
+                      )}
+                      {m.agentEnrollment && (
+                        <span
+                          className="lm-tag"
+                          title={formatAgentEnrollmentBadge(m.agentEnrollment, locale)}
+                        >
+                          {locale === "zh-CN" ? "Agent" : "Agent"}
                         </span>
                       )}
                       {m.isCustom && (

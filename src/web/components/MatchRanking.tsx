@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
+  buildNearestAgentBaselineNotice,
+  formatAgentEnrollmentBadge,
   getLowNeighborNotice,
   getQuantTwinNotice,
   isQuantTwinModel,
@@ -37,10 +39,14 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
 
   useEffect(() => {
     setBarsReady(false);
+    let innerId = 0;
     const id = requestAnimationFrame(() => {
-      requestAnimationFrame(() => setBarsReady(true));
+      innerId = requestAnimationFrame(() => setBarsReady(true));
     });
-    return () => cancelAnimationFrame(id);
+    return () => {
+      cancelAnimationFrame(id);
+      if (innerId) cancelAnimationFrame(innerId);
+    };
   }, [candidates]);
 
   if (candidates.length === 0) return null;
@@ -51,6 +57,7 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
   });
   // Top-10 contains GPT-6.1 Sol / GPT-6 Astra → caveat that the two may be indistinguishable
   const quantTwinNotice = getQuantTwinNotice(candidates, locale, 10);
+  const nearestAgentNotice = buildNearestAgentBaselineNotice(candidates, locale);
 
   return (
     <section className="sec">
@@ -101,6 +108,14 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
                   ))}
                   {isQuantTwin && (
                     <span className="tag twin">{strings.results.tagQuantTwin}</span>
+                  )}
+                  {c.agentEnrollment && (
+                    <span
+                      className="tag"
+                      title={formatAgentEnrollmentBadge(c.agentEnrollment, locale)}
+                    >
+                      {strings.results.tagAgentBaseline}
+                    </span>
                   )}
                 </span>
               </span>
@@ -156,6 +171,13 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
           );
         })}
       </div>
+
+      {nearestAgentNotice && (
+        <p className="rk-note" role="note">
+          <span className="rk-note-mark" aria-hidden="true" />
+          <span>{nearestAgentNotice.message}</span>
+        </p>
+      )}
 
       {lowNeighborNotice && (
         <p className="rk-note" role="note">

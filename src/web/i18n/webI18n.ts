@@ -185,6 +185,7 @@ export interface WebStrings {
     tagSameFamily: string;
     tagSameModelVariant: string;
     tagQuantTwin: string;
+    tagAgentBaseline: string;
     techSummary: string;
     permPValue: string;
     permPNote: string;
@@ -647,6 +648,7 @@ const ZH_CN: WebStrings = {
     tagSameFamily: "同系列",
     tagSameModelVariant: "同模型变体",
     tagQuantTwin: "同源量化",
+    tagAgentBaseline: "Agent 封装",
     techSummary: "详细指标与原始记录",
     permPValue: "置换检验 p 值",
     permPNote: "提示：跨中转线路时 p 值可能偏小，同线路对比最敏感。",
@@ -1160,6 +1162,7 @@ const EN_US: WebStrings = {
     tagSameFamily: "Same Family",
     tagSameModelVariant: "Same-Model Variant",
     tagQuantTwin: "Quant Twin",
+    tagAgentBaseline: "Agent Baseline",
     techSummary: "Metrics & Raw Samples",
     permPValue: "Permutation p-value",
     permPNote: "Note: Cross-relay routing can produce small p-values even for the same model.",

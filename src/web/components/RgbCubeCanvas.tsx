@@ -69,6 +69,13 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
   const projectedRef = useRef<ProjectedPoint[]>([]);
   const anglesRef = useRef<{ yaw: number; pitch: number }>({ ...PRESET_ANGLES.iso });
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
+  const inViewRef = useRef<boolean>(true);
+  const themeStyleRef = useRef<{ lineCol: string; inkCol: string; ink3Col: string; fontMono: string }>({
+    lineCol: "#555",
+    inkCol: "#eee",
+    ink3Col: "#888",
+    fontMono: "ui-monospace, monospace",
+  });
 
   const [preset, setPreset] = useState<CameraPreset | null>("iso");
   const [autoRotate, setAutoRotate] = useState<boolean>(() =>
@@ -163,6 +170,30 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
     locale,
   ]);
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const cs = getComputedStyle(document.documentElement);
+    themeStyleRef.current = {
+      lineCol: cs.getPropertyValue("--line").trim() || "#555",
+      inkCol: cs.getPropertyValue("--ink").trim() || "#eee",
+      ink3Col: cs.getPropertyValue("--ink-3").trim() || "#888",
+      fontMono: cs.getPropertyValue("--f-mono").trim() || "ui-monospace, monospace",
+    };
+  }, [theme, themeTick]);
+
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        inViewRef.current = entries.some((e) => e.isIntersecting);
+      },
+      { threshold: 0.01 }
+    );
+    io.observe(cv);
+    return () => io.disconnect();
+  }, []);
+
   const drawScene = useCallback(() => {
     const cv = canvasRef.current;
     if (!cv) return;
@@ -179,11 +210,7 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const cs = getComputedStyle(document.documentElement);
-    const lineCol = cs.getPropertyValue("--line").trim() || "#555";
-    const inkCol = cs.getPropertyValue("--ink").trim() || "#eee";
-    const ink3Col = cs.getPropertyValue("--ink-3").trim() || "#888";
-    const fontMono = cs.getPropertyValue("--f-mono").trim() || "ui-monospace, monospace";
+    const { lineCol, inkCol, ink3Col, fontMono } = themeStyleRef.current;
 
     const S = Math.min(w, h) / 172;
     const { yaw, pitch } = anglesRef.current;
@@ -317,7 +344,15 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
     if (!autoRotate) return;
     let raf = 0;
     const step = () => {
-      if (!dragRef.current && !document.hidden) {
+      const cv = canvasRef.current;
+      if (
+        !dragRef.current &&
+        !document.hidden &&
+        inViewRef.current &&
+        cv &&
+        cv.clientWidth > 0 &&
+        cv.clientHeight > 0
+      ) {
         anglesRef.current.yaw += 0.0035;
         drawScene();
       }
@@ -511,8 +546,8 @@ export const RgbCubeCanvas: React.FC<RgbCubeCanvasProps> = ({
         <div
           className="tip on"
           style={{
-            left: `${Math.min(window.innerWidth - 260, hovered.clientX + 14)}px`,
-            top: `${Math.min(window.innerHeight - 64, hovered.clientY + 16)}px`,
+            left: `${Math.max(12, Math.min(window.innerWidth - 260, hovered.clientX + 14))}px`,
+            top: `${Math.max(12, Math.min(window.innerHeight - 64, hovered.clientY + 16))}px`,
           }}
         >
           <i style={{ backgroundColor: hovered.hex }} />

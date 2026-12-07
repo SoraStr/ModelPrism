@@ -11,9 +11,188 @@
  * Pure module (no Node APIs) — shared by core, CLI/TUI and WebUI.
  */
 
+import type { AgentEnrollmentMeta } from "./types.js";
+
 export interface BindableModel {
   id: string;
   aliases?: readonly string[];
+  agentEnrollment?: AgentEnrollmentMeta;
+}
+
+const INVALID_ENROLLMENT_PLACEHOLDERS = new Set([
+  "",
+  "unknown",
+  "n/a",
+  "na",
+  "none",
+  "null",
+  "undefined",
+  "self",
+  "default",
+  "-",
+  "tbd",
+]);
+
+/** Convert a free-form label (e.g. "Antigravity Desktop", "Google AI Ultra 5x") into a safe ID segment. */
+export function slugifyAgentSegment(raw: string): string {
+  const ascii = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-._]+|[-._]+$/g, "");
+  if (ascii.length > 0) return ascii;
+  // Deterministic hex fallback for non-ASCII labels (e.g. pure CJK) so IDs remain valid ASCII.
+  let hash = 2166136261;
+  const trimmed = raw.trim();
+  for (let i = 0; i < trimmed.length; i++) {
+    hash ^= trimmed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `u${(hash >>> 0).toString(16)}`;
+}
+
+/**
+ * Validate mandatory subagent baseline provenance metadata.
+ * Enforces non-empty, non-placeholder `(baseModelId, agentName, subscriptionTier)`
+ * and normalizes optional `agentVersion` / `reasoningEffort`.
+ */
+export function validateAgentEnrollmentMeta(
+  input: Partial<AgentEnrollmentMeta> | null | undefined
+): AgentEnrollmentMeta {
+  if (!input || typeof input !== "object") {
+    throw new Error(
+      "Subagent baseline enrollment requires model (--model), agent (--agent), and subscription (--subscription)."
+    );
+  }
+  const baseModelId = String(input.baseModelId ?? "").trim();
+  const agentName = String(input.agentName ?? "").trim();
+  const subscriptionTier = String(input.subscriptionTier ?? "").trim();
+
+  if (!baseModelId || INVALID_ENROLLMENT_PLACEHOLDERS.has(baseModelId.toLowerCase())) {
+    throw new Error(
+      `Invalid or missing mandatory model name ("${baseModelId}"). Provide the concrete underlying model ID (e.g. "google/gemini-4-neon").`
+    );
+  }
+  if (baseModelId.includes("..") || /@agent:/i.test(baseModelId)) {
+    throw new Error(
+      `Invalid base model ID "${baseModelId}". Pass the underlying model ID without "@agent:" or "..".`
+    );
+  }
+  if (!agentName || INVALID_ENROLLMENT_PLACEHOLDERS.has(agentName.toLowerCase())) {
+    throw new Error(
+      `Invalid or missing mandatory Agent name ("${agentName}"). Provide the concrete host Agent/IDE name (e.g. "Antigravity Desktop").`
+    );
+  }
+  if (!subscriptionTier || INVALID_ENROLLMENT_PLACEHOLDERS.has(subscriptionTier.toLowerCase())) {
+    throw new Error(
+      `Invalid or missing mandatory subscription tier ("${subscriptionTier}"). Provide the subscription plan (e.g. "Google AI Pro" or "Google AI Ultra 5x").`
+    );
+  }
+
+  const agentVersion = String(input.agentVersion ?? "").trim();
+  const reasoningEffort = String(input.reasoningEffort ?? "").trim();
+  const rawEnrolledAt = String(input.enrolledAt ?? "").trim();
+  const enrolledAt =
+    rawEnrolledAt && !Number.isNaN(Date.parse(rawEnrolledAt))
+      ? new Date(rawEnrolledAt).toISOString()
+      : new Date().toISOString();
+
+  return {
+    sourceType: "subagent_enrollment",
+    baseModelId,
+    agentName,
+    subscriptionTier,
+    ...(agentVersion ? { agentVersion } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+    enrolledAt,
+  };
+}
+
+/**
+ * Construct a deterministic, collision-safe baseline ID for a subagent-enrolled cluster:
+ * `<baseModelId>@agent:<agentSlug>:<subscriptionSlug>` (plus `:<effortSlug>` when a concrete
+ * non-default `reasoningEffort` is supplied, e.g. `high` vs `extra_high`), capped cleanly at 128 chars.
+ */
+export function buildAgentBaselineId(
+  baseModelId: string,
+  agentName: string,
+  subscriptionTier: string,
+  reasoningEffort?: string
+): string {
+  const valid = validateAgentEnrollmentMeta({
+    baseModelId,
+    agentName,
+    subscriptionTier,
+    reasoningEffort,
+  });
+  const baseSlug = valid.baseModelId
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9._/@:-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const agentSlug = slugifyAgentSegment(valid.agentName);
+  const subSlug = slugifyAgentSegment(valid.subscriptionTier);
+  const effortClean = (valid.reasoningEffort ?? "").trim().toLowerCase();
+  const effortSuffix =
+    effortClean && effortClean !== "default" ? `:${slugifyAgentSegment(effortClean)}` : "";
+  const rawId = `${baseSlug}@agent:${agentSlug}:${subSlug}${effortSuffix}`;
+  if (rawId.length <= 128) return rawId;
+  let hash = 2166136261;
+  for (let i = 0; i < rawId.length; i++) {
+    hash ^= rawId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const suffix = `-${(hash >>> 0).toString(16).slice(0, 6)}`;
+  return `${rawId.slice(0, 128 - suffix.length)}${suffix}`;
+}
+
+export function isAgentEnrolledModel(
+  item: { id?: string; modelId?: string; agentEnrollment?: AgentEnrollmentMeta } | string | null | undefined
+): boolean {
+  if (!item) return false;
+  if (typeof item === "string") return /@agent:/i.test(item);
+  if (item.agentEnrollment) return true;
+  const id = item.id ?? item.modelId ?? "";
+  return /@agent:/i.test(id);
+}
+
+/** Extract the underlying model ID, stripping any `@agent:<agent>:<sub...>` wrapper suffix. */
+export function extractBaseModelId(
+  item: { id?: string; modelId?: string; agentEnrollment?: AgentEnrollmentMeta } | string | null | undefined
+): string {
+  if (!item) return "";
+  if (typeof item === "string") {
+    const idx = item.toLowerCase().indexOf("@agent:");
+    return (idx >= 0 ? item.slice(0, idx) : item).trim();
+  }
+  if (item.agentEnrollment?.baseModelId) {
+    return item.agentEnrollment.baseModelId.trim();
+  }
+  const id = (item.id ?? item.modelId ?? "").trim();
+  const idx = id.toLowerCase().indexOf("@agent:");
+  return (idx >= 0 ? id.slice(0, idx) : id).trim();
+}
+
+/**
+ * True when two models/candidates represent the same underlying model where at least one
+ * side is a subagent-enrolled wrapper cluster (e.g. `google/gemini-4-neon` and
+ * `google/gemini-4-neon@agent:antigravity-desktop:google-ai-pro`).
+ */
+export function isSameBaseModelPair(
+  a: { id?: string; modelId?: string; agentEnrollment?: AgentEnrollmentMeta } | string | null | undefined,
+  b: { id?: string; modelId?: string; agentEnrollment?: AgentEnrollmentMeta } | string | null | undefined
+): boolean {
+  if (!a || !b) return false;
+  if (!isAgentEnrolledModel(a) && !isAgentEnrolledModel(b)) return false;
+  const baseA = extractBaseModelId(a);
+  const baseB = extractBaseModelId(b);
+  if (!baseA || !baseB) return false;
+  if (baseA.toLowerCase() === baseB.toLowerCase()) return true;
+  const slugA = canonicalizeModelSlug(baseA);
+  const slugB = canonicalizeModelSlug(baseB);
+  return Boolean(slugA && slugB && slugA === slugB);
 }
 
 export type ModelBindingSource = "exact" | "alias" | "normalized" | "manual" | "none";
@@ -49,21 +228,16 @@ const KNOWN_API_MODEL_ALIASES: Readonly<Record<string, string>> = {
   "deepseek-chat": "deepseek/deepseek-v3.2",
 };
 
-/** Match a free-form model name against library IDs and aliases (exact → known API alias → alias → normalized → version-normalized). */
-export function matchReferenceModel<T extends BindableModel>(
+function matchModelSubset<T extends BindableModel>(
   models: readonly T[],
-  query: string
+  q: string,
+  originalQuery: string,
+  allowAgentBaseMatch: boolean
 ): { model: T; source: Exclude<ModelBindingSource, "manual" | "none">; matchedAlias?: string } | null {
-  const q = query.trim().toLowerCase();
-  if (!q) return null;
-
-  for (const m of models) {
-    if (m.id.toLowerCase() === q) return { model: m, source: "exact" };
-  }
   const mappedCanonical = KNOWN_API_MODEL_ALIASES[q];
   if (mappedCanonical) {
     const found = models.find((m) => m.id.toLowerCase() === mappedCanonical);
-    if (found) return { model: found, source: "alias", matchedAlias: query.trim() };
+    if (found) return { model: found, source: "alias", matchedAlias: originalQuery };
   }
   for (const m of models) {
     const hit = m.aliases?.find((a) => a.toLowerCase() === q);
@@ -72,20 +246,54 @@ export function matchReferenceModel<T extends BindableModel>(
   const qShort = q.includes("/") ? q.split("/").pop()! : q;
   const qNorm = normalizeModelToken(q);
   for (const m of models) {
-    const idShort = m.id.toLowerCase().split("/").pop()!;
-    if (idShort === qShort || normalizeModelToken(m.id) === qNorm) return { model: m, source: "normalized" };
+    const matchId = allowAgentBaseMatch ? extractBaseModelId(m).toLowerCase() : m.id.toLowerCase();
+    const idShort = matchId.includes("/") ? matchId.split("/").pop()! : matchId;
+    if (matchId === q || idShort === qShort || normalizeModelToken(matchId) === qNorm) {
+      return { model: m, source: "normalized" };
+    }
     const hit = m.aliases?.find((a) => normalizeModelToken(a) === qNorm);
     if (hit) return { model: m, source: "normalized", matchedAlias: hit };
   }
   const qVer = normalizeVersionToken(q);
   if (qVer) {
     for (const m of models) {
-      if (normalizeVersionToken(m.id) === qVer) {
-        return { model: m, source: "normalized", matchedAlias: query.trim() };
+      const matchId = allowAgentBaseMatch ? extractBaseModelId(m) : m.id;
+      if (normalizeVersionToken(matchId) === qVer) {
+        return { model: m, source: "normalized", matchedAlias: originalQuery };
       }
       const hit = m.aliases?.find((a) => normalizeVersionToken(a) === qVer);
       if (hit) return { model: m, source: "normalized", matchedAlias: hit };
     }
+  }
+  return null;
+}
+
+/**
+ * Match a free-form model name against library IDs and aliases (exact → known API alias → alias → normalized → version-normalized).
+ * Exact ID matches include subagent-enrolled `@agent:` IDs; non-exact matching always prefers raw-API
+ * baselines first so `@agent:` clusters never hijack default bare-API model binding, falling back to
+ * agent-enrolled entries only when no raw-API baseline exists for that model.
+ */
+export function matchReferenceModel<T extends BindableModel>(
+  models: readonly T[],
+  query: string
+): { model: T; source: Exclude<ModelBindingSource, "manual" | "none">; matchedAlias?: string } | null {
+  const originalQuery = query.trim();
+  const q = originalQuery.toLowerCase();
+  if (!q) return null;
+
+  for (const m of models) {
+    if (m.id.toLowerCase() === q) return { model: m, source: "exact" };
+  }
+
+  const rawApiModels = models.filter((m) => !isAgentEnrolledModel(m));
+  const rawHit = matchModelSubset(rawApiModels, q, originalQuery, false);
+  if (rawHit) return rawHit;
+
+  const agentModels = models.filter((m) => isAgentEnrolledModel(m));
+  if (agentModels.length > 0) {
+    const agentHit = matchModelSubset(agentModels, q, originalQuery, true);
+    if (agentHit) return agentHit;
   }
   return null;
 }

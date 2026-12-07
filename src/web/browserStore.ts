@@ -26,16 +26,33 @@ function readRawStorage(): string | null {
 }
 
 function writeRawStorage(value: string | null): void {
-  memoryFallbackRaw = value;
+  let storage: Storage | undefined;
   try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      if (value === null) {
-        window.localStorage.removeItem(STORAGE_KEY);
-      } else {
-        window.localStorage.setItem(STORAGE_KEY, value);
-      }
+    if (typeof window !== "undefined") {
+      storage = window.localStorage;
     }
-  } catch {}
+  } catch {
+    storage = undefined;
+  }
+
+  if (storage) {
+    try {
+      if (value === null) {
+        storage.removeItem(STORAGE_KEY);
+      } else {
+        storage.setItem(STORAGE_KEY, value);
+      }
+      memoryFallbackRaw = value;
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Failed to persist custom baselines to browser storage (quota exceeded or storage blocked): ${msg}`
+      );
+    }
+  }
+
+  memoryFallbackRaw = value;
 }
 
 function setSafeProp<V>(obj: Record<string, V>, key: string, value: V): void {
@@ -135,9 +152,13 @@ export function validateBaselineModelOrThrow(raw: unknown): ReferenceModel {
 
   const cells = sanitizeCellMap(obj.cells);
   const implicitCells = sanitizeCellMap(obj.implicitCells);
+  const cotCells = sanitizeCellMap(obj.cotCells);
+  const cotImplicitCells = sanitizeCellMap(obj.cotImplicitCells);
   const cellCount = Object.keys(cells).length;
   const implicitCount = Object.keys(implicitCells).length;
-  if (cellCount === 0 && implicitCount === 0) {
+  const cotCount = Object.keys(cotCells).length;
+  const cotImplicitCount = Object.keys(cotImplicitCells).length;
+  if (cellCount === 0 && implicitCount === 0 && cotCount === 0 && cotImplicitCount === 0) {
     throw new Error("Baseline model must contain at least one valid color cell");
   }
 
@@ -162,19 +183,25 @@ export function validateBaselineModelOrThrow(raw: unknown): ReferenceModel {
         .map((h) => h.trim().toUpperCase())
     : [];
 
-  let signatureSwatches = rawSwatches;
+  let signatureSwatches = Array.from(new Set(rawSwatches));
   if (signatureSwatches.length === 0) {
-    const firstCell = Object.values(cells)[0] ?? Object.values(implicitCells)[0];
+    const firstCell =
+      Object.values(cells)[0] ??
+      Object.values(implicitCells)[0] ??
+      Object.values(cotCells)[0] ??
+      Object.values(cotImplicitCells)[0];
     if (firstCell) {
-      signatureSwatches = firstCell.rgb
-        .slice(0, 6)
-        .map(
-          (c) =>
-            "#" +
-            c
-              .map((v) => v.toString(16).padStart(2, "0").toUpperCase())
-              .join("")
-        );
+      signatureSwatches = Array.from(
+        new Set(
+          firstCell.rgb.map(
+            (c) =>
+              "#" +
+              c
+                .map((v) => v.toString(16).padStart(2, "0").toUpperCase())
+                .join("")
+          )
+        )
+      ).slice(0, 6);
     }
   }
 
@@ -207,9 +234,11 @@ export function validateBaselineModelOrThrow(raw: unknown): ReferenceModel {
     isSingleton: typeof obj.isSingleton === "boolean" ? obj.isSingleton : true,
     sources,
     signatureSwatches,
-    cellCount: cellCount > 0 ? cellCount : implicitCount,
+    cellCount: cellCount > 0 ? cellCount : implicitCount > 0 ? implicitCount : cotCount > 0 ? cotCount : cotImplicitCount,
     cells,
     ...(implicitCount > 0 ? { implicitCells } : {}),
+    ...(cotCount > 0 ? { cotCells } : {}),
+    ...(cotImplicitCount > 0 ? { cotImplicitCells } : {}),
     isCustom: true,
   };
 }
@@ -269,6 +298,14 @@ export function saveBrowserCustomBaseline(model: ReferenceModel): ReferenceModel
     const prevHasImp = Boolean(
       prev.implicitCells && Object.keys(prev.implicitCells).length > 0
     );
+    const nextHasCot = Boolean(toWrite.cotCells && Object.keys(toWrite.cotCells).length > 0);
+    const prevHasCot = Boolean(prev.cotCells && Object.keys(prev.cotCells).length > 0);
+    const nextHasCotImp = Boolean(
+      toWrite.cotImplicitCells && Object.keys(toWrite.cotImplicitCells).length > 0
+    );
+    const prevHasCotImp = Boolean(
+      prev.cotImplicitCells && Object.keys(prev.cotImplicitCells).length > 0
+    );
     if (!nextHasStd && prevHasStd) {
       toWrite = {
         ...toWrite,
@@ -286,8 +323,25 @@ export function saveBrowserCustomBaseline(model: ReferenceModel): ReferenceModel
         implicitCells: prev.implicitCells,
       };
     }
+    if (!nextHasCot && prevHasCot) {
+      toWrite = {
+        ...toWrite,
+        cotCells: prev.cotCells,
+      };
+    }
+    if (!nextHasCotImp && prevHasCotImp) {
+      toWrite = {
+        ...toWrite,
+        cotImplicitCells: prev.cotImplicitCells,
+      };
+    }
     existing[idx] = toWrite;
   } else {
+    if (existing.length >= MAX_CUSTOM_MODELS) {
+      throw new Error(
+        `Custom baseline limit reached (${MAX_CUSTOM_MODELS} models). Delete an existing custom baseline before saving a new one.`
+      );
+    }
     existing.push(toWrite);
   }
 

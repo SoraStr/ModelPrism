@@ -319,6 +319,11 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   const [compareOutcome, setCompareOutcome] = useState<EasyCompareOutcome | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const runSeqRef = useRef(0);
+  const discoverAbortRef = useRef<AbortController | null>(null);
+  const discoverAAbortRef = useRef<AbortController | null>(null);
+  const discoverBAbortRef = useRef<AbortController | null>(null);
+  const lastOutcomeLocaleRef = useRef<Locale>(locale);
 
   // The report's Color DNA strip needs the prompt battery. App.tsx does not
   // pass it to Easy Mode, so fetch it here, lazily, only once a report exists.
@@ -343,8 +348,23 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      discoverAbortRef.current?.abort();
+      discoverAAbortRef.current?.abort();
+      discoverBAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!running) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      abortRef.current?.abort();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [running]);
 
   const auditPlan = useMemo(
     () =>
@@ -426,13 +446,18 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     }
 
     if (modelOutcomes.length === 0) return;
+    const localeChanged = lastOutcomeLocaleRef.current !== locale;
     const stale = modelOutcomes.some(
       (m) =>
+        (m.status === "failed" && localeChanged) ||
         (m.standardResult && m.standardResult.report.locale !== locale) ||
         (m.stealthResult && m.stealthResult.report.locale !== locale) ||
         (m.jointResult && m.jointResult.report.locale !== locale)
     );
-    if (!stale) return;
+    if (!stale) {
+      lastOutcomeLocaleRef.current = locale;
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -477,7 +502,10 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
             });
           })
         );
-        if (!cancelled) setModelOutcomes(updated);
+        if (!cancelled) {
+          lastOutcomeLocaleRef.current = locale;
+          setModelOutcomes(updated);
+        }
       } catch {}
     })();
     return () => {
@@ -571,6 +599,9 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
 
   const handleFetchModels = async () => {
     if (!baseUrl.trim()) return;
+    discoverAbortRef.current?.abort();
+    const controller = new AbortController();
+    discoverAbortRef.current = controller;
     setFetchingModels(true);
     setFetchAttempted(true);
     setFetchError(null);
@@ -581,7 +612,9 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         extraHeaders: rowsToExtraHeaders(customHeaders),
         transport,
         libraryModels,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       setDiscovered(res.entries);
       if (res.entries.length === 0) {
         setFetchError(
@@ -589,20 +622,29 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
             ? "未从 /models 返回中发现对话模型，可在下方手动添加。"
             : "No chat models found in /models response; add model IDs manually below."
         );
-      } else if (selectedModels.length === 0) {
+      } else {
         const autoPicked = pickRecommendedModels(res.entries, 3);
-        if (autoPicked.length > 0) setSelectedModels(autoPicked);
+        if (autoPicked.length > 0) {
+          setSelectedModels((prev) => (prev.length === 0 ? autoPicked : prev));
+        }
       }
     } catch (err) {
+      if (controller.signal.aborted) return;
       setFetchError(err instanceof Error ? err.message : String(err));
     } finally {
-      setFetchingModels(false);
+      if (discoverAbortRef.current === controller) {
+        setFetchingModels(false);
+      }
     }
   };
 
   const handleFetchCompareSide = async (side: "A" | "B") => {
     const ep = side === "A" ? endpointA : endpointB;
     if (!ep.baseUrl.trim()) return;
+    const ref = side === "A" ? discoverAAbortRef : discoverBAbortRef;
+    ref.current?.abort();
+    const controller = new AbortController();
+    ref.current = controller;
     if (side === "A") {
       setFetchingA(true);
       setErrorA(null);
@@ -617,16 +659,21 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         extraHeaders: rowsToExtraHeaders(side === "A" ? customHeadersA : customHeadersB),
         transport,
         libraryModels,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       if (side === "A") setDiscoveredA(res.entries);
       else setDiscoveredB(res.entries);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const msg = err instanceof Error ? err.message : String(err);
       if (side === "A") setErrorA(msg);
       else setErrorB(msg);
     } finally {
-      if (side === "A") setFetchingA(false);
-      else setFetchingB(false);
+      if (ref.current === controller) {
+        if (side === "A") setFetchingA(false);
+        else setFetchingB(false);
+      }
     }
   };
 
@@ -694,27 +741,33 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     index: number,
     totalModels: number,
     controller: AbortController,
-    completedOffsetRef: { value: number }
+    completedOffsetRef: { value: number },
+    seq: number
   ): Promise<EasyModelOutcome> => {
     const swatches: string[] = [];
+    let modelTicks = 0;
     const onSampleUpdate = (delta: number, sample?: ProbeSample) => {
+      if (runSeqRef.current !== seq) return;
+      modelTicks += delta;
       completedOffsetRef.value += delta;
       setProgressCurrent(completedOffsetRef.value);
       if (sample?.parsed?.status === "valid" && sample.parsed.rgb) {
         swatches.push(sample.parsed.canonical_hex ?? rgb255ToHex(sample.parsed.rgb));
-        onActiveSwatchesChange?.(swatches);
+        onActiveSwatchesChange?.([...swatches]);
       }
     };
 
     try {
-      setProgressText(
-        strings.easy.runningQueueProgress(
-          index + 1,
-          totalModels,
-          plan.requestModelId,
-          strings.easy.roundStandardLabel
-        )
-      );
+      if (runSeqRef.current === seq) {
+        setProgressText(
+          strings.easy.runningQueueProgress(
+            index + 1,
+            totalModels,
+            plan.requestModelId,
+            strings.easy.roundStandardLabel
+          )
+        );
+      }
       let standardResult = await runSingleRound({
         requestModelId: plan.requestModelId,
         preset: plan.primaryPreset,
@@ -725,6 +778,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
 
       if (
         plan.autoStage2 &&
+        runSeqRef.current === seq &&
         !controller.signal.aborted &&
         !standardResult.report.insufficientData &&
         standardResult.report.stageUsed === "stage1" &&
@@ -741,6 +795,10 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           stage2Preset === "stage2_confirm" ? "independent" : "append";
         const extra = estimatePresetCalls(stage2Preset);
         setProgressTotal((prev) => prev + extra);
+        setPlannedCalls((prev) => ({
+          ...prev,
+          [plan.requestModelId]: (prev[plan.requestModelId] ?? plan.estimatedCalls) + extra,
+        }));
         standardResult = await runSingleRound({
           requestModelId: plan.requestModelId,
           preset: stage2Preset,
@@ -755,7 +813,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
       }
 
       let stealthResult: AuditResultPayload | undefined;
-      if (plan.includeStealth && !controller.signal.aborted) {
+      if (plan.includeStealth && runSeqRef.current === seq && !controller.signal.aborted) {
         setProgressText(
           strings.easy.runningQueueProgress(
             index + 1,
@@ -777,31 +835,49 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
       if (standardResult && stealthResult && !controller.signal.aborted) {
         try {
           const jointSamples = [...standardResult.samples, ...stealthResult.samples];
-          const { report: jointReport } = await reanalyzeVerify({
+          const jointPlannedCalls =
+            (standardResult.report.queryStats.plannedCalls ?? standardResult.samples.length) +
+            (stealthResult.report.queryStats.plannedCalls ?? stealthResult.samples.length);
+          const jointFailedCalls =
+            (standardResult.report.queryStats.failedCalls ?? 0) +
+            (stealthResult.report.queryStats.failedCalls ?? 0);
+          const jointReanalyzed = await reanalyzeVerify({
             kind: "verify",
             samples: jointSamples,
             claimedModel: standardResult.report.claimedModelInput,
             requestModelId: plan.requestModelId,
             refModelId: plan.claimedModelId ?? undefined,
             claimedBinding: plan.claimedModelId ? "auto" : "manual",
+            stageUsed: standardResult.report.stageUsed,
+            plannedCalls: jointPlannedCalls,
+            failedCalls: jointFailedCalls,
+            includeClouds: true,
             locale,
           });
+          const jointReport = jointReanalyzed.report;
           jointResult = {
             report: jointReport,
             samples: jointSamples,
-            referencePointsByCell: {
+            referencePointsByCell: jointReanalyzed.referencePointsByCell ?? {
               ...standardResult.referencePointsByCell,
               ...stealthResult.referencePointsByCell,
             },
-            queryPointsByCell: {
+            queryPointsByCell: jointReanalyzed.queryPointsByCell ?? {
               ...standardResult.queryPointsByCell,
               ...stealthResult.queryPointsByCell,
             },
-            cellDistancesByCell: {
+            cellDistancesByCell: jointReanalyzed.cellDistancesByCell ?? {
               ...(standardResult.cellDistancesByCell ?? {}),
               ...(stealthResult.cellDistancesByCell ?? {}),
             },
+            ...(jointReanalyzed.topCandidatePointsByCell
+              ? { topCandidatePointsByCell: jointReanalyzed.topCandidatePointsByCell }
+              : {}),
+            ...(jointReanalyzed.topCandidateCellDistancesByCell
+              ? { topCandidateCellDistancesByCell: jointReanalyzed.topCandidateCellDistancesByCell }
+              : {}),
             targetModelId:
+              jointReanalyzed.targetModelId ??
               jointReport.claimedModelResolved?.modelId ??
               jointReport.topCandidate?.modelId ??
               null,
@@ -820,6 +896,10 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         } catch {}
       }
 
+      if (runSeqRef.current === seq) {
+        setPlannedCalls((prev) => ({ ...prev, [plan.requestModelId]: modelTicks }));
+      }
+
       return synthesizeModelOutcome({
         plan,
         standardResult,
@@ -828,6 +908,9 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         locale,
       });
     } catch (err) {
+      if (runSeqRef.current === seq) {
+        setPlannedCalls((prev) => ({ ...prev, [plan.requestModelId]: modelTicks }));
+      }
       const msg = err instanceof Error ? err.message : String(err);
       return synthesizeModelOutcome({
         plan,
@@ -841,6 +924,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const seq = ++runSeqRef.current;
+    lastOutcomeLocaleRef.current = locale;
 
     setStep(4);
     setRunning(true);
@@ -867,7 +952,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
 
       try {
         for (const roundPreset of comparePlan.rounds) {
-          if (controller.signal.aborted) break;
+          if (controller.signal.aborted || runSeqRef.current !== seq) break;
           const isStealth = roundPreset === "stealth";
           setProgressText(
             strings.easy.runningCompareProgress(
@@ -904,6 +989,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
             },
             {
               onSample: (d) => {
+                if (runSeqRef.current !== seq) return;
                 if (d.side === "A") roundDoneA = d.progress?.completed ?? roundDoneA + 1;
                 if (d.side === "B") roundDoneB = d.progress?.completed ?? roundDoneB + 1;
                 setProgressCurrent(baseDone + roundDoneA + roundDoneB);
@@ -911,7 +997,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                   roundSwatches.push(
                     d.sample.parsed.canonical_hex ?? rgb255ToHex(d.sample.parsed.rgb)
                   );
-                  onActiveSwatchesChange?.(roundSwatches);
+                  onActiveSwatchesChange?.([...roundSwatches]);
                 }
               },
               onResult: (payload) => {
@@ -924,7 +1010,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
             controller.signal
           );
 
-          if (controller.signal.aborted) break;
+          if (controller.signal.aborted || runSeqRef.current !== seq) break;
           if (!roundRes) {
             errMsg = roundErr || "Comparison round failed";
             break;
@@ -934,19 +1020,21 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           else stdRes = roundRes;
         }
       } catch (err) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && runSeqRef.current === seq) {
           errMsg = err instanceof Error ? err.message : String(err);
         }
       } finally {
-        setCompareOutcome({
-          plan: comparePlan,
-          compareMode,
-          standardResult: stdRes,
-          stealthResult: stlRes,
-          error: errMsg,
-        });
-        if (controller.signal.aborted) setAborted(true);
-        setRunning(false);
+        if (runSeqRef.current === seq) {
+          setCompareOutcome({
+            plan: comparePlan,
+            compareMode,
+            standardResult: stdRes,
+            stealthResult: stlRes,
+            error: errMsg,
+          });
+          if (controller.signal.aborted) setAborted(true);
+          setRunning(false);
+        }
       }
       return;
     }
@@ -960,8 +1048,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
 
     try {
       for (let i = 0; i < plans.length; i++) {
-        if (controller.signal.aborted) {
-          setAborted(true);
+        if (controller.signal.aborted || runSeqRef.current !== seq) {
+          if (runSeqRef.current === seq) setAborted(true);
           break;
         }
         const outcome = await executeSingleModelPlan(
@@ -969,8 +1057,10 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           i,
           plans.length,
           controller,
-          completedOffsetRef
+          completedOffsetRef,
+          seq
         );
+        if (runSeqRef.current !== seq) break;
         if (controller.signal.aborted && outcome.status === "failed") {
           setAborted(true);
           break;
@@ -978,8 +1068,10 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         setModelOutcomes((prev) => [...prev, outcome]);
       }
     } finally {
-      if (controller.signal.aborted) setAborted(true);
-      setRunning(false);
+      if (runSeqRef.current === seq) {
+        if (controller.signal.aborted) setAborted(true);
+        setRunning(false);
+      }
     }
   };
 
@@ -989,6 +1081,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const seq = ++runSeqRef.current;
+    lastOutcomeLocaleRef.current = locale;
 
     setRunning(true);
     setAborted(false);
@@ -1002,15 +1096,19 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         0,
         1,
         controller,
-        offsetRef
+        offsetRef,
+        seq
       );
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && runSeqRef.current === seq) {
         setModelOutcomes((prev) =>
           prev.map((m) => (m.requestModelId === modelId ? refreshed : m))
         );
       }
     } finally {
-      setRunning(false);
+      if (runSeqRef.current === seq) {
+        if (controller.signal.aborted) setAborted(true);
+        setRunning(false);
+      }
     }
   };
 
@@ -1021,6 +1119,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const seq = ++runSeqRef.current;
+    lastOutcomeLocaleRef.current = locale;
 
     const demoPreset: ProbePreset = demoId === "drift" ? "standard" : "quick";
     const plan: EasyModelPlan = {
@@ -1061,13 +1161,15 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         },
         {
           onSample: (d) => {
+            if (runSeqRef.current !== seq) return;
             setProgressCurrent(d.progress?.completed ?? 0);
             if (d.sample?.parsed?.status === "valid" && d.sample.parsed.rgb) {
               swatches.push(d.sample.parsed.canonical_hex ?? rgb255ToHex(d.sample.parsed.rgb));
-              onActiveSwatchesChange?.(swatches);
+              onActiveSwatchesChange?.([...swatches]);
             }
           },
           onResult: (res) => {
+            if (runSeqRef.current !== seq) return;
             payload = res;
             const sw = extractSwatchesFromSamples(res.samples);
             if (sw.length > 0) onActiveSwatchesChange?.(sw);
@@ -1079,6 +1181,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         controller.signal
       );
 
+      if (runSeqRef.current !== seq) return;
       if (!controller.signal.aborted) {
         const synthesized = synthesizeModelOutcome({
           plan,
@@ -1091,6 +1194,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         setAborted(true);
       }
     } catch (err) {
+      if (runSeqRef.current !== seq) return;
       if (!controller.signal.aborted) {
         setModelOutcomes([
           synthesizeModelOutcome({
@@ -1103,7 +1207,9 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         setAborted(true);
       }
     } finally {
-      setRunning(false);
+      if (runSeqRef.current === seq) {
+        setRunning(false);
+      }
     }
   };
 

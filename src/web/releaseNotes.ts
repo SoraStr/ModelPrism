@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.6.0";
+export const APP_VERSION = "1.7.0";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,81 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "1.7.0",
+    date: "2026-12-07",
+    headline: {
+      "zh-CN": "子代理封装基准录入机制上线与全栈工程加固：新增 Antigravity v2.38.0 双模型基准（223 模型库）、IPv6 白名单防 SSRF、线性 Socket HTTP 及 Skill 凭据隔离",
+      "en-US": "Subagent baseline enrollment & full-stack hardening: Antigravity v2.38.0 dual baselines (223-model library), IPv6 allowlist SSRF defense, linear Socket HTTP, and Skill credential isolation",
+    },
+    items: [
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "子代理封装基准录入机制、跨封装自检保护与 223 模型参考库",
+          "en-US": "Subagent baseline enrollment, cross-wrapper self-audit guard, and 223-model library",
+        },
+        detail: {
+          "zh-CN":
+            "ModelPrism Skill CLI 新增 baseline subagent-plan / subagent-enroll / merge-library 全流程，支持以严格 1:1 盲测隔离方式为特定 Agent 封装环境录入 40 格标准 + 16 格隐式基准，并在样本与簇级别强制标注（模型名、Agent 名、订阅类型）三元组及可选版本号与思考档位。所有检测模式均可匹配子代理封装簇，命中为最近邻时在 WebUI、CLI 与 Markdown 报告中展示中性封装来源提示与最近纯裸 API 参考；默认裸 API 模型绑定永不被 @agent: 簇劫持，ABG-Core 的 gap12 自动跳过同底层模型孪生簇，且 subagent_self_audit 在无同封装基准时通过多尺度一致性保护避免跨封装误判换芯。官方参考库首批合入 Antigravity Desktop v2.38.0 下的 Gemini 4 Hydrogen（high / Google AI Pro）与 Gemini 4 Neon（extra_high / Google AI Ultra 5x）完整 280 样本基准（221 → 223 模型）并同步至 Skill 压缩库。",
+          "en-US":
+            "Added baseline subagent-plan, subagent-enroll, and merge-library workflows in the ModelPrism Skill CLI to enroll isolated 1:1 blind 40-cell Standard + 16-cell Stealth baselines for Agent-wrapped environments, enforcing mandatory (model, agent, subscription) provenance plus optional agentVersion and reasoningEffort metadata on every sample and cluster. All audit modes can match Agent-enrolled clusters while keeping default bare-API model binding unhijacked, deduplicating same-base-model twins in ABG-Core gap12, emitting a neutral nearestAgentBaselineNotice (with closest bare-API reference) across WebUI, CLI, and Markdown reports, and protecting un-enrolled subagent_self_audit runs from cross-wrapper false mismatches. Shipped the first two full 280-sample Antigravity Desktop v2.38.0 baselines (Gemini 4 Hydrogen High on Google AI Pro and Gemini 4 Neon Extra High on Google AI Ultra 5x), expanding the official library from 221 to 223 models and syncing the Skill gzipped bundle.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "归因门限、稀疏参考阈值与核心采集可靠性校准",
+          "en-US": "Attribution gate, sparse-reference cutoffs, and collector reliability calibration",
+        },
+        detail: {
+          "zh-CN":
+            "ABG-Core 的次名间距（gap12）现跳过同代 GPT base 与 -pro 孪生变体，并校准低重复隐式场景的无偏 U 统计量小样本救援策略；归因门限的 tauU 改为按查询与参考双侧联合深度选取。为中位重复数 2 至 4 次的参考基线（45/221 模型）保留 B3v3 阈值，恢复 40% 最小重合题组门槛以防止 7 至 8 格稀疏基线抢占 40 格深度审计。修复单有效加多报错样本误报响应缓存、双端对比未按共同格点计算重复深度、稀有色索引漏计隐式思考基线及自定义基线覆盖内置别名丢失的问题；采集器新增数组分块内容提取、Edge Relay 默认 +5s 超时余量、非 JSON 502/524 安全容错与签名异常脱敏。",
+          "en-US":
+            "ABG-Core runner-up separation (gap12) now skips GPT base/-pro twin pairs alongside calibrated sparse Stealth U-stat rescue, and attribution tauU selection aligns with joint query/reference depth. Protected 2 to 4 rep baselines (45/221 models) from over-tight B10_stage1 cutoffs and restored the 40% minimum shared-cell overlap guard against 7 to 8 cell sparse references in Deep audits. Fixed false response-caching alerts on partial-error cells, shared-cell depth calculation in Compare, cotImplicitCells indexing, and alias/family retention on custom baseline overrides; added array content-part parsing, +5s Relay timeout headroom, non-JSON 502/524 resilience, and scrubbed signature error details.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "边缘中转 128 位 IPv6 白名单防 SSRF 与线性时间 Socket HTTP 解析",
+          "en-US": "128-bit IPv6 global-unicast SSRF allowlist and linear-time Socket HTTP",
+        },
+        detail: {
+          "zh-CN":
+            "Edge Relay 与客户端 URL 安全校验升级为完整 128 位 IPv6 解析与 2000::/3 公网单播白名单（排除 Teredo、6to4、基准、文档等保留段），彻底拦截 ::127.0.0.1、::169.254.169.254、::ffff:0:127.0.0.1、100::/64 与 fec0::/10 等绕过向量；修复自定义 ALLOWED_ORIGINS 跨源场景的 OPTIONS 预检与 CORS/CORP 响应头协同。修复 socketHttp 解压炸弹超限触发未处理 Promise 拒绝的隐患，以线性时间增量 chunked 解码器替换 O(N^2) 重扫，拦截冲突的重复 Content-Length 并补齐静态资源缓存头。",
+          "en-US":
+            "Upgraded Edge Relay and client URL guards to full 128-bit IPv6 parsing with a strict 2000::/3 Global Unicast allowlist (excluding Teredo, 6to4, benchmarking, and documentation ranges), blocking bypasses such as ::127.0.0.1, ::169.254.169.254, ::ffff:0:127.0.0.1, 100::/64, and fec0::/10; fixed ALLOWED_ORIGINS CORS preflight (OPTIONS) and Cross-Origin-Resource-Policy headers. Eliminated unhandledRejection on gzip-bomb aborts in socketHttp, replaced O(N^2) chunked rescanning with a linear incremental decoder supporting trailers, rejected conflicting Content-Length headers, and restored static asset Cache-Control headers.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "Web 前端状态竞态治理、跨供应商距离读数对齐与存储加固",
+          "en-US": "WebUI race-condition guards, cross-provider distance readout alignment, and storage hardening",
+        },
+        detail: {
+          "zh-CN":
+            "距离读数表现按实际主指标展示与判定阈值，跨供应商双端对比准确以 hybrid 与 driftMax 标红标绿而不再错用 u_reg_clipped。为专业检测、双端对比、简易向导、模型发现、自定义录入及 1-bit 签名校验补齐请求序号与中止守卫，修复新运行残留旧签名卡片、中止后 Stage-2 丢失样本、离线演示切语言串用表单模型、深度面板导出 JSON 遗漏签名结果及界面暴露 URL 凭据等问题。修复简易模式顶部色带不刷新、混合样本不足时误报全部一致、Compare 第二轮失败错误被吞、Stage-2 批量账本进度错位与联合 36 格点云缺失；browserStore 现保留 CoT 与隐式 CoT 基线并明确上报存储配额超限错误，3D RGB 立方体离屏自动暂停渲染。",
+          "en-US":
+            "DistanceReadoutTable now evaluates and highlights the active primary metric, showing hybrid against tauMid and driftMax for cross-provider Compare instead of hardcoding u_reg_clipped. Added sequence and abort guards across Check, Compare, Easy Mode, model discovery, baseline enrollment, and 1-bit signature checks, fixing stale signature carry-over, aborted Stage-2 sample loss, offline demo locale-switch drift, Deep panel JSON export parity, and URL credential masking. Fixed Easy Mode Press Color Bar freeze, contradictory All Verified headers when models have insufficient samples, hidden Round-2 compare errors, Stage-2 ledger math, and joint 36-cell point clouds; browserStore now preserves CoT/Stealth-CoT cells, surfaces QuotaExceededError explicitly, and RgbCubeCanvas pauses offscreen RAF loops.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "ModelPrism Skill CLI 跨端凭据隔离、深度取证修复与采集脚本加固",
+          "en-US": "ModelPrism Skill CLI credential isolation, forensics fixes, and data script hardening",
+        },
+        detail: {
+          "zh-CN":
+            "修复 compare 与 sig-check 在跨源双端场景下向端点 B 隐式透传 MODELPRISM_API_KEY 或共享自定义头的安全漏洞，并对顶层异常与非法 --header 报错全面脱敏。修复同厂商候选过滤误按 ID 前缀匹配导致 69 个模型（如阿里 qwen 与 Mistral）失效的问题，修正隐式 CSS 大写色号误计、同模型别名查重自碰撞、离线 forensics 丢失归档 1-bit 签名、audit 追加隐式样本后归档报告不一致及损坏 baselines.json 被静默覆盖等缺陷。同步加固基线回填、合并（默认追加与原子落盘）、并发采集防二次降级与跨平台 S6a 检查脚本，重建零依赖 modelprism.mjs 并对齐双语文档。",
+          "en-US":
+            "Prevented cross-origin compare and sig-check commands from leaking MODELPRISM_API_KEY or shared custom headers to Endpoint B, and scrubbed secrets from top-level CLI errors and malformed header syntax errors. Fixed topSameVendor filtering to match by model.vendor (restoring 69/221 models such as Alibaba/qwen and Mistral), Stealth uppercase hex counting, alias self-collision in pairwise matrices, offline forensics archived signature recovery, audit --include-stealth report consistency, and refusal to overwrite corrupted baselines.json. Hardened baseline backfill, merge (default append and atomic writes), concurrent collector fallback guards, and cross-platform S6a checks, rebuilt standalone modelprism.mjs, and aligned bilingual docs.",
+        },
+      },
+    ],
+  },
   {
     version: "1.6.0",
     date: "2026-12-07",

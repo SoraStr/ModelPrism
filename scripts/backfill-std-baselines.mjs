@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseColorResponse } from "../src/core/parser.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -136,7 +137,7 @@ async function main() {
           headers: {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://modelprism.dev",
+            "HTTP-Referer": "https://modelprism.ink",
             "X-Title": "ModelPrism Std Backfill",
           },
           body: JSON.stringify({
@@ -151,11 +152,38 @@ async function main() {
           }),
           signal: AbortSignal.timeout(45000),
         });
-        const j = await resp.json();
-        const text = j?.choices?.[0]?.message?.content ?? "";
+        const rawBody = await resp.text();
+        let j = null;
+        try {
+          j = JSON.parse(rawBody);
+        } catch {}
+        const msg = j?.choices?.[0]?.message;
+        const text =
+          typeof msg?.content === "string"
+            ? msg.content
+            : Array.isArray(msg?.content)
+              ? msg.content
+                  .map((p) => (typeof p === "string" ? p : typeof p?.text === "string" ? p.text : ""))
+                  .join("")
+              : "";
+        const explicitReasoning =
+          typeof msg?.reasoning_content === "string"
+            ? msg.reasoning_content
+            : typeof msg?.reasoning === "string"
+              ? msg.reasoning
+              : "";
+        const parsed = resp.ok
+          ? parseColorResponse(text, job.format, explicitReasoning)
+          : { status: "invalid", rgb: null };
         stream.write(
           JSON.stringify({
+            trial_key: `${job.modelId}|cot_off|${job.taskId}|${job.lang}|r${job.rep}`,
+            timestamp_utc: new Date().toISOString(),
+            target_id: job.modelId,
+            claimed_model: job.modelId,
             model: job.modelId,
+            profile: "cot_off",
+            source_tag: "OR_BACKFILL",
             task_id: job.taskId,
             format: job.format,
             condition: job.condition,
@@ -163,10 +191,13 @@ async function main() {
             rep: job.rep,
             status: resp.status,
             raw_text: text,
+            explicit_reasoning: explicitReasoning,
+            parsed,
             usage: j?.usage ?? null,
+            error: resp.ok ? null : `HTTP_${resp.status}: ${rawBody.slice(0, 200)}`,
           }) + "\n"
         );
-        if (resp.ok) ok++;
+        if (resp.ok && parsed.status === "valid") ok++;
         else fail++;
       } catch {
         fail++;
@@ -175,7 +206,10 @@ async function main() {
   };
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
-  stream.end();
+  await new Promise((resolve, reject) => {
+    stream.once("error", reject);
+    stream.end(resolve);
+  });
   console.log(`\nBackfill finished: ok=${ok}, fail=${fail}, output=${outPath}`);
 }
 

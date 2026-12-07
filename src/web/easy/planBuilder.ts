@@ -1045,11 +1045,11 @@ function buildNeutralAccessNotes(
         // The verdict can be "verified match" while this note is shown, so the title
         // has to say what the drift does *not* mean.
         title: zh
-          ? "输出格式略有差异（不影响模型结论）"
-          : "Slight Formatting Difference (Identity Unaffected)",
+          ? "精确色号分布略有抖动（不影响模型结论）"
+          : "Exact Hex Distribution Jitter (Identity Unaffected)",
         detail: zh
-          ? "回答的书写格式（如大小写或是否带 #）略有不同，但核心颜色一致，通常只是中转线路差异，不代表替换或降级。"
-          : "Formatting (hash prefix or letter case) differed slightly while the colors still matched. This is normal across relays and does not indicate a swap.",
+          ? "精确十六进制色号出现轻微跨线路漂移（Hex JSD 偏高），但连续 RGB 色彩分布核心高度一致，通常源于跨供应商量化/推理栈或采样实现差异，不代表模型替换。"
+          : "Exact hex-code frequencies drifted slightly across gateways (elevated Hex JSD), while the continuous RGB color distribution still matched. This typically reflects serving-stack or sampling differences rather than a model swap.",
         affectedModels,
       });
     }

@@ -194,6 +194,8 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [sigCheckResult, setSigCheckResult] = useState<ThinkingSignatureCheckResult | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const sigCheckAbortRef = useRef<AbortController | null>(null);
+  const sigCheckSeqRef = useRef(0);
   const runSeqRef = useRef(0);
   const railFormRef = useRef<HTMLFormElement | null>(null);
   const modelInputRef = useRef<HTMLInputElement | null>(null);
@@ -204,8 +206,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      sigCheckAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    refDetailCache.current.clear();
+  }, [libraryModels]);
 
   // The stop button carries an "ESC" hint, so Escape must actually stop the run.
   // A modal dialog on top owns Escape (it closes the dialog instead).
@@ -225,9 +232,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
     if (!injectedAudit || lastInjectedTokenRef.current === injectedAudit.token) return;
     lastInjectedTokenRef.current = injectedAudit.token;
     runSeqRef.current += 1;
+    sigCheckSeqRef.current += 1;
     abortRef.current?.abort();
+    sigCheckAbortRef.current?.abort();
     const ctx = injectedAudit.endpointContext;
     setRunning(false);
+    setSigCheckRunning(false);
+    setSigCheckResult(null);
     setActiveDemoId(ctx.demoId ?? null);
     if (!ctx.demoId) {
       setProvider("custom");
@@ -305,7 +316,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
           samples: result.samples,
           claimedModel: result.report.claimedModelInput,
           requestModelId: mb?.requestModelId,
-          refModelId: mb ? mb.claimedModelId ?? undefined : effectiveClaimedId || undefined,
+          refModelId: activeDemoId
+            ? undefined
+            : mb
+              ? mb.claimedModelId ?? undefined
+              : effectiveClaimedId || undefined,
           claimedBinding: mb ? (mb.source === "manual" ? "manual" : "auto") : undefined,
           stageUsed: result.report.stageUsed,
           stage2Mode: result.report.stage2Mode,
@@ -322,7 +337,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [locale, result, running, effectiveClaimedId]);
+  }, [locale, result, running, effectiveClaimedId, activeDemoId]);
 
   const matchedLibraryModel = useMemo(() => {
     const targetId = currentBinding.claimedModelId;
@@ -391,6 +406,10 @@ export const CheckView: React.FC<CheckViewProps> = ({
   };
 
   const resetRunState = (nextTotal: number) => {
+    sigCheckSeqRef.current += 1;
+    sigCheckAbortRef.current?.abort();
+    setSigCheckRunning(false);
+    setSigCheckResult(null);
     setAborted(false);
     setSamples([]);
     setTotalCalls(nextTotal);
@@ -432,6 +451,10 @@ export const CheckView: React.FC<CheckViewProps> = ({
     if (stage === 1) {
       resetRunState(scenarioId === "drift" ? 60 : 30);
     } else {
+      sigCheckSeqRef.current += 1;
+      sigCheckAbortRef.current?.abort();
+      setSigCheckRunning(false);
+      setSigCheckResult(null);
       setTotalCalls((prev) => prev + (scenarioId === "drift" ? 60 : 30));
       setErrorMsg(null);
     }
@@ -444,10 +467,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
           scenarioId,
           stage,
           locale,
-          previousSamples: stage === 2 ? samples : undefined,
+          previousSamples: stage === 2 ? (result?.samples ?? samples) : undefined,
         },
         {
           onStart: (d) => {
+            if (runSeqRef.current !== seq) return;
             if (stage === 1 && typeof d.total === "number" && d.total > 0) {
               setTotalCalls(d.total);
             } else if (stage === 2 && typeof d.totalSamples === "number" && d.totalSamples > 0) {
@@ -455,6 +479,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
             }
           },
           onSample: (d) => {
+            if (runSeqRef.current !== seq) return;
             setSamples((prev) => [...prev, d.sample]);
             const prog = d.progress ?? d;
             if (prog.elapsedMs != null) setElapsedMs(prog.elapsedMs);
@@ -463,11 +488,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
             }
           },
           onResult: (payload) => {
+            if (runSeqRef.current !== seq) return;
             setResult(payload);
             setSamples(payload.samples);
             onAnnounce(payload.report.headline);
           },
           onError: (msg) => {
+            if (runSeqRef.current !== seq) return;
             setAborted(false);
             setErrorMsg(msg);
           },
@@ -493,6 +520,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const runLiveStage2Internal = async (
     stage1Samples: ProbeSample[],
     controller: AbortController,
+    seq: number,
     stage2Mode: "independent" | "append" = "independent",
     prevStats?: { plannedCalls?: number; failedCalls?: number }
   ) => {
@@ -528,6 +556,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
       },
       {
         onStart: (d) => {
+          if (runSeqRef.current !== seq) return;
           const nextTotal =
             effectiveMode === "independent"
               ? typeof d.total === "number" && d.total > 0
@@ -538,6 +567,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           if (nextTotal > 0) setTotalCalls(nextTotal);
         },
         onSample: (d) => {
+          if (runSeqRef.current !== seq) return;
           setSamples((prev) => [...prev, d.sample]);
           const prog = d.progress ?? d;
           if (prog.elapsedMs != null) setElapsedMs(prog.elapsedMs);
@@ -546,11 +576,15 @@ export const CheckView: React.FC<CheckViewProps> = ({
           }
         },
         onResult: (payload) => {
+          if (runSeqRef.current !== seq) return;
           setResult(payload);
           setSamples(payload.samples);
           onAnnounce(payload.report.headline);
         },
-        onError: (msg) => setErrorMsg(msg),
+        onError: (msg) => {
+          if (runSeqRef.current !== seq) return;
+          setErrorMsg(msg);
+        },
       },
       controller.signal
     );
@@ -608,11 +642,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
         },
         {
           onStart: (d) => {
+            if (runSeqRef.current !== seq) return;
             if (typeof d.total === "number" && d.total > 0) {
               setTotalCalls(d.total);
             }
           },
           onSample: (d) => {
+            if (runSeqRef.current !== seq) return;
             setSamples((prev) => [...prev, d.sample]);
             const prog = d.progress ?? d;
             if (prog.elapsedMs != null) setElapsedMs(prog.elapsedMs);
@@ -621,12 +657,14 @@ export const CheckView: React.FC<CheckViewProps> = ({
             }
           },
           onResult: (payload) => {
+            if (runSeqRef.current !== seq) return;
             stage1Payload = payload;
             setResult(payload);
             setSamples(payload.samples);
             onAnnounce(payload.report.headline);
           },
           onError: (msg) => {
+            if (runSeqRef.current !== seq) return;
             setAborted(false);
             setErrorMsg(msg);
           },
@@ -640,12 +678,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
       if (
         autoStage2 &&
         s1 &&
+        runSeqRef.current === seq &&
         !controller.signal.aborted &&
         !s1.report.insufficientData &&
         s1.report.recommendStage2 &&
         s1.report.stageUsed === "stage1"
       ) {
-        await runLiveStage2Internal(s1.samples, controller, "independent", {
+        await runLiveStage2Internal(s1.samples, controller, seq, "independent", {
           plannedCalls: s1.report.queryStats.plannedCalls,
           failedCalls: s1.report.queryStats.failedCalls,
         });
@@ -673,6 +712,10 @@ export const CheckView: React.FC<CheckViewProps> = ({
     }
     if (!result) return;
     abortRef.current?.abort();
+    sigCheckSeqRef.current += 1;
+    sigCheckAbortRef.current?.abort();
+    setSigCheckRunning(false);
+    setSigCheckResult(null);
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++runSeqRef.current;
@@ -680,7 +723,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setAborted(false);
     setErrorMsg(null);
     try {
-      await runLiveStage2Internal(samples, controller, stage2Mode, {
+      await runLiveStage2Internal(result.samples, controller, seq, stage2Mode, {
         plannedCalls: result.report.queryStats.plannedCalls,
         failedCalls: result.report.queryStats.failedCalls,
       });
@@ -775,9 +818,16 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const isCandSameAsClaimed = Boolean(topCandidateId && topCandidateId === claimedResolvedId);
 
   const runningFacts = useMemo<FactEntry[]>(() => {
-    const epText = activeDemoId
-      ? "replay://holdout/S3"
-      : baseUrl.replace(/^https?:\/\//, "").split("/")[0] || "—";
+    let epText = "—";
+    if (activeDemoId) {
+      epText = "replay://holdout/S3";
+    } else if (baseUrl.trim()) {
+      try {
+        epText = new URL(baseUrl.trim()).host || "—";
+      } catch {
+        epText = baseUrl.replace(/^https?:\/\/[^/@]*@/, "").replace(/^https?:\/\//, "").split("/")[0] || "—";
+      }
+    }
     const modeWord =
       preset === "quick"
         ? locale === "zh-CN"
@@ -1023,20 +1073,37 @@ export const CheckView: React.FC<CheckViewProps> = ({
   );
 
   const handleRunSigCheck = async () => {
+    sigCheckAbortRef.current?.abort();
+    const controller = new AbortController();
+    sigCheckAbortRef.current = controller;
+    const sigSeq = ++sigCheckSeqRef.current;
+    const activeRunSeq = runSeqRef.current;
     setSigCheckRunning(true);
+    setErrorMsg(null);
     try {
-      const r = await runThinkingSignatureCheck({
-        baseUrl: baseUrl.trim(),
-        apiKey: apiKey.trim() || undefined,
-        model: model.trim(),
-        protocol: "anthropic-messages",
-        accountId: accountId.trim() || undefined,
-        extraHeaders: rowsToExtraHeaders(customHeaders),
-        transport,
-      });
+      const r = await runThinkingSignatureCheck(
+        {
+          baseUrl: baseUrl.trim(),
+          apiKey: apiKey.trim() || undefined,
+          model: model.trim(),
+          protocol: "anthropic-messages",
+          accountId: accountId.trim() || undefined,
+          extraHeaders: rowsToExtraHeaders(customHeaders),
+          transport,
+        },
+        controller.signal
+      );
+      if (sigCheckSeqRef.current !== sigSeq || runSeqRef.current !== activeRunSeq) return;
       setSigCheckResult(r);
+    } catch (err) {
+      if (sigCheckSeqRef.current !== sigSeq || runSeqRef.current !== activeRunSeq) return;
+      if ((err as Error).name !== "AbortError") {
+        setErrorMsg((err as Error).message);
+      }
     } finally {
-      setSigCheckRunning(false);
+      if (sigCheckSeqRef.current === sigSeq) {
+        setSigCheckRunning(false);
+      }
     }
   };
 
@@ -1603,6 +1670,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
                   result.report.topCandidate?.metrics
                 }
                 tauMid={result.report.thresholdUsed.tauMid}
+                primaryMetric={result.report.thresholdUsed.metric}
                 permutationPValue={result.report.permutationPValue}
                 locale={locale}
                 strings={strings}
@@ -1670,7 +1738,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
               onExportJson={() =>
                 downloadJson(
                   `hueprint-report-${shortModelId(result.report.claimedModelInput)}.json`,
-                  result
+                  effectiveReport ? { ...result, report: effectiveReport } : result
                 )
               }
             />

@@ -1872,4 +1872,279 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(rl2.status).toBe(200);
     expect(rl3.status).toBe(429);
   });
+
+  it("enforces IPv6 global-unicast allowlist, ALLOWED_ORIGINS CORS, safe gzip-bomb abort, metrics/store invariants, and hybrid DistanceReadoutTable", async () => {
+    const { gzipSync } = await import("node:zlib");
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { detectQueryAnomalies, groupSamplesByCell } = await import("../src/core/metrics.js");
+    const { DistanceReadoutTable } = await import("../src/web/components/SwatchBook.js");
+    const { getWebStrings } = await import("../src/web/i18n/webI18n.js");
+    const { saveBrowserCustomBaseline, validateBaselineModelOrThrow } = await import(
+      "../src/web/browserStore.js"
+    );
+
+    // 1. IPv6 SSRF bypass vectors blocked; global unicast allowed
+    const blockedIpv6Urls = [
+      "https://[::127.0.0.1]/v1/chat/completions",
+      "https://[::169.254.169.254]/latest/meta-data/",
+      "https://[::ffff:0:127.0.0.1]/v1/chat/completions",
+      "https://[::ffff:0:169.254.169.254]/v1/chat/completions",
+      "https://[100::1]/v1/chat/completions",
+      "https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/v1/chat/completions", // Teredo
+      "https://[2002:7f00:1::1]/v1/chat/completions", // 6to4
+      "https://[fec0::1]/v1/chat/completions", // deprecated site-local
+      "https://[2001:db8::1]/v1/chat/completions", // documentation
+    ];
+    for (const u of blockedIpv6Urls) {
+      expect(() => assertPublicOutboundUrl(u), `expected SSRF block for ${u}`).toThrow();
+    }
+    expect(assertPublicOutboundUrl("https://[2606:4700:4700::1111]/v1/chat/completions").hostname).toBe(
+      "[2606:4700:4700::1111]"
+    );
+
+    // 2. ALLOWED_ORIGINS CORS + OPTIONS preflight works while unconfigured cross-origin stays 403
+    const partnerOrigin = "https://partner.example.org";
+    const envWithAllowed = { ALLOWED_ORIGINS: partnerOrigin };
+    const optRes = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/probe`, {
+        method: "OPTIONS",
+        headers: { Origin: partnerOrigin, "Sec-Fetch-Site": "cross-site" },
+      }),
+      envWithAllowed
+    );
+    expect(optRes.status).toBe(204);
+    expect(optRes.headers.get("Access-Control-Allow-Origin")).toBe(partnerOrigin);
+    expect(optRes.headers.get("Cross-Origin-Resource-Policy")).toBe("cross-origin");
+
+    const postPartner = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/probe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: partnerOrigin,
+          "Sec-Fetch-Site": "cross-site",
+          "Sec-Fetch-Mode": "cors",
+          "Sec-Fetch-Dest": "empty",
+        },
+        body: JSON.stringify({
+          url: "https://api.openai.com/v1/chat/completions",
+          headers: {},
+          body: "{}",
+        }),
+      }),
+      envWithAllowed,
+      { upstreamFetch: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }) }
+    );
+    expect(postPartner.status).toBe(200);
+    expect(postPartner.headers.get("Access-Control-Allow-Origin")).toBe(partnerOrigin);
+
+    const postEvil = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/probe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://evil.example.net",
+          "Sec-Fetch-Site": "cross-site",
+        },
+        body: JSON.stringify({
+          url: "https://api.openai.com/v1/chat/completions",
+          headers: {},
+          body: "{}",
+        }),
+      }),
+      envWithAllowed
+    );
+    expect(postEvil.status).toBe(403);
+
+    // 3. socketHttp.ts: gzip decompression bomb rejects cleanly with RangeError and ZERO unhandledRejection
+    const makeMockSocketConnect = (rawResponse: Uint8Array): TcpSocketConnectFn => () => ({
+      readable: new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          ctrl.enqueue(rawResponse);
+          ctrl.close();
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({ write() {} }),
+      closed: Promise.resolve(),
+      close: async () => {},
+    });
+
+    const bigPlain = Buffer.alloc(128 * 1024, "A");
+    const gzBomb = gzipSync(bigPlain);
+    const gzHeader = Buffer.from(
+      `HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${gzBomb.byteLength}\r\nConnection: close\r\n\r\n`,
+      "utf8"
+    );
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await expect(
+        executeSocketHttpRequest(makeMockSocketConnect(Buffer.concat([gzHeader, gzBomb])), {
+          url: new URL("http://93.184.216.34/v1/chat/completions"),
+          method: "POST",
+          headers: {},
+          body: "{}",
+          maxResponseBytes: 4096,
+        })
+      ).rejects.toThrow(/exceeds 4096 bytes/i);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+
+    // 4. socketHttp.ts: conflicting Content-Length rejected; chunked with trailers decoded cleanly
+    const conflictRaw = Buffer.from(
+      "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\nhello",
+      "utf8"
+    );
+    await expect(
+      executeSocketHttpRequest(makeMockSocketConnect(conflictRaw), {
+        url: new URL("http://93.184.216.34/v1/models"),
+        method: "GET",
+        headers: {},
+        maxResponseBytes: 4096,
+      })
+    ).rejects.toThrow(/Conflicting Content-Length/i);
+
+    const chunkedTrailerRaw = Buffer.from(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: ok\r\n\r\n",
+      "utf8"
+    );
+    const chunkedRes = await executeSocketHttpRequest(makeMockSocketConnect(chunkedTrailerRaw), {
+      url: new URL("http://93.184.216.34/v1/models"),
+      method: "GET",
+      headers: {},
+      maxResponseBytes: 4096,
+    });
+    expect(await chunkedRes.text()).toBe("hello world");
+
+    // 5. detectQueryAnomalies: 1 valid + 2 fast error samples must NOT trigger response_caching_suspect
+    const partialErrSamples: ProbeSample[] = [
+      {
+        trial_key: "t1",
+        task_id: "hex_warm",
+        format: "hex",
+        lang: "en",
+        temperature: 1.0,
+        rep: 1,
+        raw_text: "#FF6B35",
+        latency_ms: 900,
+        parsed: parseColorResponse("#FF6B35", "hex"),
+      },
+      {
+        trial_key: "t2",
+        task_id: "hex_warm",
+        format: "hex",
+        lang: "en",
+        temperature: 1.0,
+        rep: 2,
+        raw_text: "Error",
+        latency_ms: 15,
+        parsed: parseColorResponse("Error", "hex"),
+      },
+      {
+        trial_key: "t3",
+        task_id: "hex_warm",
+        format: "hex",
+        lang: "en",
+        temperature: 1.0,
+        rep: 3,
+        raw_text: "Error",
+        latency_ms: 12,
+        parsed: parseColorResponse("Error", "hex"),
+      },
+    ];
+    const anoms = detectQueryAnomalies(partialErrSamples, { locale: "en-US" });
+    expect(anoms.some((a) => a.code === "response_caching_suspect")).toBe(false);
+
+    // 6. browserStore: preserves cotCells/cotImplicitCells, deduplicates swatches, and surfaces QuotaExceededError
+    const validated = validateBaselineModelOrThrow({
+      id: "custom/cot-keep",
+      cells: {
+        "hex_random|en": {
+          rgb: [
+            [16, 32, 48],
+            [16, 32, 48],
+            [64, 80, 96],
+          ],
+          syntaxCounts: {},
+          nTotal: 3,
+          nValid: 3,
+        },
+      },
+      cotCells: {
+        "hex_random|en": {
+          rgb: [[100, 120, 140]],
+          syntaxCounts: {},
+          nTotal: 1,
+          nValid: 1,
+        },
+      },
+      cotImplicitCells: {
+        "imp_brand_primary|en": {
+          rgb: [[20, 40, 60]],
+          syntaxCounts: {},
+          nTotal: 1,
+          nValid: 1,
+        },
+      },
+    });
+    expect(validated.cotCells?.["hex_random|en"]?.rgb).toHaveLength(1);
+    expect(validated.cotImplicitCells?.["imp_brand_primary|en"]?.rgb).toHaveLength(1);
+    expect(validated.signatureSwatches).toEqual(["#102030", "#405060"]);
+
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    try {
+      (globalThis as Record<string, unknown>).window = {
+        localStorage: {
+          getItem: () => null,
+          setItem: () => {
+            throw new Error("QuotaExceededError");
+          },
+          removeItem: () => {},
+        },
+      };
+      expect(() => saveBrowserCustomBaseline(validated)).toThrow(/quota exceeded/i);
+    } finally {
+      if (origWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+      else (globalThis as Record<string, unknown>).window = origWindow;
+    }
+
+    // 7. DistanceReadoutTable: cross-provider primaryMetric="hybrid" evaluates hybrid against tauMid & driftMax
+    const htmlHybrid = renderToStaticMarkup(
+      React.createElement(DistanceReadoutTable, {
+        metrics: {
+          robust_manifold: 0.2,
+          hybrid: 0.25,
+          hybrid_reg: 0.24,
+          soft_voxel_jsd: 0.1,
+          energy_reg: 0.09,
+          voxel_jsd: 0.12,
+          hex_jsd: 0.2,
+          energy_norm: 0.1,
+          energy_raw: 8,
+          w2_norm: 0.1,
+          w2_raw: 7,
+          w2_centroid: 5,
+          w2_cov: 2,
+          side_jsd: 0.05,
+          u_e2: 0.08,
+          u_reg_signed: 0.08,
+          u_reg_clipped: 0.08,
+        },
+        tauMid: 0.315,
+        driftMax: 0.415,
+        primaryMetric: "hybrid",
+        permutationPValue: 0.4,
+        locale: "en-US",
+        strings: getWebStrings("en-US"),
+      })
+    );
+    expect(htmlHybrid).toContain("hybrid  tau 0.3150");
+    expect(htmlHybrid).toContain("0.2500");
+    expect(htmlHybrid).toContain('class="badge ok"');
+  });
 });

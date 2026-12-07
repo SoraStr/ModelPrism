@@ -1,0 +1,27 @@
+{
+  "name": "modelprism-skill",
+  "version": "1.0.0",
+  "private": false,
+  "description": "Standalone zero-dependency Agent Skill edition of ModelPrism (HuePrint) for full-pipeline LLM model identity verification, forensic auditing, and subagent self-audit.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "modelprism": "./scripts/modelprism.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm run build && npm test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

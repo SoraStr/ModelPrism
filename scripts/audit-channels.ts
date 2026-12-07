@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  applySignatureCheckToReport,
   collectProbes,
   computeAggregateDistance,
   crossVerifyThinkingSignature,
@@ -9,6 +10,8 @@ import {
   loadReferenceLibrary,
   loadThresholds,
   normalizeProtocol,
+  redactSecrets,
+  redactUrlCredentials,
   resolveStage2Preset,
   verifyEndpoint,
   verifyEndpointThinkingSignature,
@@ -48,6 +51,11 @@ function maskKey(k: string): string {
   const clean = k.trim();
   if (clean.length <= 12) return "***";
   return `${clean.slice(0, 7)}...${clean.slice(-4)}`;
+}
+
+function safeFileSlug(label: string): string {
+  const clean = label.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "");
+  return clean || "channel";
 }
 
 function parseArgs(argv: string[]): Record<string, string | boolean> {
@@ -132,7 +140,7 @@ async function preflightChannel(ch: ChannelInput): Promise<{
 
   let lastErr = "";
   const r1 = await testCall(Boolean(ch.foldSystemIntoUser)).catch((e) => {
-    lastErr = String(e);
+    lastErr = redactSecrets(String(e), [ch.apiKey]);
     return null;
   });
   if (!r1 || r1.samples.length === 0) {
@@ -282,6 +290,7 @@ async function main() {
   const results = await Promise.all(
     channels.map(async (ch): Promise<ChannelAuditResult> => {
       const maskedKey = maskKey(ch.apiKey);
+      const safeBaseUrl = redactUrlCredentials(ch.baseUrl);
       const proto = normalizeProtocol(ch.protocol, ch.baseUrl, ch.model);
       const pre = await preflightChannel(ch);
       if (!pre.ok) {
@@ -289,7 +298,7 @@ async function main() {
         return {
           label: ch.label,
           maskedKey,
-          baseUrl: ch.baseUrl,
+          baseUrl: safeBaseUrl,
           model: ch.model,
           protocol: proto,
           foldSystemIntoUser: pre.foldSystemIntoUser,
@@ -312,26 +321,43 @@ async function main() {
         promptsBattery,
       });
       let allSamples = col1.samples;
+      let plannedCalls = col1.totalCalls;
+      let failedCalls = col1.failedCount;
       let report = await verifyEndpoint({
         claimedModel: ch.model,
         samples: allSamples,
+        plannedCalls,
+        failedCalls,
         locale: "zh-CN",
         library,
         thresholds,
       });
 
       if (stage2Auto && report.recommendStage2 && report.stageUsed === "stage1") {
-        const s2Preset = resolveStage2Preset(preset, allSamples);
+        const s2Preset = resolveStage2Preset(preset, allSamples, "independent");
+        const s2Mode: "independent" | "append" =
+          s2Preset === "stage2_confirm" ? "independent" : "append";
         const col2 = await collectProbes({
           target,
           preset: s2Preset,
           concurrency,
           promptsBattery,
         });
-        allSamples = [...allSamples, ...col2.samples];
+        if (s2Mode === "independent") {
+          allSamples = col2.samples;
+          plannedCalls = col2.totalCalls;
+          failedCalls = col2.failedCount;
+        } else {
+          allSamples = [...allSamples, ...col2.samples];
+          plannedCalls += col2.totalCalls;
+          failedCalls += col2.failedCount;
+        }
         report = await verifyEndpoint({
           claimedModel: ch.model,
           samples: allSamples,
+          plannedCalls,
+          failedCalls,
+          stage2Mode: s2Mode,
           locale: "zh-CN",
           library,
           thresholds,
@@ -345,6 +371,7 @@ async function main() {
           ...target,
           protocol: "anthropic-messages",
         });
+        report = applySignatureCheckToReport(report, sigCheck);
       }
 
       console.log(
@@ -353,7 +380,7 @@ async function main() {
       return {
         label: ch.label,
         maskedKey,
-        baseUrl: ch.baseUrl,
+        baseUrl: safeBaseUrl,
         model: ch.model,
         protocol: proto,
         foldSystemIntoUser: pre.foldSystemIntoUser,
@@ -442,7 +469,7 @@ async function main() {
   );
   for (const r of active) {
     fs.writeFileSync(
-      path.join(outDir, `${r.label}.json`),
+      path.join(outDir, `${safeFileSlug(r.label)}.json`),
       JSON.stringify(
         {
           label: r.label,

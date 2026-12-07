@@ -10,11 +10,11 @@
  * Usage:
  *   node scripts/check-s6a-unseen.mjs [--data-dir /path/to/s6a/data] [--max-standard-false-pass 4]
  */
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { build as esbuildBuild } from "esbuild";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -56,18 +56,14 @@ function tokenSetForModel(m) {
 
 async function loadCoreVerdict() {
   const tmpFile = path.join(os.tmpdir(), `modelprism-s6a-verdict-${process.pid}.mjs`);
-  const esbuildBin = path.join(ROOT, "node_modules", ".bin", "esbuild");
-  execFileSync(
-    esbuildBin,
-    [
-      path.join(ROOT, "src", "core", "verdict.ts"),
-      "--bundle",
-      "--platform=node",
-      "--format=esm",
-      `--outfile=${tmpFile}`,
-    ],
-    { stdio: "pipe" }
-  );
+  await esbuildBuild({
+    entryPoints: [path.join(ROOT, "src", "core", "verdict.ts")],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    outfile: tmpFile,
+    logLevel: "silent",
+  });
   try {
     const mod = await import(pathToFileURL(tmpFile).href);
     return mod;

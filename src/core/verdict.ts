@@ -12,10 +12,11 @@ import {
   ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U,
   ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE,
   ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U,
+  buildNearestAgentBaselineNotice,
   getDictionary,
 } from "./i18n.js";
 import { loadReferenceLibrary, loadThresholds, resolveReferenceModel } from "./library.js";
-import type { ModelBinding } from "./modelBinding.js";
+import { isSameBaseModelPair, type ModelBinding } from "./modelBinding.js";
 import { getPresetScheduleSpec, resolveStage2Preset } from "./prompts.js";
 import {
   computeAggregateDistance,
@@ -622,14 +623,20 @@ function evaluateAttributionGate(params: {
   const refMedianN = median(sharedNs);
   const queryMedianN = median(Object.values(queryCells).map((c) => c.n_valid));
 
-  // GPT base / `-pro` pairs share nearly identical color priors; measure runner-up separation
-  // against the closest distinct model so a `-pro` twin never suppresses `gap12` to 0-1.
+  // GPT base / `-pro` pairs and bare-API / `@agent:` wrapper clusters share the same underlying
+  // model priors; measure runner-up separation against the closest distinct model so a twin never
+  // suppresses `gap12` to 0-1.
   const rivalCandidate =
-    candidates?.slice(1).find((c) => !isGptProVariantPair(topCandidate, c)) ?? secondCandidate;
+    candidates?.slice(1).find(
+      (c) => !isGptProVariantPair(topCandidate, c) && !isSameBaseModelPair(topCandidate, c)
+    ) ?? secondCandidate;
 
+  // Use the effective joint depth (query vs top1 reference) when picking tauU so sparse 2-3 rep
+  // references are not penalized against tighter Stage-2 (6v6) cutoffs.
+  const gateThresh = selectThreshold(thresholds, queryCells, true, undefined, refMedianN);
   const protCutoffs = (thresholds.cutoffs as Record<string, Record<string, { tau_mid?: number }>>)[
-    protocol
-  ];
+    gateThresh.protocol
+  ] ?? (thresholds.cutoffs as Record<string, Record<string, { tau_mid?: number }>>)[protocol];
   const tauU = protCutoffs?.u_reg_clipped?.tau_mid;
   const top1ScoreU =
     topCandidate.metrics.u_reg_clipped !== null && tauU !== undefined && tauU > 0
@@ -717,12 +724,14 @@ function getStandardModelCells(
   model: ReferenceModel,
   mode: "standard" | "implicit" | "both"
 ): Record<string, CellSummary> {
+  if (mode === "implicit") {
+    if (!model.implicitCells || Object.keys(model.implicitCells).length === 0) {
+      return {};
+    }
+    return summarizeCellMap(model.implicitCells);
+  }
   const sourceCells: Record<string, ReferenceCell> =
-    mode === "both"
-      ? { ...model.cells, ...(model.implicitCells ?? {}) }
-      : mode === "implicit" && model.implicitCells && Object.keys(model.implicitCells).length > 0
-        ? model.implicitCells
-        : model.cells;
+    mode === "both" ? { ...model.cells, ...(model.implicitCells ?? {}) } : model.cells;
   return summarizeCellMap(sourceCells);
 }
 
@@ -800,6 +809,8 @@ function selectThreshold(
   tauMid: number;
   tauEnergy: number;
   tauHybrid: number;
+  tauHybridReg: number;
+  tauManifold: number;
   tauU0?: number;
   stageUsed: "stage1" | "stage2";
 } {
@@ -830,6 +841,14 @@ function selectThreshold(
         tauEnergy: thresholds.cutoffs.B10_stage2.energy_reg.tau_mid,
         tauHybrid:
           thresholds.cutoffs.B10_stage2.hybrid?.tau_mid ?? thresholds.cutoffs.B6v6.hybrid.tau_mid,
+        tauHybridReg:
+          thresholds.cutoffs.B10_stage2.hybrid_reg?.tau_mid ??
+          thresholds.cutoffs.B6v6.hybrid_reg?.tau_mid ??
+          0.256,
+        tauManifold:
+          thresholds.cutoffs.B10_stage2.robust_manifold?.tau_mid ??
+          thresholds.cutoffs.B6v6.robust_manifold?.tau_mid ??
+          0.145,
         stageUsed,
       };
     }
@@ -839,14 +858,17 @@ function selectThreshold(
       tauMid: thresholds.cutoffs.B6v6[metric].tau_mid,
       tauEnergy: thresholds.cutoffs.B6v6.energy_reg.tau_mid,
       tauHybrid: thresholds.cutoffs.B6v6.hybrid.tau_mid,
+      tauHybridReg: thresholds.cutoffs.B6v6.hybrid_reg?.tau_mid ?? 0.256,
+      tauManifold: thresholds.cutoffs.B6v6.robust_manifold?.tau_mid ?? 0.145,
       tauU0: thresholds.cutoffs.B6v6[metric].tau_u0,
       stageUsed,
     };
   }
 
-  // Ultra-sparse 2-rep references have elevated U-stat variance; avoid shrinking below B3v3 on 10-cell slices.
-  const isUltraSparseRef = refMedianReps != null && refMedianReps <= 2;
-  if (nCells <= 12 && !isUltraSparseRef) {
+  // B10_stage1 was calibrated on 6-rep reference vs 3-rep query (6v3); only apply it when the
+  // reference side actually has >= 5 median reps so 2-4 rep references are judged against B3v3.
+  const refSupportsB10Stage1 = refMedianReps == null || refMedianReps >= 5;
+  if (nCells <= 12 && refSupportsB10Stage1) {
     return {
       protocol: "B10_stage1",
       metric,
@@ -854,6 +876,14 @@ function selectThreshold(
       tauEnergy: thresholds.cutoffs.B10_stage1.energy_reg.tau_mid,
       tauHybrid:
         thresholds.cutoffs.B10_stage1.hybrid?.tau_mid ?? thresholds.cutoffs.B3v3.hybrid.tau_mid,
+      tauHybridReg:
+        thresholds.cutoffs.B10_stage1.hybrid_reg?.tau_mid ??
+        thresholds.cutoffs.B3v3.hybrid_reg?.tau_mid ??
+        0.303,
+      tauManifold:
+        thresholds.cutoffs.B10_stage1.robust_manifold?.tau_mid ??
+        thresholds.cutoffs.B3v3.robust_manifold?.tau_mid ??
+        0.174,
       stageUsed,
     };
   }
@@ -863,6 +893,8 @@ function selectThreshold(
     tauMid: thresholds.cutoffs.B3v3[metric].tau_mid,
     tauEnergy: thresholds.cutoffs.B3v3.energy_reg.tau_mid,
     tauHybrid: thresholds.cutoffs.B3v3.hybrid.tau_mid,
+    tauHybridReg: thresholds.cutoffs.B3v3.hybrid_reg?.tau_mid ?? 0.303,
+    tauManifold: thresholds.cutoffs.B3v3.robust_manifold?.tau_mid ?? 0.174,
     tauU0: thresholds.cutoffs.B3v3[metric].tau_u0,
     stageUsed,
   };
@@ -994,7 +1026,10 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const validWithReasoning = validSamples.filter(sampleHasReasoning).length;
   const queryCotRate =
     validSamples.length > 0 ? validWithReasoning / validSamples.length : 0;
-  const evaluateCotProfile = queryCotRate >= 0.15;
+  // Subagent replies hide host internal reasoning tokens, so always evaluate both standard and cot_low
+  // profiles during subagent self-audits to avoid missing thinking-enabled baselines.
+  const evaluateCotProfile =
+    queryCotRate >= 0.15 || options.scoringMode === "subagent_self_audit";
   const latencies = options.samples
     .map((s) => s.latency_ms)
     .filter((v): v is number => v != null && Number.isFinite(v));
@@ -1117,7 +1152,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const baseMinRequired = Math.max(2, Math.ceil(queryCellKeys.length * 0.4));
   const requiredMinSharedForRef =
     queryCellKeys.length >= 4
-      ? Math.min(queryCellKeys.length, requiredMinCells >= 5 ? 5 : 4)
+      ? Math.min(queryCellKeys.length, Math.max(baseMinRequired, requiredMinCells >= 5 ? 5 : 4))
       : Math.min(2, queryCellKeys.length);
   const requiredMinJointQualified =
     plannedCalls >= 20 && queryCellKeys.length >= 4
@@ -1220,8 +1255,11 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       matchScore: distanceToMatchScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
       metrics: agg.metrics,
       sameFamilyAsClaimed: claimedRef ? model.family === claimedRef.family : false,
-      sameModelVariantAsClaimed: isGptProVariantPair(claimedDescriptor, model),
+      sameModelVariantAsClaimed:
+        isGptProVariantPair(claimedDescriptor, model) ||
+        isSameBaseModelPair(claimedDescriptor, model),
       reasoningProfile,
+      ...(model.agentEnrollment ? { agentEnrollment: model.agentEnrollment } : {}),
     });
   }
 
@@ -1459,9 +1497,15 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     let usedSmallBaselineRescue = false;
 
     const suspiciousCeiling = tau * 1.35;
+    const topIsSameBaseAgentCluster =
+      topCandidate !== null && isSameBaseModelPair(claimedRef, topCandidate);
+    const topIsClaimedOrTwin =
+      topCandidate !== null &&
+      (topCandidate.modelId === claimedCandidate.modelId || topIsSameBaseAgentCluster);
     const hasBetterOther =
       topCandidate !== null &&
       topCandidate.modelId !== claimedCandidate.modelId &&
+      !topIsSameBaseAgentCluster &&
       !claimedRef.isCustom &&
       attrTop < attrClaimed - 0.25 &&
       topCandidate.metrics.energy_reg < claimedCandidate.metrics.energy_reg &&
@@ -1469,21 +1513,86 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     const topIsGptProVariant =
       topCandidate !== null && isGptProVariantPair(claimedRef, topCandidate);
 
-    if (dClaimed <= tau && !hasBetterOther) {
+    // When a subagent self-audit checks against a bare-API claimed model, if a subagent-enrolled
+    // wrapper cluster for the SAME underlying model ranks #1 and passes its strict cutoff cleanly,
+    // treat it as a verified match corroborated by the same-model wrapper baseline.
+    let sameBaseAgentMatch: { dist: number; tau: number; protocol: string; metric: "u_reg_clipped" | "energy_reg" } | null =
+      null;
+    if (
+      options.scoringMode === "subagent_self_audit" &&
+      !claimedRef.agentEnrollment &&
+      topIsSameBaseAgentCluster &&
+      topCandidate
+    ) {
+      const topAgentCells = modelCellsCache.get(topCandidate.modelId);
+      const topAgentSharedNs: number[] = [];
+      if (topAgentCells) {
+        for (const ck of Object.keys(queryCells)) {
+          const rc = topAgentCells[ck];
+          if (rc) topAgentSharedNs.push(rc.n_valid);
+        }
+      }
+      const topAgentRefMedN = median(topAgentSharedNs);
+      const topAgentThresh =
+        topAgentRefMedN !== null
+          ? selectThreshold(thresholds, queryCells, canUseUStat, options.stage, topAgentRefMedN)
+          : thresh;
+      const effTopAgent = candidateEffectiveMetric(topCandidate.metrics, topAgentThresh);
+      if (effTopAgent.dist <= effTopAgent.tau) {
+        sameBaseAgentMatch = {
+          dist: effTopAgent.dist,
+          tau: effTopAgent.tau,
+          protocol: topAgentThresh.protocol,
+          metric: effTopAgent.metric,
+        };
+      }
+    }
+
+    // Cross-wrapper guard for subagent self-audit vs bare-API baseline: heavy IDE/agent system
+    // prompts can push sharp frontier models slightly past the bare-API single-scale U cutoff
+    // while multi-scale cross-wrapper metrics (hybrid_reg & robust_manifold) remain aligned:
+    //   (a) claimed (or its @agent: twin) ranks #1 with multi-scale alignment; OR
+    //   (b) no other model passes ABG attribution (`lowNeighbors`), both hybrid_reg and
+    //       robust_manifold fall strictly <= tau_mid, hex_jsd <= 0.55, and dClaimed <= 1.50*tau.
+    // Mark borderline (suspicious) rather than false mismatch without loosening real swaps.
+    const isSubagentCrossWrapperAligned =
+      options.scoringMode === "subagent_self_audit" &&
+      !claimedRef.agentEnrollment &&
+      ((topIsClaimedOrTwin &&
+        claimedCandidate.metrics.hybrid_reg <= claimedThresh.tauHybridReg * 1.15 &&
+        claimedCandidate.metrics.robust_manifold <= claimedThresh.tauManifold * 1.15 &&
+        dClaimed <= tau * 2.0) ||
+        (lowNeighbors &&
+          claimedCandidate.metrics.hybrid_reg <= claimedThresh.tauHybridReg &&
+          claimedCandidate.metrics.robust_manifold <= claimedThresh.tauManifold &&
+          claimedCandidate.metrics.hex_jsd <= 0.55 &&
+          dClaimed <= tau * 1.5));
+
+    if ((dClaimed <= tau && !hasBetterOther) || sameBaseAgentMatch !== null) {
       verdict = "match";
       attributionConfirmed = true;
-      const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.55;
+      const matchDist = sameBaseAgentMatch ? sameBaseAgentMatch.dist : dClaimed;
+      const matchTau = sameBaseAgentMatch ? sameBaseAgentMatch.tau : tau;
+      if (sameBaseAgentMatch) {
+        syncEffectiveThreshold(
+          { metric: sameBaseAgentMatch.metric, tau: sameBaseAgentMatch.tau },
+          sameBaseAgentMatch.protocol
+        );
+        matchScore = distanceToMatchScore(matchDist, matchTau);
+      }
+      const matchedCandidate = sameBaseAgentMatch && topCandidate ? topCandidate : claimedCandidate;
+      const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
       headline = hasSurfaceDrift
         ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedRef.id, matchScore)
         : dict.verdictHeadlines.match(claimedRef.id, matchScore);
       summary = hasSurfaceDrift
         ? dict.verdictSummaries.matchWithSurfaceDrift(
             claimedRef.id,
-            dClaimed,
-            tau,
-            claimedCandidate.metrics.hex_jsd
+            matchDist,
+            matchTau,
+            matchedCandidate.metrics.hex_jsd
           )
-        : dict.verdictSummaries.match(claimedRef.id, dClaimed, tau, permutationPValue);
+        : dict.verdictSummaries.match(claimedRef.id, matchDist, matchTau, permutationPValue);
     } else if (dClaimed <= suspiciousCeiling || (dClaimed <= tau && hasBetterOther)) {
       verdict = "suspicious";
       recommendStage2 = thresh.stageUsed === "stage1";
@@ -1551,11 +1660,28 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           nextStage2Plan
         );
       }
+    } else if (isSubagentCrossWrapperAligned) {
+      verdict = "suspicious";
+      usedSmallBaselineRescue = true;
+      recommendStage2 = false;
+      attributionConfirmed = false;
+      headline = dict.verdictHeadlines.suspiciousSubagentWrapperDrift(claimedRef.id);
+      summary = dict.verdictSummaries.suspiciousSubagentWrapperDrift(
+        claimedRef.id,
+        dClaimed,
+        tau,
+        claimedCandidate.metrics.hybrid_reg,
+        claimedThresh.tauHybridReg,
+        claimedCandidate.metrics.robust_manifold,
+        claimedThresh.tauManifold,
+        topCandidate?.modelId ?? claimedRef.id,
+        topIsClaimedOrTwin
+      );
     } else if (
       claimedRefMedianN !== null &&
       claimedRefMedianN <= 3 &&
       topCandidate !== null &&
-      topCandidate.modelId === claimedCandidate.modelId &&
+      topIsClaimedOrTwin &&
       claimedCandidate.metrics.hex_jsd <= 0.55 &&
       dClaimed <= tau * 1.6
     ) {
@@ -1575,7 +1701,10 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       );
     } else {
       verdict = "mismatch";
-      const otherTop = topCandidate !== null && topCandidate.modelId !== claimedCandidate.modelId;
+      const otherTop =
+        topCandidate !== null &&
+        topCandidate.modelId !== claimedCandidate.modelId &&
+        !topIsSameBaseAgentCluster;
       const confirmedSwap =
         !lowNeighbors &&
         otherTop &&
@@ -1734,10 +1863,19 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     let hybridColorScore: number | null = null;
 
     if (claimedRef && claimedCandidate) {
-      const resolvedClaimed = effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, claimedThresh);
+      const useMatchedTopAgent =
+        options.scoringMode === "subagent_self_audit" &&
+        !claimedRef.agentEnrollment &&
+        verdict === "match" &&
+        topCandidate !== null &&
+        isSameBaseModelPair(claimedRef, topCandidate);
+      const scoreTarget = useMatchedTopAgent && topCandidate ? topCandidate : claimedCandidate;
+      const resolvedClaimed = useMatchedTopAgent
+        ? { metric: effectiveMetric, dist: scoreTarget.metrics[effectiveMetric] ?? scoreTarget.metrics.energy_reg, tau: effectiveTauMid }
+        : effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, claimedThresh);
       primaryColorScore = distanceToCompositeColorScore(resolvedClaimed.dist, resolvedClaimed.tau);
       hybridColorScore = distanceToCompositeColorScore(
-        claimedCandidate.metrics.hybrid,
+        scoreTarget.metrics.hybrid,
         claimedThresh.tauHybrid
       );
       baseColorScore = Math.round(0.7 * primaryColorScore + 0.3 * hybridColorScore);
@@ -1818,6 +1956,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     samples: options.samples,
     corroboratedModelId,
   });
+  const nearestAgentBaselineNotice = buildNearestAgentBaselineNotice(candidates, locale, {
+    scoringMode,
+  });
 
   return {
     locale,
@@ -1857,6 +1998,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     queryStats,
     anomalies,
     ...(rareColorEvidence ? { rareColorEvidence } : {}),
+    ...(nearestAgentBaselineNotice ? { nearestAgentBaselineNotice } : {}),
   };
 }
 
@@ -1952,10 +2094,16 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
     qualifiedSharedCells,
   };
 
-  const minMedianReps = Math.min(
-    median(Object.values(cellsA).map((c) => c.n_valid)) ?? 0,
-    median(Object.values(cellsB).map((c) => c.n_valid)) ?? 0
-  );
+  const minMedianReps =
+    sharedKeys.length > 0
+      ? Math.min(
+          median(sharedKeys.map((ck) => cellsA[ck].n_valid)) ?? 0,
+          median(sharedKeys.map((ck) => cellsB[ck].n_valid)) ?? 0
+        )
+      : Math.min(
+          median(Object.values(cellsA).map((c) => c.n_valid)) ?? 0,
+          median(Object.values(cellsB).map((c) => c.n_valid)) ?? 0
+        );
   const canUseUStat = minMedianReps >= 2 && agg?.metrics.u_reg_clipped !== null;
   const metricKey = canUseUStat ? "u_reg_clipped" : "energy_reg";
   const sameGatewayTauMid =
@@ -2211,7 +2359,7 @@ function getLibraryHexIndex(library: ReferenceLibraryData): Map<string, Map<stri
   if (cached) return cached;
   const index = new Map<string, Map<string, number>>();
   for (const model of library.models) {
-    for (const cellMap of [model.cells, model.cotCells, model.implicitCells]) {
+    for (const cellMap of [model.cells, model.cotCells, model.implicitCells, model.cotImplicitCells]) {
       if (!cellMap) continue;
       for (const cell of Object.values(cellMap)) {
         for (const rgb of cell.rgb) {

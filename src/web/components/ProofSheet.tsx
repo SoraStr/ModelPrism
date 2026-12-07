@@ -247,8 +247,9 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
       return;
     }
     setPinReady(false);
+    let rafPin2 = 0;
     const rafPin = requestAnimationFrame(() => {
-      requestAnimationFrame(() => setPinReady(true));
+      rafPin2 = requestAnimationFrame(() => setPinReady(true));
     });
 
     const t0 = performance.now();
@@ -263,6 +264,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
     rafScore = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafPin);
+      if (rafPin2) cancelAnimationFrame(rafPin2);
       cancelAnimationFrame(rafScore);
     };
   }, [phase, targetScore, verifyReport, compareReport]);
@@ -596,8 +598,19 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
         {(anomalies.length > 0 ||
           (phase === "done" &&
             mode === "verify" &&
-            Boolean(verifyReport?.rareColorEvidence?.hits.length))) && (
+            (Boolean(verifyReport?.rareColorEvidence?.hits.length) ||
+              Boolean(verifyReport?.nearestAgentBaselineNotice)))) && (
           <ul className="anomaly-list">
+            {phase === "done" && mode === "verify" && verifyReport?.nearestAgentBaselineNotice && (
+              <li key="nearest-agent-baseline">
+                <span>
+                  <strong>
+                    {locale === "zh-CN" ? "最近邻命中子代理封装基准" : "Nearest Agent-Wrapped Baseline"}
+                  </strong>{" "}
+                  {verifyReport.nearestAgentBaselineNotice.message}
+                </span>
+              </li>
+            )}
             {phase === "done" && mode === "verify" && verifyReport?.rareColorEvidence && (
               <RareColorEvidenceItem
                 evidence={verifyReport.rareColorEvidence}

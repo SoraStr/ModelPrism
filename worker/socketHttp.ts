@@ -29,8 +29,11 @@ export interface SocketHttpRequest {
 }
 
 const MAX_HEADER_BLOCK_BYTES = 32 * 1024;
+const MAX_CHUNK_LINE_BYTES = 4096;
+const MAX_TRAILER_BYTES = 16 * 1024;
 const HEADER_DELIM = new Uint8Array([13, 10, 13, 10]); // \r\n\r\n
 const CRLF = new Uint8Array([13, 10]);
+const VALID_WIRE_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 export function isRawIpHostname(hostname: string): boolean {
   const clean = hostname.replace(/^\[|\]$/g, "").trim();
@@ -109,71 +112,146 @@ function parseHeaderBlock(rawHeaderBytes: Uint8Array): {
   return { status, statusText, headers };
 }
 
-function isChunkedBodyComplete(raw: Uint8Array): boolean {
-  let pos = 0;
-  const decoder = new TextDecoder("latin1");
+/**
+ * Linear-time O(N) streaming HTTP/1.1 chunked transfer-coding decoder with strict
+ * decoded-byte, line-length, and trailer-size limits.
+ */
+class IncrementalChunkedDecoder {
+  private state: "size" | "data" | "data_crlf" | "trailers" | "done" = "size";
+  private pending = new Uint8Array(0);
+  private remainingChunkBytes = 0;
+  private trailerBytes = 0;
+  private decodedChunks: Uint8Array[] = [];
+  private decodedTotal = 0;
+  private readonly decoder = new TextDecoder("latin1");
 
-  while (pos < raw.byteLength) {
-    const lineEnd = indexOfBytes(raw, CRLF, pos);
-    if (lineEnd === -1) return false;
-    const sizeLine = decoder.decode(raw.subarray(pos, lineEnd));
-    const hexPart = sizeLine.split(";")[0]?.trim() ?? "";
-    if (!/^[0-9a-fA-F]+$/.test(hexPart)) return false;
-    const chunkSize = parseInt(hexPart, 16);
-    pos = lineEnd + 2;
+  constructor(private readonly maxBytes: number) {}
 
-    if (chunkSize === 0) {
-      // Terminated by either immediate CRLF (no trailers) or CRLFCRLF (end of trailers)
-      if (pos + 2 <= raw.byteLength && raw[pos] === 13 && raw[pos + 1] === 10) {
-        return true;
-      }
-      return indexOfBytes(raw, HEADER_DELIM, pos) !== -1;
-    }
-
-    if (pos + chunkSize + 2 > raw.byteLength) {
-      return false;
-    }
-    pos += chunkSize + 2;
+  get isDone(): boolean {
+    return this.state === "done";
   }
-  return false;
-}
 
-function decodeChunkedBody(raw: Uint8Array, maxBytes: number): Uint8Array {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let pos = 0;
-  const decoder = new TextDecoder("latin1");
+  push(input: Uint8Array): void {
+    if (this.state === "done" || input.byteLength === 0) return;
 
-  while (pos < raw.byteLength) {
-    const lineEnd = indexOfBytes(raw, CRLF, pos);
-    if (lineEnd === -1) {
+    let buf: Uint8Array;
+    if (this.pending.byteLength > 0) {
+      buf = new Uint8Array(this.pending.byteLength + input.byteLength);
+      buf.set(this.pending, 0);
+      buf.set(input, this.pending.byteLength);
+      this.pending = new Uint8Array(0);
+    } else {
+      buf = input;
+    }
+
+    let pos = 0;
+    while (pos < buf.byteLength) {
+      if (this.state === "size") {
+        const lineEnd = indexOfBytes(buf, CRLF, pos);
+        if (lineEnd === -1) {
+          const rem = buf.subarray(pos);
+          if (rem.byteLength > MAX_CHUNK_LINE_BYTES) {
+            throw new RangeError("Chunk size line in upstream HTTP response is oversized");
+          }
+          this.pending = new Uint8Array(rem);
+          return;
+        }
+        const sizeLine = this.decoder.decode(buf.subarray(pos, lineEnd));
+        pos = lineEnd + 2;
+        const hexPart = sizeLine.split(";")[0]?.trim() ?? "";
+        if (!/^[0-9a-fA-F]{1,16}$/.test(hexPart)) {
+          throw new Error("Malformed chunk size in upstream HTTP response");
+        }
+        const chunkSize = parseInt(hexPart, 16);
+        if (!Number.isSafeInteger(chunkSize) || chunkSize < 0) {
+          throw new Error("Malformed chunk size in upstream HTTP response");
+        }
+        if (chunkSize === 0) {
+          this.state = "trailers";
+          continue;
+        }
+        if (this.decodedTotal + chunkSize > this.maxBytes) {
+          throw new RangeError(`Upstream HTTP response exceeds ${this.maxBytes} bytes limit`);
+        }
+        this.remainingChunkBytes = chunkSize;
+        this.state = "data";
+      } else if (this.state === "data") {
+        const available = buf.byteLength - pos;
+        const take = Math.min(available, this.remainingChunkBytes);
+        if (take > 0) {
+          // Copy slice so retaining decoded chunks does not pin larger socket buffers
+          this.decodedChunks.push(new Uint8Array(buf.subarray(pos, pos + take)));
+          this.decodedTotal += take;
+          pos += take;
+          this.remainingChunkBytes -= take;
+        }
+        if (this.remainingChunkBytes === 0) {
+          this.state = "data_crlf";
+        }
+      } else if (this.state === "data_crlf") {
+        if (buf.byteLength - pos < 2) {
+          this.pending = new Uint8Array(buf.subarray(pos));
+          return;
+        }
+        if (buf[pos] !== 13 || buf[pos + 1] !== 10) {
+          throw new Error("Malformed chunk framing in upstream HTTP response");
+        }
+        pos += 2;
+        this.state = "size";
+      } else if (this.state === "trailers") {
+        const lineEnd = indexOfBytes(buf, CRLF, pos);
+        if (lineEnd === -1) {
+          const rem = buf.subarray(pos);
+          if (this.trailerBytes + rem.byteLength > MAX_TRAILER_BYTES) {
+            throw new RangeError("Upstream HTTP chunked trailers exceed size limit");
+          }
+          this.pending = new Uint8Array(rem);
+          return;
+        }
+        const lineLen = lineEnd - pos;
+        pos = lineEnd + 2;
+        if (lineLen === 0) {
+          this.state = "done";
+          return;
+        }
+        this.trailerBytes += lineLen + 2;
+        if (this.trailerBytes > MAX_TRAILER_BYTES) {
+          throw new RangeError("Upstream HTTP chunked trailers exceed size limit");
+        }
+      }
+    }
+  }
+
+  finish(): Uint8Array {
+    if (this.state !== "done") {
       throw new Error("Incomplete chunked HTTP response from upstream endpoint");
     }
-    const sizeLine = decoder.decode(raw.subarray(pos, lineEnd));
-    const hexPart = sizeLine.split(";")[0]?.trim() ?? "";
-    if (!/^[0-9a-fA-F]+$/.test(hexPart)) {
-      throw new Error("Malformed chunk size in upstream HTTP response");
-    }
-    const chunkSize = parseInt(hexPart, 16);
-    pos = lineEnd + 2;
-
-    if (chunkSize === 0) {
-      return concatBytes(chunks, total);
-    }
-    total += chunkSize;
-    if (total > maxBytes) {
-      throw new RangeError(`Upstream HTTP response exceeds ${maxBytes} bytes limit`);
-    }
-    if (pos + chunkSize > raw.byteLength) {
-      throw new Error("Truncated chunked HTTP response from upstream endpoint");
-    }
-    chunks.push(raw.subarray(pos, pos + chunkSize));
-    pos += chunkSize;
-    if (raw[pos] === 13 && raw[pos + 1] === 10) {
-      pos += 2;
-    }
+    return concatBytes(this.decodedChunks, this.decodedTotal);
   }
-  return concatBytes(chunks, total);
+}
+
+function parseContentLengthHeader(rawValue: string | null): number | null {
+  if (rawValue === null) return null;
+  const parts = rawValue
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  let parsedVal: number | null = null;
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) {
+      throw new Error("Malformed Content-Length header from upstream endpoint");
+    }
+    const num = Number(part);
+    if (!Number.isSafeInteger(num) || num < 0) {
+      throw new Error("Invalid Content-Length header from upstream endpoint");
+    }
+    if (parsedVal !== null && parsedVal !== num) {
+      throw new Error("Conflicting Content-Length headers from upstream endpoint");
+    }
+    parsedVal = num;
+  }
+  return parsedVal;
 }
 
 async function decompressBounded(
@@ -186,14 +264,18 @@ async function decompressBounded(
   }
   const ds = new DecompressionStream(encoding);
   const writer = ds.writable.getWriter();
+  let writeErr: unknown = null;
   const writePromise = (async () => {
     await writer.write(new Uint8Array(compressed));
     await writer.close();
-  })();
+  })().catch((err) => {
+    writeErr = err;
+  });
 
   const reader = ds.readable.getReader();
   const outChunks: Uint8Array[] = [];
   let total = 0;
+  let limitExceeded = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -201,16 +283,23 @@ async function decompressBounded(
       if (value) {
         total += value.byteLength;
         if (total > maxBytes) {
+          limitExceeded = true;
           await reader.cancel().catch(() => {});
+          await writer.abort().catch(() => {});
+          await writePromise;
           throw new RangeError(`Upstream HTTP response exceeds ${maxBytes} bytes limit`);
         }
         outChunks.push(value);
       }
     }
     await writePromise;
+    if (writeErr && !limitExceeded) {
+      throw writeErr;
+    }
     return concatBytes(outChunks, total);
   } finally {
     reader.releaseLock();
+    writer.releaseLock();
   }
 }
 
@@ -253,8 +342,14 @@ export async function executeSocketHttpRequest(
   ]);
   for (const [k, v] of Object.entries(headers)) {
     const cleanName = k.trim();
-    if (!cleanName || reservedWireNames.has(cleanName.toLowerCase())) continue;
-    if (/[\r\n\0]/.test(cleanName) || /[\r\n\0]/.test(v)) continue;
+    if (
+      !cleanName ||
+      reservedWireNames.has(cleanName.toLowerCase()) ||
+      !VALID_WIRE_HEADER_NAME_RE.test(cleanName)
+    ) {
+      continue;
+    }
+    if (/[\r\n\0]/.test(v)) continue;
     wireHeaders.push([cleanName, v]);
   }
   if (method === "POST") {
@@ -293,14 +388,40 @@ export async function executeSocketHttpRequest(
     }
 
     const reader = socket.readable.getReader();
-    const rawChunks: Uint8Array[] = [];
+    let headerBuf = new Uint8Array(0);
+    let headerScanPos = 0;
+    const bodyChunks: Uint8Array[] = [];
+    let bodyBytesRead = 0;
     let totalRead = 0;
     const maxWireBytes = MAX_HEADER_BLOCK_BYTES + maxResponseBytes + 64 * 1024;
-    let headerEndIdx = -1;
     let parsedHead: { status: number; statusText: string; headers: Headers } | null = null;
-    let bodyStartOffset = 0;
     let expectedContentLength: number | null = null;
-    let isChunked = false;
+    let chunkedDecoder: IncrementalChunkedDecoder | null = null;
+    let isNullBodyStatus = false;
+
+    const ingestBodySegment = (segment: Uint8Array): boolean => {
+      if (isNullBodyStatus) return true;
+      if (chunkedDecoder) {
+        chunkedDecoder.push(segment);
+        return chunkedDecoder.isDone;
+      }
+      if (segment.byteLength > 0) {
+        let toStore = segment;
+        if (expectedContentLength !== null) {
+          const remaining = expectedContentLength - bodyBytesRead;
+          if (remaining <= 0) return true;
+          if (toStore.byteLength > remaining) {
+            toStore = toStore.subarray(0, remaining);
+          }
+        }
+        bodyBytesRead += toStore.byteLength;
+        if (bodyBytesRead > maxResponseBytes) {
+          throw new RangeError(`Upstream HTTP response exceeds ${maxResponseBytes} bytes limit`);
+        }
+        bodyChunks.push(toStore);
+      }
+      return expectedContentLength !== null && bodyBytesRead >= expectedContentLength;
+    };
 
     try {
       while (true) {
@@ -315,59 +436,67 @@ export async function executeSocketHttpRequest(
         if (totalRead > maxWireBytes) {
           throw new RangeError(`Upstream HTTP response exceeds ${maxResponseBytes} bytes limit`);
         }
-        rawChunks.push(value);
 
-        // Parse response headers (skipping any 1xx interim responses like 100 Continue)
-        while (!parsedHead) {
-          const combined = concatBytes(rawChunks, totalRead);
-          headerEndIdx = indexOfBytes(combined, HEADER_DELIM, bodyStartOffset);
-          if (headerEndIdx === -1) {
-            if (totalRead - bodyStartOffset > MAX_HEADER_BLOCK_BYTES) {
+        if (!parsedHead) {
+          const prevLen = headerBuf.byteLength;
+          const nextBuf = new Uint8Array(prevLen + value.byteLength);
+          nextBuf.set(headerBuf, 0);
+          nextBuf.set(value, prevLen);
+          headerBuf = nextBuf;
+
+          let offset = 0;
+          let searchFrom = Math.max(0, headerScanPos - 3);
+          while (!parsedHead) {
+            const headerEndIdx = indexOfBytes(headerBuf, HEADER_DELIM, searchFrom);
+            if (headerEndIdx === -1) {
+              if (headerBuf.byteLength - offset > MAX_HEADER_BLOCK_BYTES) {
+                throw new RangeError("Upstream HTTP response headers exceed 32 KiB limit");
+              }
+              if (offset > 0) {
+                headerBuf = new Uint8Array(headerBuf.subarray(offset));
+              }
+              headerScanPos = headerBuf.byteLength;
+              break;
+            }
+            if (headerEndIdx - offset > MAX_HEADER_BLOCK_BYTES) {
               throw new RangeError("Upstream HTTP response headers exceed 32 KiB limit");
             }
-            break;
-          }
-          const candidate = parseHeaderBlock(combined.subarray(bodyStartOffset, headerEndIdx));
-          bodyStartOffset = headerEndIdx + HEADER_DELIM.byteLength;
-          if (candidate.status >= 100 && candidate.status < 200 && candidate.status !== 101) {
-            continue;
-          }
-          parsedHead = candidate;
-
-          const te = (parsedHead.headers.get("transfer-encoding") ?? "").toLowerCase();
-          isChunked = te.includes("chunked");
-          if (!isChunked) {
-            const clRaw = parsedHead.headers.get("content-length");
-            if (clRaw !== null && /^\d+$/.test(clRaw.trim())) {
-              expectedContentLength = Number(clRaw.trim());
-              if (expectedContentLength > maxResponseBytes) {
+            const candidate = parseHeaderBlock(headerBuf.subarray(offset, headerEndIdx));
+            offset = headerEndIdx + HEADER_DELIM.byteLength;
+            searchFrom = offset;
+            if (candidate.status >= 100 && candidate.status < 200 && candidate.status !== 101) {
+              continue;
+            }
+            parsedHead = candidate;
+            isNullBodyStatus =
+              parsedHead.status === 204 || parsedHead.status === 205 || parsedHead.status === 304;
+            const te = (parsedHead.headers.get("transfer-encoding") ?? "").toLowerCase();
+            if (te.includes("chunked")) {
+              chunkedDecoder = new IncrementalChunkedDecoder(maxResponseBytes);
+            } else {
+              expectedContentLength = parseContentLengthHeader(
+                parsedHead.headers.get("content-length")
+              );
+              if (expectedContentLength !== null && expectedContentLength > maxResponseBytes) {
                 throw new RangeError(
                   `Upstream HTTP response exceeds ${maxResponseBytes} bytes limit`
                 );
               }
             }
-          }
-        }
-
-        if (parsedHead) {
-          const isNullBodyStatus =
-            parsedHead.status === 204 || parsedHead.status === 205 || parsedHead.status === 304;
-          if (
-            isNullBodyStatus ||
-            (expectedContentLength !== null &&
-              totalRead - bodyStartOffset >= expectedContentLength)
-          ) {
-            await reader.cancel().catch(() => {});
-            break;
-          }
-          if (isChunked) {
-            const combined = concatBytes(rawChunks, totalRead);
-            if (isChunkedBodyComplete(combined.subarray(bodyStartOffset))) {
+            const trailingBody = headerBuf.subarray(offset);
+            headerBuf = new Uint8Array(0);
+            if (ingestBodySegment(trailingBody)) {
               await reader.cancel().catch(() => {});
               break;
             }
-          } else if (totalRead - bodyStartOffset > maxResponseBytes) {
-            throw new RangeError(`Upstream HTTP response exceeds ${maxResponseBytes} bytes limit`);
+          }
+          if (parsedHead && (isNullBodyStatus || chunkedDecoder?.isDone || (expectedContentLength !== null && bodyBytesRead >= expectedContentLength))) {
+            break;
+          }
+        } else {
+          if (ingestBodySegment(value)) {
+            await reader.cancel().catch(() => {});
+            break;
           }
         }
       }
@@ -387,22 +516,21 @@ export async function executeSocketHttpRequest(
       throw new Error(`Invalid HTTP status code ${parsedHead.status} from upstream endpoint`);
     }
 
-    const isNullBodyStatus =
-      parsedHead.status === 204 || parsedHead.status === 205 || parsedHead.status === 304;
-    const fullBytes = concatBytes(rawChunks, totalRead);
-    let bodySlice = fullBytes.subarray(bodyStartOffset);
-
+    let bodySlice: Uint8Array;
     if (isNullBodyStatus) {
       bodySlice = new Uint8Array(0);
-    } else if (isChunked) {
-      bodySlice = decodeChunkedBody(bodySlice, maxResponseBytes);
-    } else if (expectedContentLength !== null) {
-      if (bodySlice.byteLength < expectedContentLength) {
-        throw new Error("Truncated HTTP response from upstream endpoint");
+    } else if (chunkedDecoder) {
+      bodySlice = chunkedDecoder.finish();
+    } else {
+      const fullBody = concatBytes(bodyChunks, bodyBytesRead);
+      if (expectedContentLength !== null) {
+        if (fullBody.byteLength < expectedContentLength) {
+          throw new Error("Truncated HTTP response from upstream endpoint");
+        }
+        bodySlice = fullBody.subarray(0, expectedContentLength);
+      } else {
+        bodySlice = fullBody;
       }
-      bodySlice = bodySlice.subarray(0, expectedContentLength);
-    } else if (bodySlice.byteLength > maxResponseBytes) {
-      throw new RangeError(`Upstream HTTP response exceeds ${maxResponseBytes} bytes limit`);
     }
 
     const contentEncoding = (parsedHead.headers.get("content-encoding") ?? "").trim().toLowerCase();

@@ -31,5 +31,5 @@ npx skills add SoraStr/ModelPrismSkill
 ## 密钥安全与流分离规范
 
 - **输出流分离**：`stdout` 严格只输出合法 JSON，`stderr` 输出进度提示与告警；默认输出紧凑摘要，传入 `--out <file.json>` 保存含完整 `samples[]` 的全量档案。
-- **密钥优先级**：`--api-key-env <VAR>` > 环境变量 `MODELPRISM_API_KEY`（双端优先 `MODELPRISM_API_KEY_A` / `MODELPRISM_API_KEY_B`）> `--api-key-file <path>` > `--api-key <val>`。所有落盘与日志均自动脱敏。
+- **密钥优先级**：`--api-key-env <VAR>` > `--api-key-file <path>` > `--api-key <val>` > 环境变量 `MODELPRISM_API_KEY`（双端优先 `MODELPRISM_API_KEY_A` / `MODELPRISM_API_KEY_B`，且不同源的端点 B 不会复用 `MODELPRISM_API_KEY`）。所有落盘与日志均自动脱敏。
 - **退出码契约**：正常完成分析（含检出 `mismatch` / `insufficient_data`）默认返回 `0`，避免 Agent 将取证结果误判为命令崩溃；仅在传入 `--fail-on-mismatch` 且命中确凿异常时返回 `2`。

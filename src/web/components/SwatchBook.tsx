@@ -68,6 +68,10 @@ export const SwatchBook: React.FC<SwatchBookProps> = ({
 interface DistanceReadoutTableProps {
   metrics: CellDistanceMetrics | null | undefined;
   tauMid?: number | null;
+  /** Optional upper drift tolerance (used by Compare mode, defaults to tauMid * 1.35) */
+  driftMax?: number | null;
+  /** Which metric tauMid applies to (defaults to u_reg_clipped when available, else energy_reg) */
+  primaryMetric?: "u_reg_clipped" | "energy_reg" | "hybrid";
   permutationPValue: number | null;
   /** overrides the permutation row label (Compare passes its two-sample wording) */
   permLabel?: string;
@@ -78,6 +82,8 @@ interface DistanceReadoutTableProps {
 export const DistanceReadoutTable: React.FC<DistanceReadoutTableProps> = ({
   metrics,
   tauMid,
+  driftMax,
+  primaryMetric,
   permutationPValue,
   permLabel,
   locale,
@@ -86,33 +92,57 @@ export const DistanceReadoutTable: React.FC<DistanceReadoutTableProps> = ({
   const dict = getDictionary(locale);
   if (!metrics) return null;
 
-  // Threshold relation of the primary statistic, using the ruler's own cutoffs.
-  const d0 = metrics.u_reg_clipped;
+  const activeMetric: "u_reg_clipped" | "energy_reg" | "hybrid" =
+    primaryMetric ?? (metrics.u_reg_clipped != null ? "u_reg_clipped" : "energy_reg");
+
+  // Threshold relation of the actual active primary statistic, using the ruler's own cutoffs.
+  const d0 =
+    activeMetric === "hybrid"
+      ? metrics.hybrid
+      : activeMetric === "energy_reg"
+        ? metrics.energy_reg
+        : metrics.u_reg_clipped ?? metrics.energy_reg;
+  const warnLimit =
+    driftMax != null ? driftMax : tauMid != null ? tauMid * 1.35 : null;
   const zone: "ok" | "warn" | "bad" | null =
     tauMid == null || d0 == null
       ? null
       : d0 <= tauMid
         ? "ok"
-        : d0 <= tauMid * 1.35
+        : warnLimit != null && d0 <= warnLimit
           ? "warn"
           : "bad";
 
+  const tauSuffix =
+    tauMid != null
+      ? `  ${locale === "zh-CN" ? "阈值 τ" : "tau"} ${tauMid.toFixed(4)}`
+      : "";
+
   const rows: Array<{ key: string; code: string; label: string; value: string; primary?: boolean }> = [
+    ...(activeMetric === "hybrid"
+      ? [
+          {
+            key: "hybrid",
+            code: `hybrid${tauSuffix}`,
+            label: dict.ui.metrics.hybrid,
+            value: metrics.hybrid.toFixed(4),
+            primary: true,
+          },
+        ]
+      : []),
     {
       key: "u_reg_clipped",
-      code:
-        tauMid != null
-          ? `u_reg_clipped  ${locale === "zh-CN" ? "阈值 τ" : "tau"} ${tauMid.toFixed(4)}`
-          : "u_reg_clipped",
+      code: activeMetric === "u_reg_clipped" ? `u_reg_clipped${tauSuffix}` : "u_reg_clipped",
       label: dict.ui.metrics.u_reg_clipped,
       value: metrics.u_reg_clipped != null ? metrics.u_reg_clipped.toFixed(4) : "—",
-      primary: true,
+      primary: activeMetric === "u_reg_clipped",
     },
     {
       key: "energy_reg",
-      code: "energy_reg",
+      code: activeMetric === "energy_reg" ? `energy_reg${tauSuffix}` : "energy_reg",
       label: dict.ui.metrics.energy_reg,
       value: metrics.energy_reg.toFixed(4),
+      primary: activeMetric === "energy_reg",
     },
     {
       key: "hybrid_reg",

@@ -540,6 +540,7 @@ export async function runDemoStream(
     throw new Error("Missing `scenarioId`");
   }
   const demos = await loadDemoScenarios();
+  if (signal?.aborted) return;
   const scenario = demos.scenarios.find((s) => s.id === scenarioId);
   if (!scenario) {
     throw new Error(`Unknown demo scenario: ${scenarioId}`);
@@ -606,6 +607,7 @@ export async function runDemoStream(
       getMergedBrowserLibrary(),
       loadThresholds(),
     ]);
+    if (signal?.aborted) return;
 
     const demoStage2Calls = scenario.stage2Samples.length;
     const demoStage2Override =
@@ -633,6 +635,7 @@ export async function runDemoStream(
       ...(stage === 2 ? { stage2Mode: "append" as const } : {}),
       ...(demoStage2Override ? { recommendedStage2Override: demoStage2Override } : {}),
     });
+    if (signal?.aborted) return;
 
     const clouds = buildVerificationPointClouds(report, allSamples, library);
     const usageSummary = computeUsageSummary(allSamples);
@@ -726,6 +729,7 @@ export async function runAuditStream(
     loadPrompts(),
     getMergedBrowserLibrary(),
   ]);
+  if (signal?.aborted) return;
   const initialBinding = computeBrowserModelBinding(
     initialLibRes.library.models,
     model,
@@ -794,6 +798,7 @@ export async function runAuditStream(
       getMergedBrowserLibrary(),
       loadThresholds(),
     ]);
+    if (signal?.aborted) return;
     const modelBinding = computeBrowserModelBinding(
       library.models,
       model,
@@ -817,6 +822,7 @@ export async function runAuditStream(
       thresholds,
       stage: isStage2 ? "stage2" : "auto",
     });
+    if (signal?.aborted) return;
 
     const clouds = buildVerificationPointClouds(report, scoredSamples, library);
     const usageSummary =
@@ -890,6 +896,7 @@ export async function runCompareStream(
       : 6;
 
   const promptsBattery = await loadPrompts();
+  if (signal?.aborted) return;
   const useCrossDeep20x6 = body.compareMode === "cross_provider" && preset === "deep";
   const scheduleOverrides = useCrossDeep20x6
     ? { languages: ["en", "zh"] as ("en" | "zh")[], repsT1: 6 }
@@ -977,6 +984,7 @@ export async function runCompareStream(
       locale: body.locale,
       thresholds,
     });
+    if (signal?.aborted) return;
 
     const cellsA = groupSamplesByCell(resA.samples, 1.0);
     const cellsB = groupSamplesByCell(resB.samples, 1.0);
@@ -1060,6 +1068,7 @@ export async function runEnrollStream(
       : 6;
 
   const promptsBattery = await loadPrompts();
+  if (signal?.aborted) return;
   const jobCount = buildProbeJobs(promptsBattery, { preset }).length;
 
   callbacks.onStart?.({
@@ -1144,8 +1153,17 @@ export async function reanalyzeVerify(body: {
   recommendedStage2Override?: import("../core/types.js").Stage2Recommendation;
   plannedCalls?: number;
   failedCalls?: number;
+  includeClouds?: boolean;
   locale: Locale;
-}): Promise<{ report: VerificationReport }> {
+}): Promise<{
+  report: VerificationReport;
+  targetModelId?: string | null;
+  referencePointsByCell?: PointCloudMap;
+  queryPointsByCell?: PointCloudMap;
+  cellDistancesByCell?: Record<string, number>;
+  topCandidatePointsByCell?: PointCloudMap;
+  topCandidateCellDistancesByCell?: Record<string, number>;
+}> {
   const refModelId = (body.refModelId ?? "").trim();
   const rawClaimedInput = body.claimedModel.trim();
   const requestModelId = (body.requestModelId ?? "").trim() || rawClaimedInput || refModelId;
@@ -1185,6 +1203,9 @@ export async function reanalyzeVerify(body: {
     thresholds,
     stage,
   });
+  if (body.includeClouds) {
+    return { report, ...buildVerificationPointClouds(report, body.samples, library) };
+  }
   return { report };
 }
 

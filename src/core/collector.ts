@@ -167,6 +167,42 @@ const NON_SECRET_PLACEHOLDERS = new Set([
   "anonymous",
 ]);
 
+function parseIpv6GroupsSafe(rawHost: string): number[] | null {
+  const clean = rawHost.trim().replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (!clean || !clean.includes(":")) return null;
+
+  let work = clean;
+  const lastColon = work.lastIndexOf(":");
+  const tail = work.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(tail);
+    if (!m) return null;
+    const oct = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    if (!oct.every((n) => n >= 0 && n <= 255)) return null;
+    const hi = ((oct[0] << 8) | oct[1]).toString(16);
+    const lo = ((oct[2] << 8) | oct[3]).toString(16);
+    work = `${work.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const halves = work.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  if (left.some((s) => !/^[0-9a-f]{1,4}$/.test(s))) return null;
+  if (right.some((s) => !/^[0-9a-f]{1,4}$/.test(s))) return null;
+
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+
+  const groups: number[] = [];
+  for (const s of left) groups.push(parseInt(s, 16));
+  if (halves.length === 2) {
+    for (let i = 0; i < missing; i++) groups.push(0);
+  }
+  for (const s of right) groups.push(parseInt(s, 16));
+  return groups.length === 8 ? groups : null;
+}
+
 function extractIpv4OctetsFromHost(cleanHost: string): [number, number, number, number] | null {
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(cleanHost);
   if (ipv4Match) {
@@ -179,25 +215,38 @@ function extractIpv4OctetsFromHost(cleanHost: string): [number, number, number, 
     if (octets.every((o) => o >= 0 && o <= 255)) return octets;
     return null;
   }
-  const mappedHex = /^(?:::ffff:|0:0:0:0:0:ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(
-    cleanHost
-  );
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1], 16);
-    const lo = parseInt(mappedHex[2], 16);
-    return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
-  }
-  const mappedDec = /^(?:::ffff:|0:0:0:0:0:ffff:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(
-    cleanHost
-  );
-  if (mappedDec) {
-    const octets = [
-      Number(mappedDec[1]),
-      Number(mappedDec[2]),
-      Number(mappedDec[3]),
-      Number(mappedDec[4]),
-    ] as [number, number, number, number];
-    if (octets.every((o) => o >= 0 && o <= 255)) return octets;
+  if (!cleanHost.includes(":")) return null;
+  const groups = parseIpv6GroupsSafe(cleanHost);
+  if (!groups) return null;
+  const isIpv4Mapped =
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0xffff;
+  const isSiit =
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0xffff &&
+    groups[5] === 0;
+  const isIpv4Compat =
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0 &&
+    (groups[6] !== 0 || groups[7] > 1);
+  if (isIpv4Mapped || isSiit || isIpv4Compat) {
+    return [
+      (groups[6] >> 8) & 0xff,
+      groups[6] & 0xff,
+      (groups[7] >> 8) & 0xff,
+      groups[7] & 0xff,
+    ];
   }
   return null;
 }
@@ -267,20 +316,50 @@ export function assertSafeEndpointUrl(rawUrl: string, options: SafeUrlOptions = 
     ) {
       throw new Error("Private network endpoint URLs are not permitted in this mode");
     }
-  } else {
-    const isIpv6Loopback =
-      host === "::1" || host === "::" || /^(?:0+:){7}0*[01]$/.test(host);
-    const isLocalhostName = host === "localhost" || host.endsWith(".localhost");
-    const isIpv6LinkLocal = /^fe[89ab][0-9a-f]:/i.test(host);
-    const isIpv6UniqueLocal = /^f[cd][0-9a-f]{2}:/i.test(host);
-
-    if (isIpv6LinkLocal) {
-      throw new Error(`Blocked link-local IPv6 endpoint address "${host}"`);
+  } else if (host.includes(":")) {
+    const groups = parseIpv6GroupsSafe(host);
+    if (!groups) {
+      throw new Error(`Blocked invalid IPv6 endpoint host "${host}"`);
     }
-    if (!allowLoopback && (isIpv6Loopback || isLocalhostName)) {
+    const isIpv6Unspecified = groups.every((g) => g === 0);
+    const isIpv6Loopback =
+      groups[0] === 0 &&
+      groups[1] === 0 &&
+      groups[2] === 0 &&
+      groups[3] === 0 &&
+      groups[4] === 0 &&
+      groups[5] === 0 &&
+      groups[6] === 0 &&
+      groups[7] === 1;
+    const isIpv6LinkLocal = (groups[0] & 0xffc0) === 0xfe80;
+    const isIpv6SiteLocal = (groups[0] & 0xffc0) === 0xfec0;
+    const isIpv6UniqueLocal = (groups[0] & 0xfe00) === 0xfc00;
+    const isIpv6Nat64 = groups[0] === 0x0064 && groups[1] === 0xff9b;
+    const isIpv6Multicast = (groups[0] & 0xff00) === 0xff00;
+    const isIpv6GlobalUnicast = (groups[0] & 0xe000) === 0x2000;
+    const isIpv6SpecialGlobal =
+      (groups[0] === 0x2001 && groups[1] === 0x0000) ||
+      (groups[0] === 0x2001 && groups[1] === 0x0002 && groups[2] === 0x0000) ||
+      (groups[0] === 0x2001 && (groups[1] & 0xfff0) === 0x0010) ||
+      (groups[0] === 0x2001 && (groups[1] & 0xfff0) === 0x0020) ||
+      (groups[0] === 0x2001 && groups[1] === 0x0db8) ||
+      groups[0] === 0x2002;
+
+    if (isIpv6LinkLocal || isIpv6Nat64 || isIpv6Multicast) {
+      throw new Error(`Blocked unsafe IPv6 endpoint address "${host}"`);
+    }
+    if (!allowLoopback && (isIpv6Loopback || isIpv6Unspecified)) {
       throw new Error("Loopback endpoint URLs are not permitted when server is exposed on the network");
     }
-    if (!allowPrivate && (isIpv6UniqueLocal || host.endsWith(".local") || host.endsWith(".internal"))) {
+    if (!allowPrivate && (isIpv6UniqueLocal || isIpv6SiteLocal || (!isIpv6Loopback && !isIpv6Unspecified && (!isIpv6GlobalUnicast || isIpv6SpecialGlobal)))) {
+      throw new Error("Private or reserved IPv6 endpoint URLs are not permitted in this mode");
+    }
+  } else {
+    const isLocalhostName = host === "localhost" || host.endsWith(".localhost");
+    if (!allowLoopback && isLocalhostName) {
+      throw new Error("Loopback endpoint URLs are not permitted when server is exposed on the network");
+    }
+    if (!allowPrivate && (host.endsWith(".local") || host.endsWith(".internal"))) {
       throw new Error("Private network endpoint URLs are not permitted in this mode");
     }
   }
@@ -502,7 +581,24 @@ export function extractCompletion(
   if (choices.length > 0) {
     const first = (choices[0] ?? {}) as Record<string, unknown>;
     const msg = (first.message ?? {}) as Record<string, unknown>;
-    rawText = typeof msg.content === "string" ? msg.content : "";
+    if (typeof msg.content === "string") {
+      rawText = msg.content;
+    } else if (Array.isArray(msg.content)) {
+      const textParts: string[] = [];
+      for (const blk of msg.content) {
+        if (typeof blk === "string") {
+          textParts.push(blk);
+        } else if (blk && typeof blk === "object") {
+          const b = blk as Record<string, unknown>;
+          if ((b.type === "text" || b.type === "output_text" || !b.type) && typeof b.text === "string") {
+            textParts.push(b.text);
+          }
+        }
+      }
+      rawText = textParts.join("");
+    } else {
+      rawText = "";
+    }
     explicitReasoning =
       (typeof msg.reasoning_content === "string" ? msg.reasoning_content : "") ||
       (typeof msg.reasoning === "string" ? msg.reasoning : "");
@@ -1362,7 +1458,9 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
   });
 
   const concurrency = Math.min(64, Math.max(1, Math.floor(options.concurrency ?? 6)));
-  const timeoutMs = Math.max(500, options.timeoutMs ?? 45000);
+  // Give Edge Relay callers a +5s client margin above Worker's 45s upstream timeout so 504 diagnostics arrive intact
+  const defaultTimeoutMs = (options.transport ?? "direct") === "relay" ? 50000 : 45000;
+  const timeoutMs = Math.max(500, options.timeoutMs ?? defaultTimeoutMs);
   const maxRetries = Math.min(10, Math.max(1, Math.floor(options.maxRetries ?? 3)));
   const maxTokensDefault = preset === "stealth" || preset === "stealth_stage2" ? 128 : 64;
   const targetSecrets = collectTargetSecrets(options.target);
@@ -1620,7 +1718,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           /reason|think/i.test(err.message)
         ) {
           if (
-            options.target.baseUrl.includes("openrouter.ai") &&
+            options.target.baseUrl.toLowerCase().includes("openrouter.ai") &&
             !sentFlags.minimalReasoning &&
             !adaptive.omitReasoning
           ) {
@@ -1768,7 +1866,20 @@ async function sendAnthropicMessagesRaw(
   const transport: TransportMode = options.transport ?? "direct";
   const relayEndpoint = options.relayEndpoint ?? "/api/probe";
   const fetchImpl = options.customFetch ?? fetch;
-  const timeoutMs = Math.max(2000, options.timeoutMs ?? 45000);
+  const timeoutMs = Math.max(2000, options.timeoutMs ?? (transport === "relay" ? 50000 : 45000));
+
+  if (targetUrlObj.username || targetUrlObj.password) {
+    if (!headers.Authorization && !headers.authorization && !headers["x-api-key"]) {
+      const rawCred = `${decodeURIComponent(targetUrlObj.username)}:${decodeURIComponent(targetUrlObj.password)}`;
+      const encoded =
+        typeof btoa === "function"
+          ? btoa(unescape(encodeURIComponent(rawCred)))
+          : Buffer.from(rawCred, "utf8").toString("base64");
+      headers.Authorization = `Basic ${encoded}`;
+    }
+    targetUrlObj.username = "";
+    targetUrlObj.password = "";
+  }
 
   const timeoutController = new AbortController();
   let timedOut = false;
@@ -1808,18 +1919,36 @@ async function sendAnthropicMessagesRaw(
         signal: timeoutController.signal,
       });
       const relayRaw = await readBoundedResponseText(relayResp, MAX_UPSTREAM_RESPONSE_BYTES);
-      const relayParsed = JSON.parse(relayRaw) as {
+      let relayParsed: {
         ok?: boolean;
         status?: number;
         body?: string;
         error?: string;
-      };
-      if (!relayResp.ok) {
-        throw new Error(redactSecrets(relayParsed?.error || relayRaw, targetSecrets));
+      } | null = null;
+      try {
+        relayParsed = JSON.parse(relayRaw) as {
+          ok?: boolean;
+          status?: number;
+          body?: string;
+          error?: string;
+        };
+      } catch {
+        // non-JSON relay error (e.g. Cloudflare 502/524 HTML page)
       }
-      status = typeof relayParsed.status === "number" ? relayParsed.status : relayResp.status;
+      if (!relayResp.ok) {
+        throw new Error(
+          redactSecrets(
+            sanitizeRemoteText(relayParsed?.error || relayRaw || `Edge relay HTTP ${relayResp.status}`, true),
+            targetSecrets
+          )
+        );
+      }
+      if (!relayParsed || typeof relayParsed.status !== "number" || typeof relayParsed.body !== "string") {
+        throw new Error("Invalid response envelope from Edge Relay");
+      }
+      status = relayParsed.status;
       ok = Boolean(relayParsed.ok);
-      body = typeof relayParsed.body === "string" ? relayParsed.body : "";
+      body = relayParsed.body;
     } else {
       headers["anthropic-dangerous-direct-browser-access"] = "true";
       const directInit: RequestInit & { targetAddressSpace?: "local" | "loopback" } = {
@@ -2135,6 +2264,7 @@ export async function verifyEndpointThinkingSignature(
       elapsedMs: Math.round(performance.now() - tStart),
     };
   } catch (err) {
+    const rawDetail = err instanceof Error ? err.message : String(err);
     return {
       status: "error",
       responseId: null,
@@ -2143,7 +2273,7 @@ export async function verifyEndpointThinkingSignature(
       thinkingTokens: null,
       controlHttpStatus: null,
       tamperHttpStatus: null,
-      tamperDetail: err instanceof Error ? err.message : String(err),
+      tamperDetail: redactSecrets(sanitizeRemoteText(rawDetail, true), collectTargetSecrets(target)),
       elapsedMs: Math.round(performance.now() - tStart),
     };
   }
@@ -2257,6 +2387,7 @@ export async function crossVerifyThinkingSignature(
       elapsedMs: Math.round(performance.now() - tStart),
     };
   } catch (err) {
+    const rawDetail = err instanceof Error ? err.message : String(err);
     return {
       status: "error",
       sourceResponseId: null,
@@ -2264,7 +2395,10 @@ export async function crossVerifyThinkingSignature(
       sourceSignatureLen: 0,
       originalHttpStatus: null,
       tamperedHttpStatus: null,
-      detail: err instanceof Error ? err.message : String(err),
+      detail: redactSecrets(sanitizeRemoteText(rawDetail, true), [
+        ...collectTargetSecrets(sourceTarget),
+        ...collectTargetSecrets(verifierTarget),
+      ]),
       elapsedMs: Math.round(performance.now() - tStart),
     };
   }

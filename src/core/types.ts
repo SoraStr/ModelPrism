@@ -75,6 +75,34 @@ export interface AnthropicSampleTelemetry {
   speed?: string | null;
 }
 
+export interface AgentEnrollmentMeta {
+  sourceType: "subagent_enrollment";
+  /** Underlying declared or canonical model ID (e.g. "google/gemini-4-neon"). Mandatory. */
+  baseModelId: string;
+  /** Host IDE / Agent harness name (e.g. "Antigravity Desktop"). Mandatory. */
+  agentName: string;
+  /** Subscription tier label (e.g. "Google AI Pro", "Google AI Ultra 5x"). Mandatory. */
+  subscriptionTier: string;
+  /** Optional host IDE / Agent version (e.g. "2.38.0"). */
+  agentVersion?: string;
+  /** Optional reasoning / thinking effort setting (e.g. "default", "low", "high"). */
+  reasoningEffort?: string;
+  /** ISO-8601 timestamp when this subagent baseline cluster was enrolled or updated. */
+  enrolledAt: string;
+}
+
+export interface NearestAgentBaselineNotice {
+  candidateModelId: string;
+  enrollment: AgentEnrollmentMeta;
+  /** Closest non-agent (bare API) candidate for side-by-side reference, if available. */
+  closestRawApiModelId: string | null;
+  closestRawApiMatchScore: number | null;
+  /** True when this verification itself ran in `subagent_self_audit` mode. */
+  isSelfAuditMode: boolean;
+  /** Neutral bilingual advisory message (informational only; never raises a subscription alarm). */
+  message: string;
+}
+
 export interface SampleUsage {
   input_tokens?: number | null;
   output_tokens?: number | null;
@@ -106,6 +134,8 @@ export interface ProbeSample {
   anthropic_telemetry?: AnthropicSampleTelemetry;
   raw_text: string;
   explicit_reasoning?: string;
+  /** Mandatory per-sample provenance tag for subagent-enrolled baselines (model, agent, subscription). */
+  agent_enrollment?: AgentEnrollmentMeta;
   parsed: ParsedColorResponse;
 }
 
@@ -166,6 +196,8 @@ export interface ReferenceModel {
   cotCells?: Record<string, ReferenceCell>;
   /** Low-effort CoT stealth baseline (implicit CSS/JSON cells) collected for reasoning-capable models. */
   cotImplicitCells?: Record<string, ReferenceCell>;
+  /** Provenance metadata when this reference cluster was enrolled via Skill subagent mode. */
+  agentEnrollment?: AgentEnrollmentMeta;
   isCustom?: boolean;
 }
 
@@ -423,6 +455,8 @@ export interface CandidateMatch {
   sameModelVariantAsClaimed?: boolean;
   /** Reference profile used when scoring this candidate ("cot_low" when CoT-aware routing selected cotCells). */
   reasoningProfile?: "standard" | "cot_low";
+  /** Present when this candidate is a subagent-enrolled wrapper cluster. */
+  agentEnrollment?: AgentEnrollmentMeta;
 }
 
 export interface AnomalyItem {
@@ -586,6 +620,8 @@ export interface VerificationReport {
   anomalies: AnomalyItem[];
   /** Display-only corroborating evidence when overall distribution aligns and query hits high-frequency rare colors of that model. Zero impact on verdict or score. */
   rareColorEvidence?: RareColorEvidence;
+  /** Neutral advisory when the Top-1 nearest neighbor is a subagent-enrolled wrapper cluster. */
+  nearestAgentBaselineNotice?: NearestAgentBaselineNotice;
 }
 
 export interface CompareSamplingStats {
