@@ -30,7 +30,7 @@
 | `plan` | 生成无污染 1:1 Subagent 自检调度单（离线，不含温度参数，直接使用宿主默认采样） | `[--preset stealth\|quick\|standard\|deep\|stage2_confirm\|stealth_stage2]` `[--claimed <refId>]` `[--seed 20260711]` `[--out plan.json]` |
 | `score` | 对 Subagent 自检或外部采集答卷离线评分与取证 | `--input <responses.json>` `[--plan plan.json]` `[--claimed <refId>]` `[--source-mode subagent_self_audit\|external_samples]` `[--harness "Claude Code"]` `[--previous s1.json]` `[--stage2-mode append\|independent]` `[--out scored.json]` `[--report-md report.md]` |
 | `score-compare` | 对同宿主机两组不同档位 Subagent 答卷做离线 A/B 对照 | `--input-a <a.json>` `--input-b <b.json>` `[--plan-a plan.json]` `[--label-a "默认档"]` `[--label-b "轻量档"]` `[--mode same_gateway\|cross_provider]` `[--report-md cmp.md]` |
-| `library` | 查询内置 223 模型 + 本地自定义基线库 | `library list [--query claude] [--vendor anthropic]` \| `library show --id <modelId>` |
+| `library` | 查询内置 224 模型 + 本地自定义基线库 | `library list [--query claude] [--vendor anthropic]` \| `library show --id <modelId>` |
 | `baseline` | 本地自定义与子代理封装基线管理（默认 `~/.modelprism-skill/baselines.json`） | `baseline enroll --base-url <url> --model <id> --id custom/x [--preset standard] [--merge]` \| `baseline subagent-plan --model <m> --agent <a> --subscription <s> [--agent-version <v>] [--reasoning-effort <e>] [--suite both\|standard\|stealth] [--reps 5]` \| `baseline subagent-enroll --input <resp.json> --plan <plan.json> [--merge] [--force] [--export-entry <f.json>]` \| `baseline merge-library --target <reference-library.json> [--id <id1,id2>] [--sync-skill-gz <f.json.gz>] [--dry-run]` \| `baseline list` \| `baseline delete --id <id>` |
 
 ---

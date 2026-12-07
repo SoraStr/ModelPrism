@@ -935,6 +935,171 @@ export function getLowNeighborNotice(
     : `All Top-${shownN} nearest neighbors < ${cutoff}: ${LOW_NEIGHBOR_COPY_EN}.`;
 }
 
+const DISPLAY_ACRONYMS: Record<string, string> = {
+  ai: "AI",
+  api: "API",
+  cli: "CLI",
+  ide: "IDE",
+  gpt: "GPT",
+  llm: "LLM",
+  ui: "UI",
+  vs: "VS",
+  xhigh: "Extra High",
+};
+
+function humanizeSlugSegment(raw: string): string {
+  const cleaned = raw.trim().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  if (!cleaned) return "";
+  return cleaned
+    .split(" ")
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (lower in DISPLAY_ACRONYMS) return DISPLAY_ACRONYMS[lower];
+      if (/^\d+x$/i.test(word)) return lower;
+      if (/^v\d/i.test(word)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
+}
+
+function formatEffortDisplay(raw: string | undefined | null): string | null {
+  const s = (raw ?? "").trim();
+  if (!s || s.toLowerCase() === "default") return null;
+  return humanizeSlugSegment(s);
+}
+
+function compactAgentDisplayName(agentName: string): string {
+  const trimmed = agentName.trim();
+  const stripped = trimmed.replace(/\s+desktop$/i, "").trim();
+  return stripped || trimmed;
+}
+
+function compactSubscriptionLabel(sub: string, baseModelId: string): string {
+  const trimmed = sub.trim();
+  if (!trimmed) return "";
+  const vendor = baseModelId.includes("/") ? baseModelId.split("/")[0].toLowerCase() : "";
+  if (vendor) {
+    const escaped = vendor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const stripped = trimmed.replace(new RegExp(`^${escaped}\\s+`, "i"), "").trim();
+    if (stripped.length >= 2) return stripped;
+  }
+  return trimmed;
+}
+
+export interface ModelDisplayParts {
+  /** Underlying model ID without any `@agent:...` wrapper suffix, e.g. `google/gemini-4-neon`. */
+  baseModelId: string;
+  /** True when the entry is a subagent-enrolled wrapper cluster. */
+  isAgentBaseline: boolean;
+  /** Compact agent label for badges, e.g. `Antigravity` or `Claude Code`. */
+  agentShort: string | null;
+  /** Full agent name + optional version, e.g. `Antigravity Desktop v2.38.0`. */
+  agentFull: string | null;
+  /** Compact subscription label (redundant leading vendor stripped), e.g. `AI Ultra 5x`. */
+  subscriptionShort: string | null;
+  /** Full subscription tier, e.g. `Google AI Ultra 5x`. */
+  subscriptionFull: string | null;
+  /** Human-readable reasoning effort label, e.g. `Extra High` (null for empty/default). */
+  effortLabel: string | null;
+  /** Enrolled date (YYYY-MM-DD) when present on metadata. */
+  enrolledDate: string | null;
+  /** Ordered compact provenance chips, e.g. `["Antigravity", "AI Ultra 5x", "Extra High"]`. */
+  compactChips: string[];
+  /** Joined compact summary, e.g. `"Antigravity / AI Ultra 5x / Extra High"`. */
+  compactSummary: string | null;
+}
+
+/**
+ * Split a model ID (and optional `agentEnrollment` metadata) into a clean underlying
+ * model name plus compact human-readable Agent provenance chips, so UI views and reports
+ * never display raw `@agent:...` storage slugs.
+ */
+export function parseAgentDisplayParts(
+  modelId: string,
+  meta?: AgentEnrollmentMeta | null
+): ModelDisplayParts {
+  const trimmedId = (modelId ?? "").trim();
+  const atIdx = trimmedId.toLowerCase().indexOf("@agent:");
+  const hasSlug = atIdx >= 0;
+
+  if (!meta && !hasSlug) {
+    return {
+      baseModelId: trimmedId,
+      isAgentBaseline: false,
+      agentShort: null,
+      agentFull: null,
+      subscriptionShort: null,
+      subscriptionFull: null,
+      effortLabel: null,
+      enrolledDate: null,
+      compactChips: [],
+      compactSummary: null,
+    };
+  }
+
+  const baseModelId =
+    meta?.baseModelId?.trim() || (hasSlug ? trimmedId.slice(0, atIdx).trim() : trimmedId);
+
+  let agentName = meta?.agentName?.trim() || "";
+  let subscriptionTier = meta?.subscriptionTier?.trim() || "";
+  let reasoningEffort = meta?.reasoningEffort?.trim() || "";
+
+  if (hasSlug && (!agentName || !subscriptionTier)) {
+    const segs = trimmedId
+      .slice(atIdx + "@agent:".length)
+      .split(":")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!agentName && segs[0]) agentName = humanizeSlugSegment(segs[0]);
+    if (!subscriptionTier && segs[1]) subscriptionTier = humanizeSlugSegment(segs[1]);
+    if (!reasoningEffort && segs[2]) reasoningEffort = segs[2];
+  }
+
+  const agentFull = agentName
+    ? meta?.agentVersion
+      ? `${agentName} v${meta.agentVersion}`
+      : agentName
+    : null;
+  const agentShort = agentName ? compactAgentDisplayName(agentName) : null;
+  const subscriptionFull = subscriptionTier || null;
+  const subscriptionShort = subscriptionTier
+    ? compactSubscriptionLabel(subscriptionTier, baseModelId)
+    : null;
+  const effortLabel = formatEffortDisplay(reasoningEffort);
+  const enrolledDate = meta?.enrolledAt ? meta.enrolledAt.slice(0, 10) : null;
+  const compactChips = [agentShort, subscriptionShort, effortLabel].filter(
+    (x): x is string => Boolean(x)
+  );
+  const compactSummary = compactChips.length > 0 ? compactChips.join(" / ") : null;
+
+  return {
+    baseModelId,
+    isAgentBaseline: true,
+    agentShort,
+    agentFull,
+    subscriptionShort,
+    subscriptionFull,
+    effortLabel,
+    enrolledDate,
+    compactChips,
+    compactSummary,
+  };
+}
+
+/**
+ * Format a model ID cleanly for single-line text slots (dropdowns, report headlines,
+ * tooltips, Markdown summaries): strips raw `@agent:...` slugs into
+ * `<baseModelId> (<Agent> / <Subscription> / <Effort>)`.
+ */
+export function formatModelDisplayLabel(
+  modelId: string,
+  meta?: AgentEnrollmentMeta | null
+): string {
+  const parts = parseAgentDisplayParts(modelId, meta);
+  if (!parts.isAgentBaseline || !parts.compactSummary) return parts.baseModelId;
+  return `${parts.baseModelId} (${parts.compactSummary})`;
+}
+
 /** Format compact metadata summary for a subagent-enrolled baseline cluster. */
 export function formatAgentEnrollmentBadge(
   meta: AgentEnrollmentMeta,
@@ -942,12 +1107,11 @@ export function formatAgentEnrollmentBadge(
 ): string {
   const agentPart = meta.agentVersion ? `${meta.agentName} v${meta.agentVersion}` : meta.agentName;
   const parts = [agentPart, meta.subscriptionTier];
-  if (meta.reasoningEffort) {
-    parts.push(
-      locale === "zh-CN" ? `思考:${meta.reasoningEffort}` : `effort:${meta.reasoningEffort}`
-    );
+  const effort = formatEffortDisplay(meta.reasoningEffort);
+  if (effort) {
+    parts.push(locale === "zh-CN" ? `思考 ${effort}` : `Effort ${effort}`);
   }
-  return parts.join(" · ");
+  return parts.join(" / ");
 }
 
 /**

@@ -2,9 +2,11 @@ import React, { useEffect, useState } from "react";
 import {
   buildNearestAgentBaselineNotice,
   formatAgentEnrollmentBadge,
+  formatModelDisplayLabel,
   getLowNeighborNotice,
   getQuantTwinNotice,
   isQuantTwinModel,
+  parseAgentDisplayParts,
 } from "../../core/i18n.js";
 import type { AttributionGateResult, CandidateMatch, Locale, VerdictLevel } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
@@ -72,9 +74,13 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
           const isClaimed = claimedModelId ? c.modelId === claimedModelId : false;
           const isTop1 = idx === 0;
           const hasVendorBelow = Boolean(c.vendor && c.vendor.trim());
-          const idParts = c.modelId.split("/").filter(Boolean);
+          const displayParts = parseAgentDisplayParts(c.modelId, c.agentEnrollment);
+          const displayLabel = formatModelDisplayLabel(c.modelId, c.agentEnrollment);
+          const idParts = displayParts.baseModelId.split("/").filter(Boolean);
           const displayModelName =
-            hasVendorBelow && idParts.length > 0 ? idParts[idParts.length - 1] : c.modelId;
+            hasVendorBelow && idParts.length > 0
+              ? idParts[idParts.length - 1]
+              : displayParts.baseModelId;
 
           const tags: Array<{ text: string; cls: string }> = [];
           if (isClaimed) {
@@ -96,7 +102,7 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
               <span className="no">{String(idx + 1).padStart(2, "0")}</span>
 
               <span className="rk-main">
-                <span className="id" title={c.modelId}>
+                <span className="id" title={displayLabel}>
                   {displayModelName}
                 </span>
                 <span className="meta">
@@ -111,10 +117,10 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
                   )}
                   {c.agentEnrollment && (
                     <span
-                      className="tag"
+                      className="tag agent"
                       title={formatAgentEnrollmentBadge(c.agentEnrollment, locale)}
                     >
-                      {strings.results.tagAgentBaseline}
+                      {displayParts.agentShort ?? strings.results.tagAgentBaseline}
                     </span>
                   )}
                 </span>
@@ -128,7 +134,7 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
                       key={`${c.modelId}-sw-${si}`}
                       style={{ backgroundColor: safeHx }}
                       data-hex={safeHx}
-                      data-tip={c.modelId}
+                      data-tip={displayLabel}
                     />
                   );
                 })}

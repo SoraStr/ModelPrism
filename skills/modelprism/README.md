@@ -1,6 +1,6 @@
 # ModelPrism Skill 版（独立自包含 Agent Skill）
 
-完全脱离主项目运行的 **ModelPrism（HuePrint / 影色舞）全链路大模型真伪检测与深度取证 Skill**。内置 223 个商用/开源模型双档指纹库与零依赖单文件 Node.js CLI（`scripts/modelprism.mjs`），解压/安装即用，无需 `npm install`。
+完全脱离主项目运行的 **ModelPrism（HuePrint / 影色舞）全链路大模型真伪检测与深度取证 Skill**。内置 224 个商用/开源模型双档指纹库与零依赖单文件 Node.js CLI（`scripts/modelprism.mjs`），解压/安装即用，无需 `npm install`。
 
 兼容 Claude Code、Codex、Cursor、Antigravity、OpenClaw 等所有支持 Agent Skills 规范的编程助手。
 
@@ -26,7 +26,7 @@
 ## CLI 快速上手
 
 ```bash
-# 1. 查询内置指纹库（223 个模型，含 212 个 Stealth 隐式基线、135 个 CoT 双档基线）
+# 1. 查询内置指纹库（224 个模型，含 213 个 Stealth 隐式基线、135 个 CoT 双档基线）
 node scripts/modelprism.mjs library list --query claude
 
 # 2. 发现站点模型

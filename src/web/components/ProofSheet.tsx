@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { formatModelDisplayLabel } from "../../core/i18n.js";
 import type {
   CompareReport,
   CompositeScoreBreakdown,
@@ -70,6 +71,7 @@ export const RareColorEvidenceItem: React.FC<{
   const maxDf = Math.max(...evidence.hits.map((h) => h.libraryModelCount));
   const dfRange = minDf === maxDf ? String(minDf) : `${minDf}~${maxDf}`;
   const isZh = locale === "zh-CN";
+  const displayModelId = formatModelDisplayLabel(evidence.modelId);
   const title = isZh
     ? `命中稀有特征色（全库仅 ${dfRange}/${evidence.librarySize} 模型出现）`
     : `Rare signature color hit (only ${dfRange}/${evidence.librarySize} in library)`;
@@ -80,7 +82,7 @@ export const RareColorEvidenceItem: React.FC<{
         <strong>{title}</strong>
         {isZh ? (
           <>
-            整体分布吻合 <code className="mid">{evidence.modelId}</code>，同时命中高频稀有色{" "}
+            整体分布吻合 <code className="mid">{displayModelId}</code>，同时命中高频稀有色{" "}
             {evidence.hits.map((h, idx) => (
               <React.Fragment key={h.hex}>
                 {idx > 0 ? "、" : null}
@@ -101,7 +103,7 @@ export const RareColorEvidenceItem: React.FC<{
           </>
         ) : (
           <>
-            Overall distribution aligns with <code className="mid">{evidence.modelId}</code> and
+            Overall distribution aligns with <code className="mid">{displayModelId}</code> and
             hit recurring rare color{" "}
             {evidence.hits.map((h, idx) => (
               <React.Fragment key={h.hex}>

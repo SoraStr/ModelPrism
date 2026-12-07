@@ -114,12 +114,12 @@ export async function generateSubagentAuditPlan(options: {
 
   const modeDescZh =
     spec.suite === "implicit_css"
-      ? "隐式前端 CSS 配色模式（抗编码助手系统提示词干扰，覆盖 212/223 主流模型）"
-      : "标准色彩指纹模式（覆盖全库 223 个模型）";
+      ? "隐式前端 CSS 配色模式（抗编码助手系统提示词干扰，覆盖 213/224 主流模型）"
+      : "标准色彩指纹模式（覆盖全库 224 个模型）";
   const modeDescEn =
     spec.suite === "implicit_css"
-      ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 212/223 models)"
-      : "Standard color fingerprint mode (covers all 223 models in library)";
+      ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 213/224 models)"
+      : "Standard color fingerprint mode (covers all 224 models in library)";
 
   const outputNoteZh =
     spec.suite === "implicit_css"

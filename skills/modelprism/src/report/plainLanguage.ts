@@ -1,11 +1,12 @@
-import type {
-  CompareReport,
-  CompositeScoreBreakdown,
-  Locale,
-  NormalizedProtocol,
-  ThinkingSignatureCheckResult,
-  CrossSignatureCheckResult,
-  VerificationReport,
+import {
+  formatModelDisplayLabel,
+  type CompareReport,
+  type CompositeScoreBreakdown,
+  type Locale,
+  type NormalizedProtocol,
+  type ThinkingSignatureCheckResult,
+  type CrossSignatureCheckResult,
+  type VerificationReport,
 } from "../core/index.js";
 
 export function explainVerdictPlain(report: VerificationReport, locale: Locale = "zh-CN"): string {
@@ -56,9 +57,10 @@ export function explainVerdictPlain(report: VerificationReport, locale: Locale =
   if (report.verdict === "mismatch") {
     if (report.attributionConfirmed && report.topCandidates[0]) {
       const top = report.topCandidates[0];
+      const topDisplay = formatModelDisplayLabel(top.modelId, top.agentEnrollment);
       return isZh
-        ? `**高度疑似被替换**：明显不符合标称模型（得分 ${report.matchScore}/100），反而高置信贴近 \`${top.modelId}\`（${top.matchScore}/100）。`
-        : `**Likely substituted**: Clearly diverges from claimed model (${report.matchScore}/100) and strongly matches \`${top.modelId}\` (${top.matchScore}/100).`;
+        ? `**高度疑似被替换**：明显不符合标称模型（得分 ${report.matchScore}/100），反而高置信贴近 \`${topDisplay}\`（${top.matchScore}/100）。`
+        : `**Likely substituted**: Clearly diverges from claimed model (${report.matchScore}/100) and strongly matches \`${topDisplay}\` (${top.matchScore}/100).`;
     }
     if (isSelfAudit) {
       return isZh
@@ -72,15 +74,17 @@ export function explainVerdictPlain(report: VerificationReport, locale: Locale =
 
   if (report.attributionGate?.passed && report.topCandidates[0]) {
     const top = report.topCandidates[0];
+    const topDisplay = formatModelDisplayLabel(top.modelId, top.agentEnrollment);
     const hasClaimed = Boolean(report.claimedModelInput?.trim());
     if (!hasClaimed) {
       return isZh
-        ? `**全库盲测命中（已通过高置信归因门限）**：未指定标称模型，颜色指纹最贴近 \`${top.modelId}\`（综合得分 ${report.matchScore}/100）。`
-        : `**Blind attribution passed**: No claimed model specified; color fingerprint closely matches \`${top.modelId}\` (score ${report.matchScore}/100).`;
+        ? `**全库盲测命中（已通过高置信归因门限）**：未指定标称模型，颜色指纹最贴近 \`${topDisplay}\`（综合得分 ${report.matchScore}/100）。`
+        : `**Blind attribution passed**: No claimed model specified; color fingerprint closely matches \`${topDisplay}\` (score ${report.matchScore}/100).`;
     }
+    const claimedDisplay = formatModelDisplayLabel(report.claimedModelInput);
     return isZh
-      ? `**未收录标称模型（已高置信归因）**：库内暂无 \`${report.claimedModelInput}\` 基线，颜色指纹高置信贴近 \`${top.modelId}\`（综合得分 ${report.matchScore}/100）。`
-      : `**Unlisted claimed model (attributed)**: No baseline on file for \`${report.claimedModelInput}\`; color fingerprint closely matches \`${top.modelId}\` (score ${report.matchScore}/100).`;
+      ? `**未收录标称模型（已高置信归因）**：库内暂无 \`${claimedDisplay}\` 基线，颜色指纹高置信贴近 \`${topDisplay}\`（综合得分 ${report.matchScore}/100）。`
+      : `**Unlisted claimed model (attributed)**: No baseline on file for \`${claimedDisplay}\`; color fingerprint closely matches \`${topDisplay}\` (score ${report.matchScore}/100).`;
   }
 
   return isZh

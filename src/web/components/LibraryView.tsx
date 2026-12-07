@@ -1,5 +1,9 @@
 import React, { useMemo, useState } from "react";
-import { formatAgentEnrollmentBadge } from "../../core/i18n.js";
+import {
+  formatAgentEnrollmentBadge,
+  formatModelDisplayLabel,
+  parseAgentDisplayParts,
+} from "../../core/i18n.js";
 import type { Locale } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { LibraryModelSummary } from "../types.js";
@@ -190,7 +194,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         m.family.toLowerCase().includes(q) ||
         m.vendor.toLowerCase().includes(q) ||
         vendorDisplayLabel(canonicalVendorKey(m), locale).toLowerCase().includes(q) ||
-        m.aliases.some((a) => a.toLowerCase().includes(q))
+        m.aliases.some((a) => a.toLowerCase().includes(q)) ||
+        Boolean(m.agentEnrollment?.agentName.toLowerCase().includes(q)) ||
+        Boolean(m.agentEnrollment?.subscriptionTier.toLowerCase().includes(q)) ||
+        Boolean(m.agentEnrollment?.reasoningEffort?.toLowerCase().includes(q))
       );
     });
 
@@ -332,7 +339,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
             <div className="vg-list">
               {grp.items.map((m) => {
-                const [vp, ...rest] = m.id.split("/");
+                const displayParts = parseAgentDisplayParts(m.id, m.agentEnrollment);
+                const displayLabel = formatModelDisplayLabel(m.id, m.agentEnrollment);
+                const [vp, ...rest] = displayParts.baseModelId.split("/");
                 const hasPrefix = rest.length > 0;
                 const shortName = hasPrefix ? rest.join("/") : vp;
                 return (
@@ -352,13 +361,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             key={`${m.id}-sw-${idx}`}
                             style={{ backgroundColor: hx ?? "var(--hatch)" }}
                             data-hex={hx}
-                            data-tip={m.id}
+                            data-tip={displayLabel}
                           />
                         );
                       })}
                     </span>
 
-                    <span className="id">
+                    <span className="id" title={displayLabel}>
                       {hasPrefix && <span className="vp">{vp}/</span>}
                       {shortName}
                     </span>
@@ -380,10 +389,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       )}
                       {m.agentEnrollment && (
                         <span
-                          className="lm-tag"
+                          className="lm-tag is-agent"
                           title={formatAgentEnrollmentBadge(m.agentEnrollment, locale)}
                         >
-                          {locale === "zh-CN" ? "Agent" : "Agent"}
+                          {displayParts.agentShort ?? "Agent"}
                         </span>
                       )}
                       {m.isCustom && (

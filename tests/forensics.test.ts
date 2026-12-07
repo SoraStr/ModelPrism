@@ -12,14 +12,17 @@ import {
   crossVerifyThinkingSignature,
   detectQueryAnomalies,
   distanceToCompositeColorScore,
+  extractBaseModelId,
   extractCompletion,
   flipOneBitInSignature,
+  formatModelDisplayLabel,
   groupSamplesByCell,
   isAnthropicAdaptiveOnlyModel,
   isClaudeFamilyModel,
   matchReferenceModel,
   mergeCustomBaselines,
   normalizeProtocol,
+  parseAgentDisplayParts,
   parseColorResponse,
   samplesToReferenceModel,
   shouldAutoFallbackAnthropicToChat,
@@ -1688,11 +1691,29 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
       scoringMode: "subagent_self_audit",
       permutations: 0,
     });
-    expect(terraBlindRep.topCandidate?.modelId).toBe("openai/gpt-6.1-terra");
+    expect(extractBaseModelId(terraBlindRep.topCandidate)).toBe("openai/gpt-6.1-terra");
     expect(terraBlindRep.attributionGate?.passed).toBe(true);
-    expect(terraBlindRep.attributionGate?.reason).toBe("small_n_rescue");
-    expect(terraBlindRep.attributionGate?.gap12).toBeGreaterThanOrEqual(4);
     expect(terraBlindRep.matchScore).toBeGreaterThanOrEqual(75);
+
+    const bareOnlyLib = {
+      ...library,
+      models: library.models.filter((m) => !m.agentEnrollment),
+    };
+    const terraBareBlindRep = await verifyEndpoint({
+      claimedModel: "",
+      samples: terraBlindSamples,
+      plannedCalls: 32,
+      library: bareOnlyLib,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(terraBareBlindRep.topCandidate?.modelId).toBe("openai/gpt-6.1-terra");
+    expect(terraBareBlindRep.attributionGate?.passed).toBe(true);
+    expect(terraBareBlindRep.attributionGate?.reason).toBe("small_n_rescue");
+    expect(terraBareBlindRep.attributionGate?.gap12).toBeGreaterThanOrEqual(4);
+    expect(terraBareBlindRep.matchScore).toBeGreaterThanOrEqual(75);
   });
 
   it("supports subagent-enrolled agent baselines with mandatory triple, safe bare-API binding, gap12 twin dedup, neutral notices, and cross-wrapper self-audit guard", async () => {
@@ -1825,7 +1846,7 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     const neonBare = bareOnlyLibrary.models.find((m) => m.id === "google/gemini-4-neon")!;
     const agentRef = samplesToReferenceModel(neonWrappedSamples, {
       id: agentBaselineId,
-      displayName: "Gemini 4 Neon [Antigravity Desktop v2.38.0 · Google AI Pro]",
+      displayName: "Gemini 4 Neon [Antigravity Desktop v2.38.0 / Google AI Pro]",
       vendor: neonBare.vendor,
       family: neonBare.family,
       sublineage: neonBare.sublineage,
@@ -1883,7 +1904,7 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     );
     const secondTwinRef = samplesToReferenceModel(neonWrappedSamples, {
       id: secondTwinId,
-      displayName: "Gemini 4 Neon [Antigravity Desktop v2.38.0 · Google AI Ultra 5x]",
+      displayName: "Gemini 4 Neon [Antigravity Desktop v2.38.0 / Google AI Ultra 5x]",
       vendor: neonBare.vendor,
       family: neonBare.family,
       sublineage: neonBare.sublineage,
@@ -1973,5 +1994,21 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
       permutations: 0,
     });
     expect(shippedFakeHyd.verdict).toBe("mismatch");
+    expect(shippedFakeHyd.headline).not.toContain("@agent:");
+
+    // 10. Display-layer formatter strips raw @agent:... slugs cleanly with or without metadata
+    const neonPartsFromMeta = parseAgentDisplayParts(shippedNeon!.id, shippedNeon!.agentEnrollment);
+    expect(neonPartsFromMeta.baseModelId).toBe("google/gemini-4-neon");
+    expect(neonPartsFromMeta.compactSummary).toBe("Antigravity / AI Ultra 5x / Extra High");
+    expect(formatModelDisplayLabel(shippedNeon!.id, shippedNeon!.agentEnrollment)).toBe(
+      "google/gemini-4-neon (Antigravity / AI Ultra 5x / Extra High)"
+    );
+    expect(formatModelDisplayLabel(shippedNeon!.id)).toBe(
+      "google/gemini-4-neon (Antigravity / AI Ultra 5x / Extra High)"
+    );
+    expect(formatModelDisplayLabel(shippedNeon!.id, shippedNeon!.agentEnrollment)).not.toContain("·");
+    expect(formatModelDisplayLabel("google/gemini-3.1-pro-preview")).toBe(
+      "google/gemini-3.1-pro-preview"
+    );
   });
 });

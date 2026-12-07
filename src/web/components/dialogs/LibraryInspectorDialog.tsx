@@ -1,4 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
+import {
+  formatAgentEnrollmentBadge,
+  formatModelDisplayLabel,
+  parseAgentDisplayParts,
+} from "../../../core/i18n.js";
 import type { Locale, PromptsBatteryData, ReferenceModel } from "../../../core/types.js";
 import type { WebStrings } from "../../i18n/webI18n.js";
 import type { PointCloudMap, ThemePreference } from "../../types.js";
@@ -74,11 +79,20 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
     return out;
   }, [model, displayCells]);
 
+  const displayParts = useMemo(
+    () => (model ? parseAgentDisplayParts(model.id, model.agentEnrollment) : null),
+    [model]
+  );
+  const displayLabel = useMemo(
+    () => (model ? formatModelDisplayLabel(model.id, model.agentEnrollment) : ""),
+    [model]
+  );
+
   return (
     <NativeModal
       open={Boolean(model) || loading}
       onClose={onClose}
-      title={model ? model.id : strings.library.inspectorTitle}
+      title={displayParts ? displayParts.baseModelId : strings.library.inspectorTitle}
       className="is-inspector"
       closeLabel={strings.common.close}
     >
@@ -95,29 +109,55 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
                       key={`${hx}-${idx}`}
                       style={{ backgroundColor: safeCssHex(hx) }}
                       data-hex={hx}
-                      data-tip={model.id}
+                      data-tip={displayLabel}
                     />
                   ))}
                 </span>
                 <span className="insp-cap">{strings.library.inspectorSwatches}</span>
               </div>
 
-              <p className="insp-meta">
-                <span>{model.vendor}</span>
-                <span>{model.family}</span>
-                <span>
-                  {Object.keys(displayCells).length} {strings.library.cellsUnit}
-                </span>
-                {hasStealth && (
-                  <span className="lm-tag">{strings.library.canaryBadge}</span>
+              <div className="insp-meta-stack">
+                <p className="insp-meta">
+                  <span>{model.vendor}</span>
+                  <span>{model.family}</span>
+                  <span>
+                    {Object.keys(displayCells).length} {strings.library.cellsUnit}
+                  </span>
+                  {hasStealth && (
+                    <span className="lm-tag">{strings.library.canaryBadge}</span>
+                  )}
+                  {hasThinking && (
+                    <span className="lm-tag is-accent">{strings.library.dualThinkingBadge}</span>
+                  )}
+                  {model.isCustom && (
+                    <span className="lm-tag">{strings.library.customBadge}</span>
+                  )}
+                </p>
+
+                {model.agentEnrollment && displayParts && (
+                  <p
+                    className="insp-agent"
+                    title={formatAgentEnrollmentBadge(model.agentEnrollment, locale)}
+                  >
+                    {displayParts.agentFull && (
+                      <span className="lm-tag is-agent">{displayParts.agentFull}</span>
+                    )}
+                    {displayParts.subscriptionFull && (
+                      <span className="lm-tag">{displayParts.subscriptionFull}</span>
+                    )}
+                    {displayParts.effortLabel && (
+                      <span className="lm-tag">
+                        {locale === "zh-CN"
+                          ? `思考 ${displayParts.effortLabel}`
+                          : `Effort ${displayParts.effortLabel}`}
+                      </span>
+                    )}
+                    {displayParts.enrolledDate && (
+                      <span className="insp-date">{displayParts.enrolledDate}</span>
+                    )}
+                  </p>
                 )}
-                {hasThinking && (
-                  <span className="lm-tag is-accent">{strings.library.dualThinkingBadge}</span>
-                )}
-                {model.isCustom && (
-                  <span className="lm-tag">{strings.library.customBadge}</span>
-                )}
-              </p>
+              </div>
             </div>
 
             <div className="insp-actions">
@@ -199,7 +239,7 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
             <>
               <RgbCubeCanvas
                 referencePointsByCell={pointsByCell}
-                refLabel={model.id}
+                refLabel={displayLabel}
                 selectedCell={selectedCell}
                 onSelectCell={setSelectedCell}
                 prompts={prompts}
@@ -214,7 +254,7 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
                 phase="done"
                 title={strings.library.inspectorProbes}
                 subtitle=""
-                refLabel={model.id}
+                refLabel={displayLabel}
                 referencePointsByCell={pointsByCell}
                 selectedCell={selectedCell}
                 onSelectCell={setSelectedCell}

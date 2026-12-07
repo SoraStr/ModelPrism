@@ -411,6 +411,11 @@ details.adv[open] summary::after { transform: rotate(180deg); }
   background: var(--accent-soft); color: var(--accent-text);
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
+.lm-tag.is-agent {
+  background: var(--panel); color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  max-width: 280px; overflow: hidden; text-overflow: ellipsis;
+}
 .easy-pill .n, .badge .n {
   font: 650 12px/1 var(--f-sans); font-variant-numeric: tabular-nums;
   padding-left: 7px; margin-left: 1px;

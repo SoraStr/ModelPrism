@@ -13,6 +13,7 @@ import {
   ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE,
   ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U,
   buildNearestAgentBaselineNotice,
+  formatModelDisplayLabel,
   getDictionary,
 } from "./i18n.js";
 import { loadReferenceLibrary, loadThresholds, resolveReferenceModel } from "./library.js";
@@ -422,13 +423,17 @@ export function applySignatureCheckToReport(
   if (report.verdict === "match" && report.claimedModelResolved) {
     const dict = getDictionary(report.locale);
     const hasSurfaceDrift = report.claimedModelResolved.metrics.hex_jsd >= 0.55;
+    const claimedDisplay = formatModelDisplayLabel(
+      report.claimedModelResolved.modelId,
+      report.claimedModelResolved.agentEnrollment
+    );
     headline = hasSurfaceDrift
       ? dict.verdictHeadlines.matchWithSurfaceDrift(
-          report.claimedModelResolved.modelId,
+          claimedDisplay,
           nextBreakdown.finalScore
         )
       : dict.verdictHeadlines.match(
-          report.claimedModelResolved.modelId,
+          claimedDisplay,
           nextBreakdown.finalScore
         );
   }
@@ -1384,6 +1389,13 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     (a) => a.code === "mixed_upstream_telemetry" || a.code === "input_token_variance"
   );
 
+  const claimedDisplay = claimedRef
+    ? formatModelDisplayLabel(claimedRef.id, claimedRef.agentEnrollment)
+    : formatModelDisplayLabel(options.claimedModel);
+  const topDisplay = topCandidate
+    ? formatModelDisplayLabel(topCandidate.modelId, topCandidate.agentEnrollment)
+    : null;
+
   if (!claimedRef || !claimedCandidate) {
     const missingStealthBaseline =
       Boolean(claimedRef) &&
@@ -1402,10 +1414,10 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     if (missingStealthBaseline && claimedRef) {
       verdict = "unknown";
       matchScore = topCandidate ? topCandidate.matchScore : 0;
-      headline = dict.verdictHeadlines.unknownStealthMissing(claimedRef.id);
+      headline = dict.verdictHeadlines.unknownStealthMissing(claimedDisplay);
       summary = dict.verdictSummaries.unknownStealthMissing(
-        claimedRef.id,
-        topCandidate?.modelId ?? null,
+        claimedDisplay,
+        topDisplay,
         topCandidate?.matchScore ?? null,
         lowNeighbors,
         attributionGate
@@ -1416,9 +1428,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       insufficientReference = true;
       recommendStage2 = false;
       matchScore = 0;
-      headline = dict.verdictHeadlines.insufficientReference(claimedRef.id);
+      headline = dict.verdictHeadlines.insufficientReference(claimedDisplay);
       summary = dict.verdictSummaries.insufficientReference(
-        claimedRef.id,
+        claimedDisplay,
         claimedRefCoverage?.sharedCells ?? 0,
         claimedRefCoverage?.jointQualifiedCells ?? 0,
         requiredMinJointQualified,
@@ -1439,12 +1451,12 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       recommendStage2 = thresh.stageUsed === "stage1";
       matchScore = distanceToMatchScore(effTop.dist, effTop.tau);
       headline = dict.verdictHeadlines.sameModelVariant(
-        options.claimedModel,
-        topCandidate.modelId
+        claimedDisplay,
+        topDisplay!
       );
       summary = dict.verdictSummaries.sameModelVariant(
-        options.claimedModel,
-        topCandidate.modelId,
+        claimedDisplay,
+        topDisplay!,
         effTop.dist,
         effTop.tau,
         topCandidate.metrics.energy_reg,
@@ -1457,11 +1469,11 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       verdict = "unknown";
       matchScore = topCandidate ? topCandidate.matchScore : 0;
       headline = dict.verdictHeadlines.unknownModelLowNeighbors(
-        options.claimedModel,
+        claimedDisplay,
         isSelfAuditMode
       );
       summary = dict.verdictSummaries.unknownModelLowNeighbors(
-        options.claimedModel,
+        claimedDisplay,
         attributionGate,
         isSelfAuditMode
       );
@@ -1469,12 +1481,12 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       verdict = "unknown";
       matchScore = topCandidate ? topCandidate.matchScore : 0;
       headline = dict.verdictHeadlines.unknownModel(
-        options.claimedModel,
-        topCandidate?.modelId ?? null
+        claimedDisplay,
+        topDisplay
       );
       summary = dict.verdictSummaries.unknownModel(
-        options.claimedModel,
-        topCandidate?.modelId ?? null,
+        claimedDisplay,
+        topDisplay,
         topCandidate?.matchScore ?? null
       );
     }
@@ -1583,16 +1595,16 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       const matchedCandidate = sameBaseAgentMatch && topCandidate ? topCandidate : claimedCandidate;
       const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
       headline = hasSurfaceDrift
-        ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedRef.id, matchScore)
-        : dict.verdictHeadlines.match(claimedRef.id, matchScore);
+        ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedDisplay, matchScore)
+        : dict.verdictHeadlines.match(claimedDisplay, matchScore);
       summary = hasSurfaceDrift
         ? dict.verdictSummaries.matchWithSurfaceDrift(
-            claimedRef.id,
+            claimedDisplay,
             matchDist,
             matchTau,
             matchedCandidate.metrics.hex_jsd
           )
-        : dict.verdictSummaries.match(claimedRef.id, matchDist, matchTau, permutationPValue);
+        : dict.verdictSummaries.match(claimedDisplay, matchDist, matchTau, permutationPValue);
     } else if (dClaimed <= suspiciousCeiling || (dClaimed <= tau && hasBetterOther)) {
       verdict = "suspicious";
       recommendStage2 = thresh.stageUsed === "stage1";
@@ -1606,9 +1618,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           attributionGate.excessDispersion <= 0.02 &&
           !hasRoutingOrTokenMutation
         ) {
-          headline = dict.verdictHeadlines.suspiciousTightUnlisted(claimedRef.id);
+          headline = dict.verdictHeadlines.suspiciousTightUnlisted(claimedDisplay);
           summary = dict.verdictSummaries.suspiciousTightUnlisted(
-            claimedRef.id,
+            claimedDisplay,
             dClaimed,
             tau,
             attributionGate.modeCutoff,
@@ -1617,9 +1629,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             nextStage2Plan
           );
         } else {
-          headline = dict.verdictHeadlines.suspiciousLowNeighbors(claimedRef.id);
+          headline = dict.verdictHeadlines.suspiciousLowNeighbors(claimedDisplay);
           summary = dict.verdictSummaries.suspiciousLowNeighbors(
-            claimedRef.id,
+            claimedDisplay,
             dClaimed,
             tau,
             recommendStage2,
@@ -1633,12 +1645,12 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         attributionConfirmed =
           !recommendStage2 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75;
         headline = dict.verdictHeadlines.sameModelVariant(
-          claimedRef.id,
-          topCandidate.modelId
+          claimedDisplay,
+          topDisplay!
         );
         summary = dict.verdictSummaries.sameModelVariant(
-          claimedRef.id,
-          topCandidate.modelId,
+          claimedDisplay,
+          topDisplay!,
           dClaimed,
           tau,
           topCandidate.metrics.energy_reg,
@@ -1648,14 +1660,14 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         );
       } else {
         headline = dict.verdictHeadlines.suspicious(
-          claimedRef.id,
-          topCandidate?.modelId ?? claimedRef.id
+          claimedDisplay,
+          topDisplay ?? claimedDisplay
         );
         summary = dict.verdictSummaries.suspicious(
-          claimedRef.id,
+          claimedDisplay,
           dClaimed,
           tau,
-          topCandidate?.modelId ?? claimedRef.id,
+          topDisplay ?? claimedDisplay,
           recommendStage2,
           nextStage2Plan
         );
@@ -1665,16 +1677,16 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       usedSmallBaselineRescue = true;
       recommendStage2 = false;
       attributionConfirmed = false;
-      headline = dict.verdictHeadlines.suspiciousSubagentWrapperDrift(claimedRef.id);
+      headline = dict.verdictHeadlines.suspiciousSubagentWrapperDrift(claimedDisplay);
       summary = dict.verdictSummaries.suspiciousSubagentWrapperDrift(
-        claimedRef.id,
+        claimedDisplay,
         dClaimed,
         tau,
         claimedCandidate.metrics.hybrid_reg,
         claimedThresh.tauHybridReg,
         claimedCandidate.metrics.robust_manifold,
         claimedThresh.tauManifold,
-        topCandidate?.modelId ?? claimedRef.id,
+        topDisplay ?? claimedDisplay,
         topIsClaimedOrTwin
       );
     } else if (
@@ -1689,9 +1701,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       usedSmallBaselineRescue = true;
       recommendStage2 = thresh.stageUsed === "stage1";
       attributionConfirmed = false;
-      headline = dict.verdictHeadlines.suspicious(claimedRef.id, claimedRef.id);
+      headline = dict.verdictHeadlines.suspicious(claimedDisplay, claimedDisplay);
       summary = dict.verdictSummaries.suspiciousSmallBaselineTop1(
-        claimedRef.id,
+        claimedDisplay,
         dClaimed,
         tau,
         claimedCandidate.metrics.hex_jsd,
@@ -1731,14 +1743,14 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             (topCandidate.matchScore >= 68 && topCandidate.sameFamilyAsClaimed));
         if (hasStrongNearClue && topCandidate) {
           headline = dict.verdictHeadlines.mismatchNearNeighborClue(
-            claimedRef.id,
-            topCandidate.modelId
+            claimedDisplay,
+            topDisplay!
           );
           summary = dict.verdictSummaries.mismatchNearNeighborClue(
-            claimedRef.id,
+            claimedDisplay,
             dClaimed,
             tau,
-            topCandidate.modelId,
+            topDisplay!,
             topCandidate.matchScore,
             attributionGate.gap12 ?? 0,
             attributionGate.modeCutoff,
@@ -1752,9 +1764,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           attributionGate.excessDispersion <= 0.02 &&
           !hasRoutingOrTokenMutation
         ) {
-          headline = dict.verdictHeadlines.mismatchTightUnlisted(claimedRef.id);
+          headline = dict.verdictHeadlines.mismatchTightUnlisted(claimedDisplay);
           summary = dict.verdictSummaries.mismatchTightUnlisted(
-            claimedRef.id,
+            claimedDisplay,
             dClaimed,
             tau,
             attributionGate.modeCutoff,
@@ -1763,9 +1775,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             nextStage2Plan
           );
         } else {
-          headline = dict.verdictHeadlines.mismatchLowNeighbors(claimedRef.id);
+          headline = dict.verdictHeadlines.mismatchLowNeighbors(claimedDisplay);
           summary = dict.verdictSummaries.mismatchLowNeighbors(
-            claimedRef.id,
+            claimedDisplay,
             dClaimed,
             tau,
             recommendStage2,
@@ -1781,12 +1793,12 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           attributionConfirmed = true;
           recommendStage2 = thresh.stageUsed === "stage1";
           headline = dict.verdictHeadlines.sameModelVariant(
-            claimedRef.id,
-            topCandidate.modelId
+            claimedDisplay,
+            topDisplay!
           );
           summary = dict.verdictSummaries.sameModelVariant(
-            claimedRef.id,
-            topCandidate.modelId,
+            claimedDisplay,
+            topDisplay!,
             dClaimed,
             tau,
             topCandidate.metrics.energy_reg,
@@ -1800,12 +1812,12 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           sameFamilyDowngrade =
             !claimedRef.isSingleton && topCandidate.family === claimedRef.family;
           headline = sameFamilyDowngrade
-            ? dict.verdictHeadlines.mismatchDowngrade(claimedRef.id, topCandidate.modelId)
-            : dict.verdictHeadlines.mismatchSwap(claimedRef.id, topCandidate.modelId);
+            ? dict.verdictHeadlines.mismatchDowngrade(claimedDisplay, topDisplay!)
+            : dict.verdictHeadlines.mismatchSwap(claimedDisplay, topDisplay!);
           summary = sameFamilyDowngrade
             ? dict.verdictSummaries.mismatchDowngrade(
-                claimedRef.id,
-                topCandidate.modelId,
+                claimedDisplay,
+                topDisplay!,
                 claimedRef.family,
                 dClaimed,
                 topCandidate.metrics.energy_reg,
@@ -1813,8 +1825,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
                 nextStage2Plan
               )
             : dict.verdictSummaries.mismatchSwap(
-                claimedRef.id,
-                topCandidate.modelId,
+                claimedDisplay,
+                topDisplay!,
                 topCandidate.matchScore,
                 dClaimed,
                 topCandidate.metrics.energy_reg,
@@ -1824,23 +1836,23 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         }
       } else if (thresh.stageUsed === "stage1" && otherTop && topCandidate) {
         recommendStage2 = true;
-        headline = dict.verdictHeadlines.mismatchTentative(claimedRef.id);
+        headline = dict.verdictHeadlines.mismatchTentative(claimedDisplay);
         summary = dict.verdictSummaries.mismatchTentative(
-          claimedRef.id,
+          claimedDisplay,
           dClaimed,
           tau,
-          topCandidate.modelId,
+          topDisplay!,
           nextStage2Plan
         );
       } else {
         recommendStage2 = thresh.stageUsed === "stage1";
-        headline = dict.verdictHeadlines.mismatchUnknown(claimedRef.id);
-        summary = dict.verdictSummaries.mismatchNoMatch(claimedRef.id, dClaimed, tau);
+        headline = dict.verdictHeadlines.mismatchUnknown(claimedDisplay);
+        summary = dict.verdictSummaries.mismatchNoMatch(claimedDisplay, dClaimed, tau);
       }
     }
 
     if (isImplicit && verdict !== "match" && claimedRefMedianN !== null && claimedRefMedianN <= 3) {
-      summary += dict.verdictSummaries.stealthSmallBaselineHint(claimedRef.id, claimedRefMedianN);
+      summary += dict.verdictSummaries.stealthSmallBaselineHint(claimedDisplay, claimedRefMedianN);
     } else if (
       !isImplicit &&
       !usedSmallBaselineRescue &&
@@ -1849,7 +1861,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       claimedRefMedianN <= 3 &&
       topCandidate?.modelId === claimedCandidate.modelId
     ) {
-      summary += dict.verdictSummaries.standardSmallBaselineHint(claimedRef.id, claimedRefMedianN);
+      summary += dict.verdictSummaries.standardSmallBaselineHint(claimedDisplay, claimedRefMedianN);
     }
   }
 
@@ -1936,8 +1948,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     if (verdict === "match" && claimedRef && claimedCandidate) {
       const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.55;
       headline = hasSurfaceDrift
-        ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedRef.id, matchScore)
-        : dict.verdictHeadlines.match(claimedRef.id, matchScore);
+        ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedDisplay, matchScore)
+        : dict.verdictHeadlines.match(claimedDisplay, matchScore);
     }
   }
 

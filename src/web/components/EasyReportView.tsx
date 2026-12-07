@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { formatModelDisplayLabel } from "../../core/i18n.js";
 import type { Locale, PromptsBatteryData } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { AuditResultPayload, CompareResultPayload } from "../types.js";
@@ -178,7 +179,14 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
 
   const renderInlineEvidence = (outcome: EasyModelOutcome, payload: AuditResultPayload) => {
     const claimedId = payload.report.claimedModelResolved?.modelId ?? payload.report.claimedModelInput;
+    const claimedDisplay = formatModelDisplayLabel(
+      claimedId,
+      payload.report.claimedModelResolved?.agentEnrollment
+    );
     const topCandidateId = payload.report.topCandidate?.modelId ?? "";
+    const topCandidateDisplay = topCandidateId
+      ? formatModelDisplayLabel(topCandidateId, payload.report.topCandidate?.agentEnrollment)
+      : "—";
     const claimedResolvedId =
       payload.targetModelId ?? payload.report.claimedModelResolved?.modelId ?? "";
     const isCandSameAsClaimed = Boolean(topCandidateId && topCandidateId === claimedResolvedId);
@@ -197,9 +205,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           <div className="sig-compare">
             <SignatureRow
               label={strings.easy.sigClaimed}
-              idText={claimedId}
+              idText={claimedDisplay}
               swatches={claimedSwatches}
-              tipText={claimedId}
+              tipText={claimedDisplay}
             />
             <SignatureRow
               label={strings.easy.sigMeasured}
@@ -209,9 +217,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
             />
             <SignatureRow
               label={strings.easy.sigClosest}
-              idText={topCandidateId || "—"}
+              idText={topCandidateDisplay}
               swatches={closestSwatches}
-              tipText={topCandidateId || "—"}
+              tipText={topCandidateDisplay}
             />
             <p className="sig-verdict">
               <span className={`badge ${tone}`}>{strings.easy.statusLabels[outcome.status]}</span>

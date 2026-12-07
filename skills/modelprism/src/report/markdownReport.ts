@@ -1,9 +1,10 @@
-import type {
-  CompareReport,
-  CrossSignatureCheckResult,
-  Locale,
-  NormalizedProtocol,
-  ThinkingSignatureCheckResult,
+import {
+  formatModelDisplayLabel,
+  type CompareReport,
+  type CrossSignatureCheckResult,
+  type Locale,
+  type NormalizedProtocol,
+  type ThinkingSignatureCheckResult,
 } from "../core/index.js";
 import type { FullForensicsReport } from "../forensics/types.js";
 import {
@@ -131,14 +132,22 @@ export function renderForensicsMarkdownReport(options: {
     const dispTxt = typeof disp === "number" ? `${disp >= 0 ? "+" : ""}${disp.toFixed(3)}` : "—";
     const latTxt = ep.latencyMedianMs !== null ? `${Math.round(ep.latencyMedianMs)} ms` : "—";
     const plain = escMdCell(explainVerdictPlain(ep.verdict, locale).replace(/\*\*/g, ""));
+    const displayLabel = formatModelDisplayLabel(
+      ep.label,
+      ep.verdict.claimedModelResolved?.agentEnrollment
+    );
     lines.push(
-      `| \`${escMdCell(ep.label)}\` | ${ep.validCount}/${planned} | ${ep.verdict.insufficientData ? "N/A" : `${ep.verdict.matchScore}/100`} | ${pureTxt} | ${dispTxt} | ${latTxt} | ${plain} |`
+      `| \`${escMdCell(displayLabel)}\` | ${ep.validCount}/${planned} | ${ep.verdict.insufficientData ? "N/A" : `${ep.verdict.matchScore}/100`} | ${pureTxt} | ${dispTxt} | ${latTxt} | ${plain} |`
     );
   }
   lines.push("");
 
   for (const ep of f.endpoints) {
-    lines.push(`### \`${ep.label}\``);
+    const epDisplayLabel = formatModelDisplayLabel(
+      ep.label,
+      ep.verdict.claimedModelResolved?.agentEnrollment
+    );
+    lines.push(`### \`${epDisplayLabel}\``);
     lines.push("");
     lines.push(`- ${explainVerdictPlain(ep.verdict, locale)}`);
     if (!ep.verdict.insufficientData) {
@@ -164,7 +173,7 @@ export function renderForensicsMarkdownReport(options: {
         .slice(0, 3)
         .map(
           (c) =>
-            `\`${c.modelId}\` [${c.profile}] (u=${c.uRegClipped?.toFixed(4) ?? "n/a"}, e=${c.energyReg.toFixed(4)}, hex=${c.hexJsd.toFixed(3)})`
+            `\`${formatModelDisplayLabel(c.modelId)}\` [${c.profile}] (u=${c.uRegClipped?.toFixed(4) ?? "n/a"}, e=${c.energyReg.toFixed(4)}, hex=${c.hexJsd.toFixed(3)})`
         )
         .join("；");
       lines.push(`- **${isZh ? "去侧信道全库最近邻" : "Closest pure-color matches"}**：${top3}`);
@@ -188,11 +197,12 @@ export function renderForensicsMarkdownReport(options: {
             : `\`${h.hex}\` (${h.queryCount} in run, ${h.refCount} in ref, ${h.libraryModelCount}/${rareEv.librarySize} models)`
         )
         .join(isZh ? "、" : ", ");
+      const rareDisplayId = formatModelDisplayLabel(rareEv.modelId);
       lines.push(
         `- **${isZh ? "稀有特征色佐证（不改分）" : "Rare signature color corroboration (display-only)"}**：${
           isZh
-            ? `整体分布吻合 \`${rareEv.modelId}\`，同时命中高频稀有色 ${hitStr}。提示词注入也可改变模型行为，使其吐出稀有色。仅作为提示，请注意甄别。`
-            : `Overall distribution aligns with \`${rareEv.modelId}\` and hit recurring rare color ${hitStr}. Prompt injection can also alter model behavior and produce rare colors; treat this as a hint only.`
+            ? `整体分布吻合 \`${rareDisplayId}\`，同时命中高频稀有色 ${hitStr}。提示词注入也可改变模型行为，使其吐出稀有色。仅作为提示，请注意甄别。`
+            : `Overall distribution aligns with \`${rareDisplayId}\` and hit recurring rare color ${hitStr}. Prompt injection can also alter model behavior and produce rare colors; treat this as a hint only.`
         }`
       );
     }

@@ -13,7 +13,7 @@ description: >
 
 # ModelPrism Skill 版（独立全链路 LLM 真伪检测与深度取证）
 
-本 Skill 完全自包含于当前目录，**零外部 npm 依赖、无需主仓库、无需 `npm install`**，在任意 Node.js ≥ 18 环境直接运行 `node <SKILL_DIR>/scripts/modelprism.mjs <command>` 即可执行全链路检测与离线取证（内置 223 个商用/开源模型双档指纹库 `data/reference-library.json.gz`）。
+本 Skill 完全自包含于当前目录，**零外部 npm 依赖、无需主仓库、无需 `npm install`**，在任意 Node.js ≥ 18 环境直接运行 `node <SKILL_DIR>/scripts/modelprism.mjs <command>` 即可执行全链路检测与离线取证（内置 224 个商用/开源模型双档指纹库 `data/reference-library.json.gz`）。
 
 > 约定：下文中的 `$MP` 表示 `node <本 Skill 目录>/scripts/modelprism.mjs`。执行前请用本 `SKILL.md` 所在的绝对目录替换 `<本 Skill 目录>`。
 
@@ -71,7 +71,7 @@ description: >
    - 检查当前宿主是否具备**独立空白上下文的 Subagent 调用工具**（如 `invoke_subagent` / `Agent` / `Task` / `spawn_agent`）。
    - 若当前宿主**没有**独立 Subagent 工具：**严禁**自己在当前对话里假装独立连答 30 次颜色题！直接用大白话告诉用户“当前会话上下文互相污染且我知道自己在被测，硬答结果没有统计学意义”，引导改用 API Key 跑 `check` 或换支持子代理的宿主。
 2. **生成双盲调度单**
-   - 编码助手宿主（Claude Code / Cursor / Codex / Antigravity）**默认首选 `stealth`（32 题隐式前端 CSS）**——内置库 212/223 模型均已覆盖，且前端 CSS 题天然契合编码助手系统提示词，能大幅减少“你最喜欢什么颜色”被宿主身份提示词（如 `You are Claude`）带偏的干扰；
+   - 编码助手宿主（Claude Code / Cursor / Codex / Antigravity）**默认首选 `stealth`（32 题隐式前端 CSS）**——内置库 213/224 模型均已覆盖，且前端 CSS 题天然契合编码助手系统提示词，能大幅减少“你最喜欢什么颜色”被宿主身份提示词（如 `You are Claude`）带偏的干扰；
    - 若标称模型不在隐式库或用户想全库通测，改用 `quick`（30 题）：
      ```bash
      $MP plan --preset stealth --claimed <标称模型ID> --out self-plan.json

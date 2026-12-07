@@ -1582,7 +1582,7 @@ async function runCli(argv: readonly string[]): Promise<number> {
         const agentDisplayTag = normalizedEnrollment.agentVersion
           ? `${normalizedEnrollment.agentName} v${normalizedEnrollment.agentVersion}`
           : normalizedEnrollment.agentName;
-        const defaultDisplayName = `${bareMatch?.displayName ?? canonicalBaseId} [${agentDisplayTag} · ${normalizedEnrollment.subscriptionTier}]`;
+        const defaultDisplayName = `${bareMatch?.displayName ?? canonicalBaseId} [${agentDisplayTag} / ${normalizedEnrollment.subscriptionTier}]`;
 
         const refModel = samplesToReferenceModel(stampedSamples, {
           id: baselineId,

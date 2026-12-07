@@ -243,6 +243,8 @@
   align-items: center;
   gap: 6px;
   flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .lm .n {
@@ -329,6 +331,16 @@
 
   .pill-filter {
     flex: none;
+  }
+
+  .lm {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 6px;
+  }
+
+  .lm-meta {
+    grid-column: 2;
+    justify-content: flex-start;
   }
 }
 

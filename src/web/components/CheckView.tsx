@@ -4,7 +4,11 @@ import {
   rowsToExtraHeaders,
   type CustomHeaderRow,
 } from "../../core/customHeaders.js";
-import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
+import {
+  SELECTABLE_PROTOCOLS,
+  formatModelDisplayLabel,
+  formatProtocolLabel,
+} from "../../core/i18n.js";
 import {
   autoBindClaimedModel,
   formatBindingLabel,
@@ -810,8 +814,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
     phase === "done" && result ? result.referencePointsByCell : previewPointsByCell;
   const dnaRefLabel =
     phase === "done" && result
-      ? result.targetModelId ?? result.report.claimedModelInput
-      : matchedLibraryModel?.id ?? (model.trim() || "—");
+      ? formatModelDisplayLabel(
+          result.targetModelId ?? result.report.claimedModelInput,
+          result.report.claimedModelResolved?.agentEnrollment
+        )
+      : matchedLibraryModel
+        ? formatModelDisplayLabel(matchedLibraryModel.id, matchedLibraryModel.agentEnrollment)
+        : model.trim() || "—";
 
   const topCandidateId = result?.report.topCandidate?.modelId ?? "";
   const claimedResolvedId = result?.targetModelId ?? result?.report.claimedModelResolved?.modelId ?? "";
@@ -938,8 +947,15 @@ export const CheckView: React.FC<CheckViewProps> = ({
     const mb = rep.modelBinding;
     const reqModelText = mb?.requestModelId ?? rep.claimedModelInput;
     const claimedTargetText = mb
-      ? mb.claimedModelId ?? (locale === "zh-CN" ? "未收录（盲测）" : "Unlisted (blind)")
-      : rep.claimedModelResolved?.modelId ?? rep.claimedModelInput;
+      ? mb.claimedModelId
+        ? formatModelDisplayLabel(mb.claimedModelId, rep.claimedModelResolved?.agentEnrollment)
+        : locale === "zh-CN"
+          ? "未收录（盲测）"
+          : "Unlisted (blind)"
+      : formatModelDisplayLabel(
+          rep.claimedModelResolved?.modelId ?? rep.claimedModelInput,
+          rep.claimedModelResolved?.agentEnrollment
+        );
     const items: FactEntry[] = [
       {
         label: locale === "zh-CN" ? "模型 → 对照" : "Model → Ref",
@@ -1273,7 +1289,10 @@ export const CheckView: React.FC<CheckViewProps> = ({
               }}
               options={[
                 { value: "", label: strings.check.blindOption },
-                ...libraryModels.map((m) => ({ value: m.id, label: m.id })),
+                ...libraryModels.map((m) => ({
+                  value: m.id,
+                  label: formatModelDisplayLabel(m.id, m.agentEnrollment),
+                })),
               ]}
               searchLabel={strings.common.selectSearchPlaceholder}
               emptyLabel={strings.common.selectNoMatch}
@@ -1336,7 +1355,12 @@ export const CheckView: React.FC<CheckViewProps> = ({
 
             {stealthMissing && matchedLibraryModel && (
               <p className="field-warn" style={{ marginTop: "8px" }}>
-                {strings.check.stealthMissingWarn(matchedLibraryModel.id)}
+                {strings.check.stealthMissingWarn(
+                  formatModelDisplayLabel(
+                    matchedLibraryModel.id,
+                    matchedLibraryModel.agentEnrollment
+                  )
+                )}
               </p>
             )}
           </section>

@@ -619,13 +619,34 @@ dialog.app-dialog.is-whatsnew {
   color: var(--ink-3);
 }
 
+.insp-meta-stack {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
 .insp-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  align-items: center;
+  gap: 4px 12px;
   margin: 0;
   font: 400 12px/1.5 var(--f-mono);
   color: var(--ink-2);
+}
+
+.insp-agent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.insp-date {
+  font: 400 11px/1 var(--f-mono);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .insp-meta .badge {

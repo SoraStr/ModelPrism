@@ -28,21 +28,21 @@ export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
     version: "1.7.0",
     date: "2026-12-07",
     headline: {
-      "zh-CN": "子代理封装基准录入机制上线与全栈工程加固：新增 Antigravity v2.38.0 双模型基准（223 模型库）、IPv6 白名单防 SSRF、线性 Socket HTTP 及 Skill 凭据隔离",
-      "en-US": "Subagent baseline enrollment & full-stack hardening: Antigravity v2.38.0 dual baselines (223-model library), IPv6 allowlist SSRF defense, linear Socket HTTP, and Skill credential isolation",
+      "zh-CN": "子代理封装基准录入机制上线与全栈工程加固：新增 Antigravity 与 Codex Desktop 首批三套 Agent 基准（224 模型库）、IPv6 白名单防 SSRF、线性 Socket HTTP 及 Skill 凭据隔离",
+      "en-US": "Subagent baseline enrollment & full-stack hardening: first three Antigravity & Codex Desktop Agent baselines (224-model library), IPv6 allowlist SSRF defense, linear Socket HTTP, and Skill credential isolation",
     },
     items: [
       {
         kind: "new",
         title: {
-          "zh-CN": "子代理封装基准录入机制、跨封装自检保护与 223 模型参考库",
-          "en-US": "Subagent baseline enrollment, cross-wrapper self-audit guard, and 223-model library",
+          "zh-CN": "子代理封装基准录入机制、跨封装自检保护与 224 模型参考库",
+          "en-US": "Subagent baseline enrollment, cross-wrapper self-audit guard, and 224-model library",
         },
         detail: {
           "zh-CN":
-            "ModelPrism Skill CLI 新增 baseline subagent-plan / subagent-enroll / merge-library 全流程，支持以严格 1:1 盲测隔离方式为特定 Agent 封装环境录入 40 格标准 + 16 格隐式基准，并在样本与簇级别强制标注（模型名、Agent 名、订阅类型）三元组及可选版本号与思考档位。所有检测模式均可匹配子代理封装簇，命中为最近邻时在 WebUI、CLI 与 Markdown 报告中展示中性封装来源提示与最近纯裸 API 参考；默认裸 API 模型绑定永不被 @agent: 簇劫持，ABG-Core 的 gap12 自动跳过同底层模型孪生簇，且 subagent_self_audit 在无同封装基准时通过多尺度一致性保护避免跨封装误判换芯。官方参考库首批合入 Antigravity Desktop v2.38.0 下的 Gemini 4 Hydrogen（high / Google AI Pro）与 Gemini 4 Neon（extra_high / Google AI Ultra 5x）完整 280 样本基准（221 → 223 模型）并同步至 Skill 压缩库。",
+            "ModelPrism Skill CLI 新增 baseline subagent-plan / subagent-enroll / merge-library 全流程，支持以严格 1:1 盲测隔离方式为特定 Agent 封装环境录入 40 格标准 + 16 格隐式基准，并在样本与簇级别强制标注（模型名、Agent 名、订阅类型）三元组及可选版本号与思考档位。所有检测模式均可匹配子代理封装簇，前端列表与弹窗统一以干净模型名加结构化 Agent 标签呈现，命中为最近邻时在 WebUI、CLI 与 Markdown 报告中展示中性封装来源提示与最近纯裸 API 参考；默认裸 API 模型绑定永不被 @agent: 簇劫持，ABG-Core 的 gap12 自动跳过同底层模型孪生簇，且 subagent_self_audit 在无同封装基准时通过多尺度一致性保护避免跨封装误判换芯。官方参考库首批合入 Antigravity Desktop v2.38.0 下的 Gemini 4 Hydrogen（high / Google AI Pro）、Gemini 4 Neon（extra_high / Google AI Ultra 5x）以及 Codex Desktop v26.1123.101703 下的 GPT-6.1 Terra（xhigh / ChatGPT Plus）三套完整 280 样本基准（221 → 224 模型）并同步至 Skill 压缩库。",
           "en-US":
-            "Added baseline subagent-plan, subagent-enroll, and merge-library workflows in the ModelPrism Skill CLI to enroll isolated 1:1 blind 40-cell Standard + 16-cell Stealth baselines for Agent-wrapped environments, enforcing mandatory (model, agent, subscription) provenance plus optional agentVersion and reasoningEffort metadata on every sample and cluster. All audit modes can match Agent-enrolled clusters while keeping default bare-API model binding unhijacked, deduplicating same-base-model twins in ABG-Core gap12, emitting a neutral nearestAgentBaselineNotice (with closest bare-API reference) across WebUI, CLI, and Markdown reports, and protecting un-enrolled subagent_self_audit runs from cross-wrapper false mismatches. Shipped the first two full 280-sample Antigravity Desktop v2.38.0 baselines (Gemini 4 Hydrogen High on Google AI Pro and Gemini 4 Neon Extra High on Google AI Ultra 5x), expanding the official library from 221 to 223 models and syncing the Skill gzipped bundle.",
+            "Added baseline subagent-plan, subagent-enroll, and merge-library workflows in the ModelPrism Skill CLI to enroll isolated 1:1 blind 40-cell Standard + 16-cell Stealth baselines for Agent-wrapped environments, enforcing mandatory (model, agent, subscription) provenance plus optional agentVersion and reasoningEffort metadata on every sample and cluster. All audit modes can match Agent-enrolled clusters while presenting clean base model names with structured Agent tags in the UI, keeping default bare-API model binding unhijacked, deduplicating same-base-model twins in ABG-Core gap12, emitting a neutral nearestAgentBaselineNotice (with closest bare-API reference) across WebUI, CLI, and Markdown reports, and protecting un-enrolled subagent_self_audit runs from cross-wrapper false mismatches. Shipped the first three full 280-sample Agent baselines — Antigravity Desktop v2.38.0 Gemini 4 Hydrogen (high / Google AI Pro) and Gemini 4 Neon (extra_high / Google AI Ultra 5x), plus Codex Desktop v26.1123.101703 GPT-6.1 Terra (xhigh / ChatGPT Plus) — expanding the official library from 221 to 224 models and syncing the Skill gzipped bundle.",
         },
       },
       {
