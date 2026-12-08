@@ -6,7 +6,15 @@ import { formatBindingLabel } from "../src/core/modelBinding.js";
 import type { VerificationReport } from "../src/core/types.js";
 import { getLibrary, setCustomProbeFetch } from "../src/web/api.js";
 import { EasyReportView } from "../src/web/components/EasyReportView.js";
+import { LibraryView } from "../src/web/components/LibraryView.js";
 import { ProofSheet } from "../src/web/components/ProofSheet.js";
+import {
+  findSiblingLibraryVariants,
+  formatGroupAgentSummary,
+  formatVariantTabLabel,
+  groupLibraryModelsByBase,
+  pickGroupClickTarget,
+} from "../src/web/utils/libraryGroups.js";
 import {
   buildModelsCandidateUrls,
   classifyDiscoveredModels,
@@ -155,13 +163,13 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(zhStrings.settings.aboutAuthor).toBe("工具及论文作者: 琦拉铃 (kirarin@kirarin.dev)");
     expect(zhStrings.settings.aboutDoi).toBe("影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930");
     expect(zhStrings.settings.aboutLicense).toBe("本工具采用 MIT 协议。");
-    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.7.0");
+    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.8.0");
 
     expect(enStrings.settings.aboutTitle).toBe("About HuePrint");
     expect(enStrings.settings.aboutAuthor).toBe("Tool & Paper Author: Kirarin (kirarin@kirarin.dev)");
     expect(enStrings.settings.aboutDoi).toBe("HuePrint Preprint DOI: 10.5281/zenodo.24340930");
     expect(enStrings.settings.aboutLicense).toBe("Licensed under the MIT License.");
-    expect(enStrings.settings.aboutVersion).toBe("Version: v1.7.0");
+    expect(enStrings.settings.aboutVersion).toBe("Version: v1.8.0");
 
     // Required Easy Mode user promises
     expect(zhStrings.easy.demoEntryLabel).toContain("演示");
@@ -1286,5 +1294,96 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
         "constant_pegged_output_tokens",
       ])
     );
+  });
+
+  it("merges bare-API and Agent-enrolled baselines by baseModelId in LibraryView while keeping dated checkpoints separate and supporting variant switching", () => {
+    const groups = groupLibraryModelsByBase(libraryModels);
+    expect(libraryModels.length).toBeGreaterThanOrEqual(225);
+    expect(groups.length).toBeLessThan(libraryModels.length);
+
+    // 1. Bare + Agent baselines collapse into one group with bare API as primary
+    const solGroup = groups.find((g) => g.baseKey === "openai/gpt-6.2-sol");
+    expect(solGroup).toBeDefined();
+    expect(solGroup!.primary.id).toBe("openai/gpt-6.2-sol");
+    expect(solGroup!.variants.length).toBeGreaterThanOrEqual(2);
+    expect(solGroup!.agentVariants.length).toBeGreaterThanOrEqual(1);
+    expect(solGroup!.hasCotProfile).toBe(true);
+    expect(solGroup!.hasImplicitCanary).toBe(true);
+
+    // 2. Distinct dated checkpoints stay separate
+    expect(groups.some((g) => g.baseKey === "deepseek/deepseek-v4.1-flash")).toBe(true);
+    expect(groups.some((g) => g.baseKey === "deepseek/deepseek-v4.1-flash-1017")).toBe(true);
+
+    // 3. Smart search jump opens matched Agent variant directly
+    expect(pickGroupClickTarget(solGroup!, "", "all", "openai")).toBe("openai/gpt-6.2-sol");
+    expect(pickGroupClickTarget(solGroup!, "chatgpt dot", "all", "openai")).toBe(
+      "openai/gpt-6.2-sol@agent:chatgpt-dot:chatgpt-plus:cot_adaptive"
+    );
+
+    // 4. Sibling lookup + tab labels + multi-agent badge (+N 封装 / disambiguation) without middle-dot
+    const solSiblings = findSiblingLibraryVariants(
+      libraryModels,
+      "openai/gpt-6.2-sol@agent:chatgpt-dot:chatgpt-plus:cot_adaptive"
+    );
+    expect(solSiblings[0].id).toBe("openai/gpt-6.2-sol");
+    expect(formatVariantTabLabel(solSiblings[0], solSiblings, "zh-CN")).toBe("裸 API");
+    expect(formatVariantTabLabel(solSiblings[0], solSiblings, "en-US")).toBe("Bare API");
+    expect(formatVariantTabLabel(solSiblings[1], solSiblings, "zh-CN")).toBe("ChatGPT Dot");
+
+    const singleAgentSummary = formatGroupAgentSummary(solGroup!, "zh-CN");
+    expect(singleAgentSummary?.badge).toBe("ChatGPT Dot");
+    expect(singleAgentSummary?.tooltip).not.toContain("·");
+
+    // Multi-agent group disambiguation & "+2 封装" / "+2 Agents" rollup
+    const syntheticMulti: LibraryModelSummary[] = [
+      solGroup!.primary,
+      {
+        ...solGroup!.agentVariants[0],
+        id: "openai/gpt-6.2-sol@agent:antigravity-desktop:google-ai-pro:high",
+        agentEnrollment: {
+          sourceType: "subagent_enrollment",
+          baseModelId: "openai/gpt-6.2-sol",
+          agentName: "Antigravity Desktop",
+          subscriptionTier: "Google AI Pro",
+          reasoningEffort: "high",
+          enrolledAt: "2026-12-08T00:00:00Z",
+        },
+      },
+      {
+        ...solGroup!.agentVariants[0],
+        id: "openai/gpt-6.2-sol@agent:antigravity-desktop:google-ai-ultra-5x:extra_high",
+        agentEnrollment: {
+          sourceType: "subagent_enrollment",
+          baseModelId: "openai/gpt-6.2-sol",
+          agentName: "Antigravity Desktop",
+          subscriptionTier: "Google AI Ultra 5x",
+          reasoningEffort: "extra_high",
+          enrolledAt: "2026-12-08T00:00:00Z",
+        },
+      },
+    ];
+    const multiGroup = groupLibraryModelsByBase(syntheticMulti)[0];
+    expect(formatGroupAgentSummary(multiGroup, "zh-CN")?.badge).toBe("+2 封装");
+    expect(formatGroupAgentSummary(multiGroup, "en-US")?.badge).toBe("+2 Agents");
+    expect(formatVariantTabLabel(multiGroup.agentVariants[0], multiGroup.variants, "zh-CN")).toBe(
+      "Antigravity (Extra High)"
+    );
+    expect(formatVariantTabLabel(multiGroup.agentVariants[1], multiGroup.variants, "zh-CN")).toBe(
+      "Antigravity (High)"
+    );
+
+    // 5. SSR render check: merged row renders once per baseModelId, vendor pills stay unchanged, zero middle-dot
+    const zhHtml = renderToStaticMarkup(
+      React.createElement(LibraryView, {
+        models: libraryModels,
+        locale: "zh-CN",
+        strings: getWebStrings("zh-CN"),
+        onSelectModel: () => {},
+        onOpenEnroll: () => {},
+      })
+    );
+    expect(zhHtml.match(/gpt-6\.2-sol<\/span>/g)?.length).toBe(1);
+    expect(zhHtml).toContain("ChatGPT Dot");
+    expect(zhHtml).not.toContain("·");
   });
 });

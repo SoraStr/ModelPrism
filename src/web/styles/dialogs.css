@@ -576,6 +576,33 @@ dialog.app-dialog.is-whatsnew {
    Library inspector (F2)
    ========================================================================== */
 
+.insp-variants {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.insp-variants-label {
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.insp-variants .seg {
+  width: auto;
+  flex-wrap: wrap;
+}
+
+.insp-variants .seg button {
+  flex: none;
+  padding: 0 12px;
+}
+
 .insp-head {
   display: flex;
   align-items: center;

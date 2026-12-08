@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from "react";
-import {
-  formatAgentEnrollmentBadge,
-  formatModelDisplayLabel,
-  parseAgentDisplayParts,
-} from "../../core/i18n.js";
 import type { Locale } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type { LibraryModelSummary } from "../types.js";
+import {
+  formatGroupAgentSummary,
+  groupLibraryModelsByBase,
+  pickGroupClickTarget,
+  variantMatchesQuery,
+  type LibraryModelGroup,
+} from "../utils/libraryGroups.js";
 import { Select } from "./Select.js";
 import { ColophonFooter } from "./shared/FormControls.js";
 
@@ -115,13 +117,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [vendor, setVendor] = useState<string>("all");
   const [sortBy, setSortBy] = useState<SortKey>("name");
 
+  const allGroups = useMemo(() => groupLibraryModelsByBase(models), [models]);
+
   const { vendorPills, prominentSet } = useMemo(() => {
     const counts = new Map<string, number>();
     let customCount = 0;
 
-    for (const m of models) {
-      if (m.isCustom) customCount += 1;
-      const vk = canonicalVendorKey(m);
+    for (const g of allGroups) {
+      if (g.hasCustom) customCount += 1;
+      const vk = canonicalVendorKey(g.primary);
       counts.set(vk, (counts.get(vk) ?? 0) + 1);
     }
 
@@ -151,7 +155,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
 
     const pills: { id: string; label: string }[] = [
-      { id: "all", label: `${strings.library.allVendors} (${models.length})` },
+      { id: "all", label: `${strings.library.allVendors} (${allGroups.length})` },
       ...prominent.map((vk) => ({
         id: vk,
         label: `${vendorDisplayLabel(vk, locale)} (${counts.get(vk) ?? 0})`,
@@ -174,50 +178,44 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     });
 
     return { vendorPills: pills, prominentSet: seen };
-  }, [models, locale, strings.library]);
+  }, [allGroups, locale, strings.library]);
 
   const groupedVendors = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = models.filter((m) => {
+    const filtered = allGroups.filter((g) => {
+      const vk = canonicalVendorKey(g.primary);
       if (vendor === "custom") {
-        if (!m.isCustom) return false;
+        if (!g.hasCustom) return false;
       } else if (vendor === "other") {
-        if (prominentSet.has(canonicalVendorKey(m))) return false;
+        if (prominentSet.has(vk)) return false;
       } else if (vendor !== "all") {
-        if (canonicalVendorKey(m) !== vendor) return false;
+        if (vk !== vendor) return false;
       }
 
       if (!q) return true;
-      return (
-        m.id.toLowerCase().includes(q) ||
-        m.displayName.toLowerCase().includes(q) ||
-        m.family.toLowerCase().includes(q) ||
-        m.vendor.toLowerCase().includes(q) ||
-        vendorDisplayLabel(canonicalVendorKey(m), locale).toLowerCase().includes(q) ||
-        m.aliases.some((a) => a.toLowerCase().includes(q)) ||
-        Boolean(m.agentEnrollment?.agentName.toLowerCase().includes(q)) ||
-        Boolean(m.agentEnrollment?.subscriptionTier.toLowerCase().includes(q)) ||
-        Boolean(m.agentEnrollment?.reasoningEffort?.toLowerCase().includes(q))
-      );
+      const vendorLabelLower = vendorDisplayLabel(vk, locale).toLowerCase();
+      return g.variants.some((v) => variantMatchesQuery(v, q, vendorLabelLower));
     });
 
-    const sortList = (list: LibraryModelSummary[]) => {
+    const sortList = (list: LibraryModelGroup[]) => {
       if (sortBy === "cells") {
-        return [...list].sort((a, b) => b.cellCount - a.cellCount || a.id.localeCompare(b.id));
+        return [...list].sort(
+          (a, b) => b.maxCellCount - a.maxCellCount || a.baseModelId.localeCompare(b.baseModelId)
+        );
       }
       if (sortBy === "points") {
         return [...list].sort(
-          (a, b) => (b.totalPoints ?? 0) - (a.totalPoints ?? 0) || a.id.localeCompare(b.id)
+          (a, b) => b.maxTotalPoints - a.maxTotalPoints || a.baseModelId.localeCompare(b.baseModelId)
         );
       }
-      return [...list].sort((a, b) => a.id.localeCompare(b.id));
+      return [...list].sort((a, b) => a.baseModelId.localeCompare(b.baseModelId));
     };
 
-    const groups = new Map<string, LibraryModelSummary[]>();
-    for (const m of filtered) {
-      const vk = canonicalVendorKey(m);
+    const groups = new Map<string, LibraryModelGroup[]>();
+    for (const g of filtered) {
+      const vk = canonicalVendorKey(g.primary);
       const arr = groups.get(vk) ?? [];
-      arr.push(m);
+      arr.push(g);
       groups.set(vk, arr);
     }
 
@@ -235,7 +233,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         vendorTitle: vendorDisplayLabel(vk, locale),
         items: sortList(list),
       }));
-  }, [models, search, vendor, sortBy, prominentSet, locale]);
+  }, [allGroups, search, vendor, sortBy, prominentSet, locale]);
 
   return (
     <div className="canvas-wide">
@@ -338,19 +336,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </h3>
 
             <div className="vg-list">
-              {grp.items.map((m) => {
-                const displayParts = parseAgentDisplayParts(m.id, m.agentEnrollment);
-                const displayLabel = formatModelDisplayLabel(m.id, m.agentEnrollment);
-                const [vp, ...rest] = displayParts.baseModelId.split("/");
+              {grp.items.map((g) => {
+                const m = g.primary;
+                const qLower = search.trim().toLowerCase();
+                const vendorLabelLower = grp.vendorTitle.toLowerCase();
+                const clickTargetId = pickGroupClickTarget(g, qLower, vendor, vendorLabelLower);
+                const agentSummary = formatGroupAgentSummary(g, locale);
+                const [vp, ...rest] = g.baseModelId.split("/");
                 const hasPrefix = rest.length > 0;
                 const shortName = hasPrefix ? rest.join("/") : vp;
+                const titleText = agentSummary
+                  ? `${g.baseModelId} (${agentSummary.tooltip})`
+                  : g.baseModelId;
                 return (
                   <button
-                    key={m.id}
+                    key={g.baseKey}
                     type="button"
                     className="lm"
-                    data-model-id={m.id}
-                    onClick={() => onSelectModel(m.id)}
+                    data-model-id={clickTargetId}
+                    onClick={() => onSelectModel(clickTargetId)}
                   >
                     <span className="sig" aria-hidden="true">
                       {Array.from({ length: 6 }).map((_, idx) => {
@@ -358,16 +362,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         const hx = rawHx && /^#[0-9A-Fa-f]{6}$/.test(rawHx) ? rawHx : undefined;
                         return (
                           <i
-                            key={`${m.id}-sw-${idx}`}
+                            key={`${g.baseKey}-sw-${idx}`}
                             style={{ backgroundColor: hx ?? "var(--hatch)" }}
                             data-hex={hx}
-                            data-tip={displayLabel}
+                            data-tip={g.baseModelId}
                           />
                         );
                       })}
                     </span>
 
-                    <span className="id" title={displayLabel}>
+                    <span className="id" title={titleText}>
                       {hasPrefix && <span className="vp">{vp}/</span>}
                       {shortName}
                     </span>
@@ -377,25 +381,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         {m.cellCount}c
                         {m.totalPoints ? `  ${m.totalPoints}p` : ""}
                       </span>
-                      {m.hasImplicitCanary && (
+                      {g.hasImplicitCanary && (
                         <span className="lm-tag" title={strings.library.canaryBadge}>
                           {locale === "zh-CN" ? "伪装" : "Stealth"}
                         </span>
                       )}
-                      {m.hasCotProfile && (
+                      {g.hasCotProfile && (
                         <span className="lm-tag is-accent" title={strings.library.dualThinkingBadge}>
                           {locale === "zh-CN" ? "思考" : "Think"}
                         </span>
                       )}
-                      {m.agentEnrollment && (
+                      {agentSummary && (
                         <span
                           className="lm-tag is-agent"
-                          title={formatAgentEnrollmentBadge(m.agentEnrollment, locale)}
+                          title={agentSummary.tooltip}
                         >
-                          {displayParts.agentShort ?? "Agent"}
+                          {agentSummary.badge}
                         </span>
                       )}
-                      {m.isCustom && (
+                      {g.hasCustom && (
                         <span className="lm-tag" title={strings.library.customBadge}>
                           {strings.library.customBadge}
                         </span>

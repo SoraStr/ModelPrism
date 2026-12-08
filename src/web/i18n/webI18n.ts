@@ -252,6 +252,7 @@ export interface WebStrings {
     dualThinkingBadge: string;
     emptyState: string;
     inspectorTitle: string;
+    inspectorVariantLabel: string;
     inspectorSwatches: string;
     inspectorProbes: string;
     inspectorStandardTab: string;
@@ -718,6 +719,7 @@ const ZH_CN: WebStrings = {
     dualThinkingBadge: "含思考样本",
     emptyState: "没有找到匹配的模型。",
     inspectorTitle: "模型样本详情",
+    inspectorVariantLabel: "基准来源",
     inspectorSwatches: "代表色",
     inspectorProbes: "各题颜色分布",
     inspectorStandardTab: "常规样本",
@@ -1235,6 +1237,7 @@ const EN_US: WebStrings = {
     dualThinkingBadge: "Thinking Ref",
     emptyState: "No matching models found.",
     inspectorTitle: "Reference Details",
+    inspectorVariantLabel: "Baseline",
     inspectorSwatches: "Signature Colors",
     inspectorProbes: "Per-Prompt Colors",
     inspectorStandardTab: "Standard",

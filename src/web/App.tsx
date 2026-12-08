@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Locale,
   PromptsBatteryData,
@@ -33,6 +33,7 @@ import {
   readSeenVersion,
   shouldShowReleaseNotes,
 } from "./releaseNotes.js";
+import { findSiblingLibraryVariants } from "./utils/libraryGroups.js";
 import type {
   AppTab,
   ColorbarPreference,
@@ -290,26 +291,43 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const handleInspectModel = useCallback(async (id: string) => {
-    const seq = ++inspectSeqRef.current;
-    setInspectLoading(true);
-    setInspectedModel(null);
-    try {
-      const detail = await getLibraryDetail(id);
-      if (inspectSeqRef.current !== seq) return;
-      setInspectedModel(detail);
-      if (detail.signatureSwatches?.length) {
-        setStampColors(detail.signatureSwatches);
+  const handleInspectModel = useCallback(
+    async (id: string, opts?: { keepPrevious?: boolean }) => {
+      const seq = ++inspectSeqRef.current;
+      setInspectLoading(true);
+      if (!opts?.keepPrevious) {
+        setInspectedModel(null);
       }
-    } catch (err) {
-      if (inspectSeqRef.current !== seq) return;
-      setLoadError((err as Error).message);
-    } finally {
-      if (inspectSeqRef.current === seq) {
-        setInspectLoading(false);
+      try {
+        const detail = await getLibraryDetail(id);
+        if (inspectSeqRef.current !== seq) return;
+        setInspectedModel(detail);
+        if (detail.signatureSwatches?.length) {
+          setStampColors(detail.signatureSwatches);
+        }
+      } catch (err) {
+        if (inspectSeqRef.current !== seq) return;
+        setLoadError((err as Error).message);
+      } finally {
+        if (inspectSeqRef.current === seq) {
+          setInspectLoading(false);
+        }
       }
-    }
-  }, []);
+    },
+    []
+  );
+
+  const inspectedVariants = useMemo(
+    () =>
+      inspectedModel
+        ? findSiblingLibraryVariants(
+            libraryModels,
+            inspectedModel.id,
+            inspectedModel.agentEnrollment
+          )
+        : [],
+    [libraryModels, inspectedModel]
+  );
 
   const handleDeleteCustom = async (id: string) => {
     try {
@@ -577,6 +595,10 @@ export const App: React.FC = () => {
 
       <LibraryInspectorDialog
         model={inspectedModel}
+        variants={inspectedVariants}
+        onSelectVariant={(id) => {
+          void handleInspectModel(id, { keepPrevious: true });
+        }}
         loading={inspectLoading}
         onClose={() => {
           setInspectedModel(null);

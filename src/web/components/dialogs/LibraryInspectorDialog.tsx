@@ -6,14 +6,17 @@ import {
 } from "../../../core/i18n.js";
 import type { Locale, PromptsBatteryData, ReferenceModel } from "../../../core/types.js";
 import type { WebStrings } from "../../i18n/webI18n.js";
-import type { PointCloudMap, ThemePreference } from "../../types.js";
+import type { LibraryModelSummary, PointCloudMap, ThemePreference } from "../../types.js";
 import { safeCssHex } from "../../utils/color.js";
+import { formatVariantTabLabel } from "../../utils/libraryGroups.js";
 import { ColorDnaStrip } from "../ColorDnaStrip.js";
 import { RgbCubeCanvas } from "../RgbCubeCanvas.js";
 import { NativeModal } from "./NativeModal.js";
 
 export interface LibraryInspectorDialogProps {
   model: ReferenceModel | null;
+  variants?: readonly LibraryModelSummary[];
+  onSelectVariant?: (id: string) => void;
   loading: boolean;
   onClose: () => void;
   onDeleteCustom: (id: string) => void;
@@ -26,6 +29,8 @@ export interface LibraryInspectorDialogProps {
 
 export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
   model,
+  variants,
+  onSelectVariant,
   loading,
   onClose,
   onDeleteCustom,
@@ -51,7 +56,13 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
     setSelectedCell(null);
     setConfirmDelete(false);
     if (model) {
-      setCellMode(Object.keys(model.cells).length > 0 ? "standard" : "stealth");
+      const nextHasStd = Object.keys(model.cells).length > 0;
+      const nextHasStealth = Boolean(model.implicitCells && Object.keys(model.implicitCells).length > 0);
+      setCellMode((prev) => {
+        if (prev === "stealth" && nextHasStealth) return "stealth";
+        if (prev === "standard" && nextHasStd) return "standard";
+        return nextHasStd ? "standard" : "stealth";
+      });
     }
   }, [model?.id]);
 
@@ -100,6 +111,40 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
         <p className="idle-note insp-note">{strings.common.loading}</p>
       ) : model ? (
         <div>
+          {variants && variants.length > 1 && onSelectVariant && (
+            <div className="insp-variants">
+              <span className="insp-variants-label">
+                {strings.library.inspectorVariantLabel}
+              </span>
+              <div
+                className="seg"
+                role="group"
+                aria-label={strings.library.inspectorVariantLabel}
+              >
+                {variants.map((v) => {
+                  const active = v.id === model.id;
+                  const label = formatVariantTabLabel(v, variants, locale);
+                  const tip = v.agentEnrollment
+                    ? formatAgentEnrollmentBadge(v.agentEnrollment, locale)
+                    : formatModelDisplayLabel(v.id, v.agentEnrollment);
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      aria-pressed={active}
+                      title={tip}
+                      onClick={() => {
+                        if (!active) onSelectVariant(v.id);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="insp-head">
             <div className="insp-id">
               <div className="insp-sw">

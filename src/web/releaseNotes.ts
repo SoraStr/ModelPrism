@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.7.0";
+export const APP_VERSION = "1.8.0";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,68 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "1.8.0",
+    date: "2026-12-08",
+    headline: {
+      "zh-CN": "异构库 1:N 排序升级（D4a 无偏 U 根均值）与榜单逐格贴合数、模型库同模型合并与变体切换、ChatGPT Dot 基准入库（225 套基准）及 DeepSeek V4 别名豁免",
+      "en-US": "D4a concave U-stat 1:N ranking with per-cell concordance, merged Library model rows with variant switcher, ChatGPT Dot baseline (225 baselines), and DeepSeek V4 alias exemption",
+    },
+    items: [
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "异构深度库 1:N 排序升级（D4a）与榜单逐格贴合数展示",
+          "en-US": "D4a concave U-stat 1:N ranking and per-cell concordance display",
+        },
+        detail: {
+          "zh-CN":
+            "全库 1:N 归因排序由有偏 V 能量均值升级为融合正则化 V 能量、无偏 u_reg_clipped 的 p=0.5 根均值与多尺度 hybrid 的复合指标（单次采样无 u 时自动回退），有效消除 225 模型库因参考深度不一（n=3 至 n=10）带来的小样本偏差，并抑制单格离群拉低真身或让全盘平庸对手借算术均值伪接近的现象。在 S6a 71 模型 142 窗口生产回测中，Quick 未见误报由 18/142（12.7%）降至 14/142（9.86%），Standard 保持 4/142（2.82%）零跨系误报红线，留出认身率从 64.8% 提升至 71.8%，Stealth ROC-AUC 提升 +0.10。WebUI 候选榜每行与 Skill Markdown 报告同步新增逐格贴合数（如 12/16 格贴合），一眼即可分辨多数格精准命中与全盘平庸凑分。",
+          "en-US":
+            "Upgraded 1:N gallery attribution ranking from biased V-energy arithmetic mean to D4a — blending regularized V-energy, the concave p=0.5 power mean of unbiased u_reg_clipped, and multi-scale hybrid divergence (with automatic fallback when single-rep queries lack U-statistics). This removes heterogeneous reference-depth V-bias (n=3 vs n=7 to 10) and prevents single-cell thin-baseline outliers from compressing genuine leads against mediocre-everywhere rivals. On S6a 71-model 142-window production replays, Quick unseen false passes drop from 18/142 (12.7%) to 14/142 (9.86%), Standard holds at 4/142 (2.82%) with zero cross-family false passes, held-out Top-1 identification rises from 64.8% to 71.8%, and Stealth ROC-AUC jumps by +0.10. WebUI ranking rows and Skill Markdown reports now also surface per-cell concordance (e.g. 12/16 cells) alongside each match score.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "官方参考库扩至 225 模型：新增 ChatGPT Dot 下的 GPT-6.2 Sol 封装基准",
+          "en-US": "225-model reference library: added ChatGPT Dot GPT-6.2 Sol wrapper baseline",
+        },
+        detail: {
+          "zh-CN":
+            "合入 ChatGPT Dot（ChatGPT Plus / cot_adaptive）环境下的 openai/gpt-6.2-sol 完整 280 样本子代理封装基准（40 格标准 + 16 格隐式），官方指纹库扩充至 225 个模型并同步更新 Skill 压缩参考库。",
+          "en-US":
+            "Enrolled the full 280-sample subagent wrapper baseline (40 Standard + 16 Stealth cells) for openai/gpt-6.2-sol under ChatGPT Dot (ChatGPT Plus / cot_adaptive), expanding the official reference library to 225 models and syncing the gzipped Skill bundle.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "DeepSeek V4 / V4.1 日期后缀模型名一致豁免",
+          "en-US": "DeepSeek V4 / V4.1 rolling-vs-dated model name exemption",
+        },
+        detail: {
+          "zh-CN":
+            "标称请求 DeepSeek V4 或 V4.1 系列（含日期快照名如 deepseek/deepseek-v4.1-flash-1017）且接口回传同系滚动别名（如 deepseek-v4.1-flash）时，不再误报“接口返回的模型名不一致”或扣除 -10 渠道纯度分；非 DeepSeek 标称模型回传 DeepSeek 名称仍照常告警扣分。",
+          "en-US":
+            "Claimed DeepSeek V4 / V4.1 endpoints (including dated snapshots such as deepseek/deepseek-v4.1-flash-1017) returning rolling family aliases (e.g. deepseek-v4.1-flash) no longer trigger the reported_model_mismatch warning or -10 channel purity penalty, while non-DeepSeek claims returning DeepSeek identifiers remain flagged.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "WebUI 模型库同模型合并显示、弹窗来源切换与全站标签精简",
+          "en-US": "Merged Library model rows with inspector variant switcher and streamlined badges",
+        },
+        detail: {
+          "zh-CN":
+            "模型库列表现按底层模型 ID 自动合并裸 API 基准与同一模型的多个 Agent 封装基准（保留独立日期检查点），单 Agent 显示短名、多 Agent 自动收口为 +N 封装；搜索特定 Agent 或档位命中合并行时，点开详情弹窗自动跳转至命中的变体，并支持在弹窗顶部通过「基准来源」分段条无缝切换裸 API 与各封装基准，实时联动对比特征色、3D 点云与逐题色带。同步精简候选榜、简易报告与双端对比中的 Agent 封装胶囊，全站及参考库名称统一移除中点符号；Skill 子代理派发计划与题号移除无实际意义的温度字段并补充防拒答约束，同时向后兼容旧版 5 段题号归档。",
+          "en-US":
+            "The Reference Library now collapses bare-API and Agent-enrolled wrapper baselines sharing the same base model ID into a single row (keeping distinct dated checkpoints separate), showing a short agent badge for one wrapper or a compact +N Agents count for multiple wrappers. Searching by Agent name or effort jumps straight to the matched variant on click, and the Reference Details dialog provides a Baseline segmented switcher to compare bare-API vs. Agent swatches, 3D RGB point clouds, and per-prompt color strips live without flicker. Also streamlined Agent badges across Ranking, Easy Report, and Compare views, removed all middle-dot separators, and removed meaningless temperature/T1.0 fields from Skill subagent dispatch plans while preserving backwards compatibility with legacy 5-part archived trial keys.",
+        },
+      },
+    ],
+  },
   {
     version: "1.7.0",
     date: "2026-12-07",
