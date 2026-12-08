@@ -12,6 +12,7 @@ import { loadReferenceLibrary, samplesToReferenceModel } from "../src/core/libra
 import {
   autoBindClaimedModel,
   isDeepSeekV41FlashVariant,
+  isDeepSeekV4FamilyModel,
   isReportedModelConsistent,
 } from "../src/core/modelBinding.js";
 import { parseColorResponse } from "../src/core/parser.js";
@@ -1039,6 +1040,84 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     const autoAlias = autoBindClaimedModel(lib.models, "cf-deepseek-v4.1-flash-cot");
     expect(autoAlias.claimedModelId).toBe("deepseek/deepseek-v4.1-flash-1017");
     expect(isDeepSeekV41FlashVariant(autoAlias.claimedModelId)).toBe(true);
+
+    // DeepSeek V4 / V4.1 series are exempt from reported_model_mismatch prompts and channel penalties
+    expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4-flash")).toBe(true);
+    expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4-flash-0731")).toBe(true);
+    expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4-pro-0813")).toBe(true);
+    expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4.1-flash")).toBe(true);
+    expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4.1-flash-1017")).toBe(true);
+    expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v3.2")).toBe(false);
+    expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4.2-flash")).toBe(false);
+    expect(isDeepSeekV4FamilyModel("anthropic/claude-fable-5.2")).toBe(false);
+
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4-flash-0731", "deepseek-v4-flash", {
+        claimedRefId: "deepseek/deepseek-v4-flash-0731",
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4-pro-0813", "deepseek-v4-pro", {
+        claimedRefId: "deepseek/deepseek-v4-pro-0813",
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "deepseek-v4.1-flash", {
+        claimedRefId: "anthropic/claude-fable-5.2",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+
+    const ds1017 = lib.models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1017")!;
+    const dsSamples: ProbeSample[] = [];
+    for (const [ck, cell] of Object.entries(ds1017.cells)) {
+      const [taskId, lang] = ck.split("|");
+      if (lang !== "en") continue;
+      const fmt = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+      for (let r = 0; r < Math.min(3, cell.rgb.length); r++) {
+        const [cr, cg, cb] = cell.rgb[r];
+        const rawText =
+          fmt === "rgb_triplet"
+            ? `${cr},${cg},${cb}`
+            : `#${[cr, cg, cb].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+        dsSamples.push({
+          trial_key: `ds|${ck}|r${r + 1}`,
+          claimed_model: "deepseek/deepseek-v4.1-flash-1017",
+          reported_model: "deepseek-v4.1-flash",
+          task_id: taskId,
+          condition: taskId.includes("random") ? "random" : taskId.includes("favorite") ? "favorite" : "semantic_anchor",
+          format: fmt,
+          lang,
+          temperature: 1.0,
+          rep: r + 1,
+          raw_text: rawText,
+          explicit_reasoning: "",
+          usage: { input_tokens: 90, output_tokens: 8, reasoning_tokens: 0, cached_tokens: 0 },
+          parsed: parseColorResponse(rawText, fmt, ""),
+        });
+      }
+    }
+    const dsRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "deepseek/deepseek-v4.1-flash-1017",
+      samples: dsSamples,
+      locale: "zh-CN",
+    });
+    expect(dsRes.report.anomalies.some((a) => a.code === "reported_model_mismatch")).toBe(false);
+    expect(
+      dsRes.report.scoreBreakdown?.adjustments.some(
+        (adj) => adj.code === "channel_reported_model_mismatch"
+      )
+    ).toBe(false);
+    expect(dsRes.report.scoreBreakdown?.channelPenaltyApplied ?? 0).toBe(0);
   });
 
   it("forwards safe custom headers through Edge Relay, blocks forbidden headers, and strips custom headers on cross-domain redirects", async () => {

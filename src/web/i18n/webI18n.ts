@@ -186,6 +186,8 @@ export interface WebStrings {
     tagSameModelVariant: string;
     tagQuantTwin: string;
     tagAgentBaseline: string;
+    alignedCellsLabel: (aligned: number, shared: number) => string;
+    alignedCellsHint: (aligned: number, shared: number) => string;
     techSummary: string;
     permPValue: string;
     permPNote: string;
@@ -649,6 +651,9 @@ const ZH_CN: WebStrings = {
     tagSameModelVariant: "同模型变体",
     tagQuantTwin: "同源量化",
     tagAgentBaseline: "Agent 封装",
+    alignedCellsLabel: (aligned, shared) => `${aligned}/${shared} 格贴合`,
+    alignedCellsHint: (aligned, shared) =>
+      `逐题比对：${shared} 个有效题格中有 ${aligned} 格落在单格贴合阈值内`,
     techSummary: "详细指标与原始记录",
     permPValue: "置换检验 p 值",
     permPNote: "提示：跨中转线路时 p 值可能偏小，同线路对比最敏感。",
@@ -1163,6 +1168,9 @@ const EN_US: WebStrings = {
     tagSameModelVariant: "Same-Model Variant",
     tagQuantTwin: "Quant Twin",
     tagAgentBaseline: "Agent Baseline",
+    alignedCellsLabel: (aligned, shared) => `${aligned}/${shared} cells`,
+    alignedCellsHint: (aligned, shared) =>
+      `Per-cell concordance: ${aligned} of ${shared} shared prompt cells fall within the per-cell match threshold`,
     techSummary: "Metrics & Raw Samples",
     permPValue: "Permutation p-value",
     permPNote: "Note: Cross-relay routing can produce small p-values even for the same model.",

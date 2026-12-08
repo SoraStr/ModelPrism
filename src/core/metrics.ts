@@ -644,6 +644,7 @@ export function computeCellDistance(
     u_e2: eStats.uE2,
     u_reg_signed: eStats.uRegSigned,
     u_reg_clipped: eStats.uRegClipped,
+    u_reg_sqrt_mean: eStats.uRegClipped,
   };
 }
 
@@ -651,7 +652,7 @@ export function computeAggregateDistance(
   cellsA: Record<string, CellSummary>,
   cellsB: Record<string, CellSummary>,
   options?: { includeReasoningSideChannel?: boolean }
-): { sharedCells: string[]; metrics: CellDistanceMetrics } | null {
+): { sharedCells: string[]; metrics: CellDistanceMetrics; cellMetrics: CellDistanceMetrics[] } | null {
   const shared = Object.keys(cellsA)
     .filter((ck) => ck in cellsB && cellsA[ck].n_valid > 0 && cellsB[ck].n_valid > 0)
     .sort();
@@ -668,9 +669,20 @@ export function computeAggregateDistance(
     if (vals.length < minRequiredForU || vals.length === 0) return null;
     return vals.reduce((acc, v) => acc + v, 0) / vals.length;
   };
+  const uClippedVals = cellResults
+    .map((m) => m.u_reg_clipped)
+    .filter((v): v is number => v !== null);
+  const uRegSqrtMean =
+    uClippedVals.length >= minRequiredForU && uClippedVals.length > 0
+      ? Math.pow(
+          uClippedVals.reduce((acc, v) => acc + Math.sqrt(Math.max(0, v)), 0) / uClippedVals.length,
+          2
+        )
+      : null;
 
   return {
     sharedCells: shared,
+    cellMetrics: cellResults,
     metrics: {
       robust_manifold: avg((m) => m.robust_manifold),
       hybrid: avg((m) => m.hybrid),
@@ -689,6 +701,7 @@ export function computeAggregateDistance(
       u_e2: avgNullable((m) => m.u_e2),
       u_reg_signed: avgNullable((m) => m.u_reg_signed),
       u_reg_clipped: avgNullable((m) => m.u_reg_clipped),
+      u_reg_sqrt_mean: uRegSqrtMean,
     },
   };
 }

@@ -168,6 +168,8 @@ export interface CellDistanceMetrics {
   u_e2: number | null;
   u_reg_signed: number | null;
   u_reg_clipped: number | null;
+  /** Concave p=0.5 power mean of per-cell u_reg_clipped across shared cells: (mean(sqrt(u_i)))^2. */
+  u_reg_sqrt_mean?: number | null;
 }
 
 export interface ReferenceCell {
@@ -449,6 +451,8 @@ export interface CandidateMatch {
   sublineage: string;
   signatureSwatches: string[];
   sharedCells: number;
+  /** Number of shared cells whose individual D4a cell ratio falls within the per-cell match cutoff (<= 1.0). */
+  alignedCells?: number;
   matchScore: number; // 0-100
   metrics: CellDistanceMetrics;
   sameFamilyAsClaimed: boolean;

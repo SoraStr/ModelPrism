@@ -169,6 +169,11 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(enStrings.easy.checkingClearLabel).toBe("Checking");
     expect(zhStrings.easy.singleSuspicions.cheap_swap.note).toContain("思考预算");
     expect(enStrings.easy.singleSuspicions.cheap_swap.note).toContain("reasoning_effort");
+    expect(zhStrings.results.alignedCellsLabel(12, 16)).toBe("12/16 格贴合");
+    expect(zhStrings.results.alignedCellsLabel(12, 16)).not.toContain("·");
+    expect(zhStrings.results.alignedCellsHint(12, 16)).not.toContain("·");
+    expect(enStrings.results.alignedCellsLabel(12, 16)).toBe("12/16 cells");
+    expect(enStrings.results.alignedCellsHint(12, 16)).not.toContain("·");
   });
 
   it("builds deterministic audit & compare plans including Stealth fallback and batch cap", () => {

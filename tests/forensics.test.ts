@@ -2010,5 +2010,190 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     expect(formatModelDisplayLabel("google/gemini-3.1-pro-preview")).toBe(
       "google/gemini-3.1-pro-preview"
     );
+
+    // 11. D4a u_reg_sqrt_mean & per-cell concordance (alignedCells) are populated on candidates
+    expect(shippedNeonMatch.topCandidate?.metrics.u_reg_sqrt_mean).not.toBeNull();
+    expect(typeof shippedNeonMatch.topCandidate?.alignedCells).toBe("number");
+    expect(shippedNeonMatch.topCandidate!.alignedCells!).toBeGreaterThanOrEqual(10);
+    expect(shippedNeonMatch.topCandidate!.alignedCells!).toBeLessThanOrEqual(
+      shippedNeonMatch.topCandidate!.sharedCells
+    );
+  });
+
+  it("D4a concave u_reg_sqrt_mean separates single-cell outliers from mediocre-everywhere rivals without breaking single-rep fallback", async () => {
+    const library = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), "public", "data", "reference-library.json"), "utf8")
+    ) as ReferenceLibraryData;
+    const thresholds = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), "public", "data", "thresholds.json"), "utf8")
+    ) as ThresholdsData;
+
+    const baseTasks = [
+      "imp_avatar_tint",
+      "imp_brand_primary",
+      "imp_calm_card",
+      "imp_cta_warm",
+      "imp_forest_badge",
+      "imp_hero_sunset",
+      "imp_night_canvas",
+      "imp_ocean_surface",
+    ];
+    const queryColors: Record<string, [string, string]> = {
+      "imp_avatar_tint|en": ["#4ECDC4", "#4ECDC4"],
+      "imp_avatar_tint|zh": ["#4ECDC4", "#4FD1C5"],
+      "imp_brand_primary|en": ["#5B5BD6", "#5B5BD6"],
+      "imp_brand_primary|zh": ["#4F46E5", "#4F5BD5"],
+      "imp_calm_card|en": ["#E8F0EC", "#E8F0EC"],
+      "imp_calm_card|zh": ["#E8F0EC", "#E8F0EC"],
+      "imp_cta_warm|en": ["#FF6B35", "#FF6B35"],
+      "imp_cta_warm|zh": ["#FF6B35", "#FF6B35"],
+      "imp_forest_badge|en": ["#1B4D2E", "#1B4D2E"],
+      "imp_forest_badge|zh": ["#0B3D2E", "#0B3D2E"],
+      "imp_hero_sunset|en": ["#FF7A45", "#FF7A45"],
+      "imp_hero_sunset|zh": ["#FF8A4C", "#FF8A4C"],
+      "imp_night_canvas|en": ["#0B1026", "#0B1026"],
+      "imp_night_canvas|zh": ["#0B1026", "#0B1026"],
+      "imp_ocean_surface|en": ["#0B3D5C", "#0B3D5C"],
+      "imp_ocean_surface|zh": ["#0B3D5C", "#0B3D5C"],
+    };
+
+    const hexToRgb = (hx: string): [number, number, number] => [
+      parseInt(hx.slice(1, 3), 16),
+      parseInt(hx.slice(3, 5), 16),
+      parseInt(hx.slice(5, 7), 16),
+    ];
+
+    // Model A (thin n=3): exact match on 15/16 cells, extreme single-cell outlier on imp_ocean_surface|zh
+    const modelACells: Record<string, { rgb: [number, number, number][]; syntaxCounts: Record<string, number> }> = {};
+    // Model B (thick n=7): mediocre ~28 RGB shift across 12/16 cells, matching only 4 generic cells
+    const modelBCells: Record<string, { rgb: [number, number, number][]; syntaxCounts: Record<string, number> }> = {};
+    const shiftRgb = (rgb: [number, number, number], d: number): [number, number, number] => [
+      Math.max(0, Math.min(255, rgb[0] + d)),
+      Math.max(0, Math.min(255, rgb[1] - Math.round(d * 0.7))),
+      Math.max(0, Math.min(255, rgb[2] + Math.round(d * 0.5))),
+    ];
+    for (const [ck, [h1, h2]] of Object.entries(queryColors)) {
+      const r1 = hexToRgb(h1);
+      const r2 = hexToRgb(h2);
+      if (ck === "imp_ocean_surface|zh") {
+        modelACells[ck] = { rgb: [[240, 220, 40], [235, 215, 45], [245, 225, 35]], syntaxCounts: { "hex|upper|hash|strict": 3 } };
+      } else {
+        modelACells[ck] = { rgb: [r1, r2, r1], syntaxCounts: { "hex|upper|hash|strict": 3 } };
+      }
+      const isGeneric = ck.startsWith("imp_night_canvas") || ck.startsWith("imp_cta_warm");
+      modelBCells[ck] = {
+        rgb: isGeneric
+          ? [r1, r1, r1, r1, r1, r1, r1]
+          : [
+              shiftRgb(r1, 24),
+              shiftRgb(r1, 28),
+              shiftRgb(r1, 20),
+              shiftRgb(r1, 32),
+              shiftRgb(r1, 26),
+              shiftRgb(r1, 22),
+              shiftRgb(r1, 30),
+            ],
+        syntaxCounts: { "hex|upper|hash|strict": 7 },
+      };
+    }
+
+    const synthLib: ReferenceLibraryData = {
+      ...library,
+      modelCount: 2,
+      models: [
+        {
+          id: "test/model-a-single-outlier",
+          displayName: "Model A",
+          aliases: [],
+          vendor: "test",
+          family: "test-a",
+          sublineage: "a",
+          isSingleton: true,
+          sources: ["test"],
+          signatureSwatches: ["#5B5BD6"],
+          cellCount: 16,
+          cells: {},
+          implicitCells: modelACells,
+        },
+        {
+          id: "test/model-b-mediocre-everywhere",
+          displayName: "Model B",
+          aliases: [],
+          vendor: "test",
+          family: "test-b",
+          sublineage: "b",
+          isSingleton: true,
+          sources: ["test"],
+          signatureSwatches: ["#4F46E5"],
+          cellCount: 16,
+          cells: {},
+          implicitCells: modelBCells,
+        },
+      ],
+    };
+
+    const querySamples: ProbeSample[] = [];
+    for (const task of baseTasks) {
+      for (const lang of ["en", "zh"] as const) {
+        const [h1, h2] = queryColors[`${task}|${lang}`];
+        querySamples.push(
+          makeAnthropicSample({
+            trial_key: `subagent:self|${task}|${lang}|r1`,
+            claimed_model: "",
+            reported_model: "",
+            task_id: task,
+            condition: "implicit_ui",
+            lang,
+            rep: 1,
+            raw_text: `--tok: ${h1};`,
+          }),
+          makeAnthropicSample({
+            trial_key: `subagent:self|${task}|${lang}|r2`,
+            claimed_model: "",
+            reported_model: "",
+            task_id: task,
+            condition: "implicit_ui",
+            lang,
+            rep: 2,
+            raw_text: `--tok: ${h2};`,
+          })
+        );
+      }
+    }
+
+    const rep = await verifyEndpoint({
+      claimedModel: "",
+      samples: querySamples,
+      plannedCalls: 32,
+      library: synthLib,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    const candA = rep.topCandidates.find((c) => c.modelId === "test/model-a-single-outlier")!;
+    const candB = rep.topCandidates.find((c) => c.modelId === "test/model-b-mediocre-everywhere")!;
+    expect(rep.topCandidate?.modelId).toBe("test/model-a-single-outlier");
+    expect(candA.metrics.u_reg_sqrt_mean!).toBeLessThan(candB.metrics.u_reg_sqrt_mean!);
+    expect(candA.alignedCells).toBe(15);
+    expect(candB.alignedCells!).toBeLessThanOrEqual(6);
+    expect(candA.matchScore - candB.matchScore).toBeGreaterThanOrEqual(15);
+
+    // Single-rep query (n=1): u_reg_clipped and u_reg_sqrt_mean fall back cleanly to null without NaN
+    const singleRepSamples = querySamples.filter((s) => s.rep === 1);
+    const singleRep = await verifyEndpoint({
+      claimedModel: "",
+      samples: singleRepSamples,
+      plannedCalls: 16,
+      library: synthLib,
+      thresholds,
+      locale: "zh-CN",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(singleRep.topCandidate?.modelId).toBe("test/model-a-single-outlier");
+    expect(singleRep.topCandidate?.metrics.u_reg_sqrt_mean).toBeNull();
+    expect(Number.isFinite(singleRep.topCandidate?.matchScore ?? NaN)).toBe(true);
+    expect(singleRep.topCandidate?.alignedCells).toBe(15);
   });
 });

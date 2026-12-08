@@ -813,6 +813,7 @@ function selectThreshold(
   metric: "u_reg_clipped" | "energy_reg";
   tauMid: number;
   tauEnergy: number;
+  tauU: number;
   tauHybrid: number;
   tauHybridReg: number;
   tauManifold: number;
@@ -844,6 +845,9 @@ function selectThreshold(
         metric,
         tauMid: thresholds.cutoffs.B10_stage2[metric].tau_mid,
         tauEnergy: thresholds.cutoffs.B10_stage2.energy_reg.tau_mid,
+        tauU:
+          thresholds.cutoffs.B10_stage2.u_reg_clipped?.tau_mid ??
+          thresholds.cutoffs.B6v6.u_reg_clipped.tau_mid,
         tauHybrid:
           thresholds.cutoffs.B10_stage2.hybrid?.tau_mid ?? thresholds.cutoffs.B6v6.hybrid.tau_mid,
         tauHybridReg:
@@ -862,6 +866,7 @@ function selectThreshold(
       metric,
       tauMid: thresholds.cutoffs.B6v6[metric].tau_mid,
       tauEnergy: thresholds.cutoffs.B6v6.energy_reg.tau_mid,
+      tauU: thresholds.cutoffs.B6v6.u_reg_clipped.tau_mid,
       tauHybrid: thresholds.cutoffs.B6v6.hybrid.tau_mid,
       tauHybridReg: thresholds.cutoffs.B6v6.hybrid_reg?.tau_mid ?? 0.256,
       tauManifold: thresholds.cutoffs.B6v6.robust_manifold?.tau_mid ?? 0.145,
@@ -879,6 +884,9 @@ function selectThreshold(
       metric,
       tauMid: thresholds.cutoffs.B10_stage1[metric].tau_mid,
       tauEnergy: thresholds.cutoffs.B10_stage1.energy_reg.tau_mid,
+      tauU:
+        thresholds.cutoffs.B10_stage1.u_reg_clipped?.tau_mid ??
+        thresholds.cutoffs.B3v3.u_reg_clipped.tau_mid,
       tauHybrid:
         thresholds.cutoffs.B10_stage1.hybrid?.tau_mid ?? thresholds.cutoffs.B3v3.hybrid.tau_mid,
       tauHybridReg:
@@ -897,6 +905,7 @@ function selectThreshold(
     metric,
     tauMid: thresholds.cutoffs.B3v3[metric].tau_mid,
     tauEnergy: thresholds.cutoffs.B3v3.energy_reg.tau_mid,
+    tauU: thresholds.cutoffs.B3v3.u_reg_clipped.tau_mid,
     tauHybrid: thresholds.cutoffs.B3v3.hybrid.tau_mid,
     tauHybridReg: thresholds.cutoffs.B3v3.hybrid_reg?.tau_mid ?? 0.303,
     tauManifold: thresholds.cutoffs.B3v3.robust_manifold?.tau_mid ?? 0.174,
@@ -915,16 +924,57 @@ function candidateEffectiveMetric(
   return { metric: "energy_reg", dist: metrics.energy_reg, tau: thresh.tauEnergy };
 }
 
+const ATTRIBUTION_U_SQRT_SCALE = 0.72;
+
 /**
- * 1:N gallery attribution composite distance (lower = closer match), decoupled
- * from 1:1 U-statistic verification to prevent small-n Dirac collapse bias.
+ * 1:N gallery attribution composite distance (lower = closer match).
+ * Blends regularized V-energy, concave p=0.5 power mean of unbiased clipped U-energy
+ * (suppressing heterogeneous reference-depth V-bias and single-cell outlier dominance
+ * without rescuing mismatched rivals), and multi-scale hybrid divergence, anchored to
+ * the tauMid scale (falling back to 0.5*E/tauE + 0.5*H/tauH when U is unavailable).
  */
 function attributionCompositeRatio(
   metrics: CandidateMatch["metrics"],
   tauEnergy: number,
-  tauHybrid: number
+  tauHybrid: number,
+  tauU?: number | null
 ): number {
+  const uSqrt = metrics.u_reg_sqrt_mean;
+  if (
+    uSqrt != null &&
+    Number.isFinite(uSqrt) &&
+    tauU != null &&
+    Number.isFinite(tauU) &&
+    tauU > 0
+  ) {
+    return (
+      (0.25 * (metrics.energy_reg / tauEnergy) +
+        0.35 * (uSqrt / tauU) +
+        0.4 * (metrics.hybrid / tauHybrid)) /
+      ATTRIBUTION_U_SQRT_SCALE
+    );
+  }
   return 0.5 * (metrics.energy_reg / tauEnergy) + 0.5 * (metrics.hybrid / tauHybrid);
+}
+
+function countAlignedCells(
+  cellMetrics: readonly CandidateMatch["metrics"][],
+  tauEnergy: number,
+  tauHybrid: number,
+  tauU: number
+): number {
+  let aligned = 0;
+  for (const cm of cellMetrics) {
+    const r =
+      cm.u_reg_clipped !== null && tauU > 0
+        ? (0.25 * (cm.energy_reg / tauEnergy) +
+            0.35 * (cm.u_reg_clipped / tauU) +
+            0.4 * (cm.hybrid / tauHybrid)) /
+          ATTRIBUTION_U_SQRT_SCALE
+        : 0.5 * (cm.energy_reg / tauEnergy) + 0.5 * (cm.hybrid / tauHybrid);
+    if (r <= 1.0) aligned += 1;
+  }
+  return aligned;
 }
 
 function normalizeGptVariantToken(input: string): string {
@@ -1199,13 +1249,25 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     ) {
       return { qualified: false as const, sharedCount: sharedKeys.length, jointQ: jointQualified };
     }
-    const attrRatio = attributionCompositeRatio(agg.metrics, thresh.tauEnergy, thresh.tauHybrid);
+    const attrRatio = attributionCompositeRatio(
+      agg.metrics,
+      thresh.tauEnergy,
+      thresh.tauHybrid,
+      thresh.tauU
+    );
+    const alignedCells = countAlignedCells(
+      agg.cellMetrics,
+      thresh.tauEnergy,
+      thresh.tauHybrid,
+      thresh.tauU
+    );
     return {
       qualified: true as const,
       refCells,
       profile,
       agg,
       attrRatio,
+      alignedCells,
       sharedCount: sharedKeys.length,
       jointQ: jointQualified,
     };
@@ -1244,7 +1306,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       continue;
     }
 
-    const { refCells, profile: reasoningProfile, agg, attrRatio } = chosen;
+    const { refCells, profile: reasoningProfile, agg, attrRatio, alignedCells } = chosen;
     modelCellsCache.set(model.id, refCells);
     candidates.push({
       modelId: model.id,
@@ -1257,6 +1319,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           ? model.signatureSwatches
           : extractQuerySwatches(refCells),
       sharedCells: agg.sharedCells.length,
+      alignedCells,
       matchScore: distanceToMatchScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
       metrics: agg.metrics,
       sameFamilyAsClaimed: claimedRef ? model.family === claimedRef.family : false,
@@ -1269,8 +1332,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   }
 
   candidates.sort((a, b) => {
-    const ra = attributionCompositeRatio(a.metrics, thresh.tauEnergy, thresh.tauHybrid);
-    const rb = attributionCompositeRatio(b.metrics, thresh.tauEnergy, thresh.tauHybrid);
+    const ra = attributionCompositeRatio(a.metrics, thresh.tauEnergy, thresh.tauHybrid, thresh.tauU);
+    const rb = attributionCompositeRatio(b.metrics, thresh.tauEnergy, thresh.tauHybrid, thresh.tauU);
     return (
       ra - rb ||
       a.metrics.energy_reg - b.metrics.energy_reg ||
@@ -1497,12 +1560,22 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     const tau = resolvedClaimed.tau;
     matchScore = distanceToMatchScore(dClaimed, tau);
 
-    const attrClaimed = attributionCompositeRatio(claimedCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid);
+    const attrClaimed = attributionCompositeRatio(
+      claimedCandidate.metrics,
+      thresh.tauEnergy,
+      thresh.tauHybrid,
+      thresh.tauU
+    );
     const attrTop = topCandidate
-      ? attributionCompositeRatio(topCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid)
+      ? attributionCompositeRatio(topCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid, thresh.tauU)
       : attrClaimed;
     const attrSecond = secondCandidate
-      ? attributionCompositeRatio(secondCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid)
+      ? attributionCompositeRatio(
+          secondCandidate.metrics,
+          thresh.tauEnergy,
+          thresh.tauHybrid,
+          thresh.tauU
+        )
       : Infinity;
 
     const claimedRefMedianN = claimedRefMedianNPre;
@@ -1913,7 +1986,8 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       const attrTop = attributionCompositeRatio(
         topCandidate.metrics,
         thresh.tauEnergy,
-        thresh.tauHybrid
+        thresh.tauHybrid,
+        thresh.tauU
       );
       primaryColorScore = distanceToCompositeColorScore(
         topCandidate.metrics.energy_reg,

@@ -332,6 +332,19 @@ export function isReportedModelConsistent(
   const repTrim = reportedModel.trim();
   if (!claimTrim || !repTrim) return true;
 
+  // Exempt DeepSeek V4 / V4.1 endpoints from reported_model_mismatch prompts and penalties:
+  // providers routinely return rolling names (e.g. deepseek-v4.1-flash, deepseek-v4-flash,
+  // deepseek-v4-pro, deepseek-chat) for dated variants (e.g. deepseek/deepseek-v4.1-flash-1017).
+  if (
+    isDeepSeekV4FamilyModel(claimTrim) ||
+    isDeepSeekV4FamilyModel(options?.claimedRefId) ||
+    ((claimTrim.toLowerCase().includes("deepseek") ||
+      (options?.claimedRefId ?? "").toLowerCase().includes("deepseek")) &&
+      isDeepSeekV4FamilyModel(repTrim))
+  ) {
+    return true;
+  }
+
   const repLower = repTrim.toLowerCase();
   if (options?.claimedAliases?.some((a) => a.toLowerCase() === repLower)) {
     return true;
@@ -383,6 +396,14 @@ export function resolveModelBinding(options: {
     return { requestModelId, claimedModelId: hit ? hit.model.id : override, source: "manual" };
   }
   return autoBindClaimedModel(options.models, requestModelId);
+}
+
+/** True when the model ID belongs to the DeepSeek V4 or V4.1 series (rolling or dated snapshots). */
+export function isDeepSeekV4FamilyModel(modelId: string | null | undefined): boolean {
+  if (!modelId) return false;
+  const s = modelId.trim().toLowerCase();
+  if (!s || !s.includes("deepseek")) return false;
+  return /(?:^|[/._ -])v4(?:(?:[._-]1)(?=$|[/._ -])|(?=$|[/ _-]))/.test(s);
 }
 
 const DEEPSEEK_V41_FLASH_SLUGS = new Set([

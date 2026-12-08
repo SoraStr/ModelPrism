@@ -123,6 +123,14 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
                       {displayParts.agentShort ?? strings.results.tagAgentBaseline}
                     </span>
                   )}
+                  {typeof c.alignedCells === "number" && c.sharedCells > 0 && (
+                    <span
+                      className="align"
+                      title={strings.results.alignedCellsHint(c.alignedCells, c.sharedCells)}
+                    >
+                      {strings.results.alignedCellsLabel(c.alignedCells, c.sharedCells)}
+                    </span>
+                  )}
                 </span>
               </span>
 

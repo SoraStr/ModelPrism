@@ -1058,6 +1058,9 @@ function isReportedModelConsistent(claimedModel, reportedModel, options) {
   const claimTrim = claimedModel.trim();
   const repTrim = reportedModel.trim();
   if (!claimTrim || !repTrim) return true;
+  if (isDeepSeekV4FamilyModel(claimTrim) || isDeepSeekV4FamilyModel(options?.claimedRefId) || (claimTrim.toLowerCase().includes("deepseek") || (options?.claimedRefId ?? "").toLowerCase().includes("deepseek")) && isDeepSeekV4FamilyModel(repTrim)) {
+    return true;
+  }
   const repLower = repTrim.toLowerCase();
   if (options?.claimedAliases?.some((a) => a.toLowerCase() === repLower)) {
     return true;
@@ -1081,6 +1084,12 @@ function isReportedModelConsistent(claimedModel, reportedModel, options) {
 function autoBindClaimedModel(models, requestModelId) {
   const hit = matchReferenceModel(models, requestModelId);
   return hit ? { requestModelId, claimedModelId: hit.model.id, source: hit.source, matchedAlias: hit.matchedAlias } : { requestModelId, claimedModelId: null, source: "none" };
+}
+function isDeepSeekV4FamilyModel(modelId) {
+  if (!modelId) return false;
+  const s = modelId.trim().toLowerCase();
+  if (!s || !s.includes("deepseek")) return false;
+  return /(?:^|[/._ -])v4(?:(?:[._-]1)(?=$|[/._ -])|(?=$|[/ _-]))/.test(s);
 }
 
 // src/core/metrics.ts
@@ -1546,7 +1555,8 @@ function computeCellDistance(cellA, cellB, options) {
     side_jsd: dSide,
     u_e2: eStats.uE2,
     u_reg_signed: eStats.uRegSigned,
-    u_reg_clipped: eStats.uRegClipped
+    u_reg_clipped: eStats.uRegClipped,
+    u_reg_sqrt_mean: eStats.uRegClipped
   };
 }
 function computeAggregateDistance(cellsA, cellsB, options) {
@@ -1560,8 +1570,14 @@ function computeAggregateDistance(cellsA, cellsB, options) {
     if (vals.length < minRequiredForU || vals.length === 0) return null;
     return vals.reduce((acc, v) => acc + v, 0) / vals.length;
   };
+  const uClippedVals = cellResults.map((m) => m.u_reg_clipped).filter((v) => v !== null);
+  const uRegSqrtMean = uClippedVals.length >= minRequiredForU && uClippedVals.length > 0 ? Math.pow(
+    uClippedVals.reduce((acc, v) => acc + Math.sqrt(Math.max(0, v)), 0) / uClippedVals.length,
+    2
+  ) : null;
   return {
     sharedCells: shared,
+    cellMetrics: cellResults,
     metrics: {
       robust_manifold: avg((m) => m.robust_manifold),
       hybrid: avg((m) => m.hybrid),
@@ -1579,7 +1595,8 @@ function computeAggregateDistance(cellsA, cellsB, options) {
       side_jsd: avg((m) => m.side_jsd),
       u_e2: avgNullable((m) => m.u_e2),
       u_reg_signed: avgNullable((m) => m.u_reg_signed),
-      u_reg_clipped: avgNullable((m) => m.u_reg_clipped)
+      u_reg_clipped: avgNullable((m) => m.u_reg_clipped),
+      u_reg_sqrt_mean: uRegSqrtMean
     }
   };
 }
@@ -4941,6 +4958,7 @@ function selectThreshold(thresholds, queryCells, useUStat, stage, refMedianReps)
         metric,
         tauMid: thresholds.cutoffs.B10_stage2[metric].tau_mid,
         tauEnergy: thresholds.cutoffs.B10_stage2.energy_reg.tau_mid,
+        tauU: thresholds.cutoffs.B10_stage2.u_reg_clipped?.tau_mid ?? thresholds.cutoffs.B6v6.u_reg_clipped.tau_mid,
         tauHybrid: thresholds.cutoffs.B10_stage2.hybrid?.tau_mid ?? thresholds.cutoffs.B6v6.hybrid.tau_mid,
         tauHybridReg: thresholds.cutoffs.B10_stage2.hybrid_reg?.tau_mid ?? thresholds.cutoffs.B6v6.hybrid_reg?.tau_mid ?? 0.256,
         tauManifold: thresholds.cutoffs.B10_stage2.robust_manifold?.tau_mid ?? thresholds.cutoffs.B6v6.robust_manifold?.tau_mid ?? 0.145,
@@ -4952,6 +4970,7 @@ function selectThreshold(thresholds, queryCells, useUStat, stage, refMedianReps)
       metric,
       tauMid: thresholds.cutoffs.B6v6[metric].tau_mid,
       tauEnergy: thresholds.cutoffs.B6v6.energy_reg.tau_mid,
+      tauU: thresholds.cutoffs.B6v6.u_reg_clipped.tau_mid,
       tauHybrid: thresholds.cutoffs.B6v6.hybrid.tau_mid,
       tauHybridReg: thresholds.cutoffs.B6v6.hybrid_reg?.tau_mid ?? 0.256,
       tauManifold: thresholds.cutoffs.B6v6.robust_manifold?.tau_mid ?? 0.145,
@@ -4966,6 +4985,7 @@ function selectThreshold(thresholds, queryCells, useUStat, stage, refMedianReps)
       metric,
       tauMid: thresholds.cutoffs.B10_stage1[metric].tau_mid,
       tauEnergy: thresholds.cutoffs.B10_stage1.energy_reg.tau_mid,
+      tauU: thresholds.cutoffs.B10_stage1.u_reg_clipped?.tau_mid ?? thresholds.cutoffs.B3v3.u_reg_clipped.tau_mid,
       tauHybrid: thresholds.cutoffs.B10_stage1.hybrid?.tau_mid ?? thresholds.cutoffs.B3v3.hybrid.tau_mid,
       tauHybridReg: thresholds.cutoffs.B10_stage1.hybrid_reg?.tau_mid ?? thresholds.cutoffs.B3v3.hybrid_reg?.tau_mid ?? 0.303,
       tauManifold: thresholds.cutoffs.B10_stage1.robust_manifold?.tau_mid ?? thresholds.cutoffs.B3v3.robust_manifold?.tau_mid ?? 0.174,
@@ -4977,6 +4997,7 @@ function selectThreshold(thresholds, queryCells, useUStat, stage, refMedianReps)
     metric,
     tauMid: thresholds.cutoffs.B3v3[metric].tau_mid,
     tauEnergy: thresholds.cutoffs.B3v3.energy_reg.tau_mid,
+    tauU: thresholds.cutoffs.B3v3.u_reg_clipped.tau_mid,
     tauHybrid: thresholds.cutoffs.B3v3.hybrid.tau_mid,
     tauHybridReg: thresholds.cutoffs.B3v3.hybrid_reg?.tau_mid ?? 0.303,
     tauManifold: thresholds.cutoffs.B3v3.robust_manifold?.tau_mid ?? 0.174,
@@ -4990,8 +5011,21 @@ function candidateEffectiveMetric(metrics, thresh) {
   }
   return { metric: "energy_reg", dist: metrics.energy_reg, tau: thresh.tauEnergy };
 }
-function attributionCompositeRatio(metrics, tauEnergy, tauHybrid) {
+var ATTRIBUTION_U_SQRT_SCALE = 0.72;
+function attributionCompositeRatio(metrics, tauEnergy, tauHybrid, tauU) {
+  const uSqrt = metrics.u_reg_sqrt_mean;
+  if (uSqrt != null && Number.isFinite(uSqrt) && tauU != null && Number.isFinite(tauU) && tauU > 0) {
+    return (0.25 * (metrics.energy_reg / tauEnergy) + 0.35 * (uSqrt / tauU) + 0.4 * (metrics.hybrid / tauHybrid)) / ATTRIBUTION_U_SQRT_SCALE;
+  }
   return 0.5 * (metrics.energy_reg / tauEnergy) + 0.5 * (metrics.hybrid / tauHybrid);
+}
+function countAlignedCells(cellMetrics, tauEnergy, tauHybrid, tauU) {
+  let aligned = 0;
+  for (const cm of cellMetrics) {
+    const r = cm.u_reg_clipped !== null && tauU > 0 ? (0.25 * (cm.energy_reg / tauEnergy) + 0.35 * (cm.u_reg_clipped / tauU) + 0.4 * (cm.hybrid / tauHybrid)) / ATTRIBUTION_U_SQRT_SCALE : 0.5 * (cm.energy_reg / tauEnergy) + 0.5 * (cm.hybrid / tauHybrid);
+    if (r <= 1) aligned += 1;
+  }
+  return aligned;
 }
 function normalizeGptVariantToken(input) {
   const trimmed = input.trim().toLowerCase();
@@ -5163,13 +5197,25 @@ async function verifyEndpoint(options) {
     if (!agg || sharedKeys.length < requiredMinSharedForRef || jointQualified < requiredMinJointQualified) {
       return { qualified: false, sharedCount: sharedKeys.length, jointQ: jointQualified };
     }
-    const attrRatio = attributionCompositeRatio(agg.metrics, thresh.tauEnergy, thresh.tauHybrid);
+    const attrRatio = attributionCompositeRatio(
+      agg.metrics,
+      thresh.tauEnergy,
+      thresh.tauHybrid,
+      thresh.tauU
+    );
+    const alignedCells = countAlignedCells(
+      agg.cellMetrics,
+      thresh.tauEnergy,
+      thresh.tauHybrid,
+      thresh.tauU
+    );
     return {
       qualified: true,
       refCells,
       profile,
       agg,
       attrRatio,
+      alignedCells,
       sharedCount: sharedKeys.length,
       jointQ: jointQualified
     };
@@ -5200,7 +5246,7 @@ async function verifyEndpoint(options) {
     if (!chosen) {
       continue;
     }
-    const { refCells, profile: reasoningProfile, agg, attrRatio } = chosen;
+    const { refCells, profile: reasoningProfile, agg, attrRatio, alignedCells } = chosen;
     modelCellsCache.set(model.id, refCells);
     candidates.push({
       modelId: model.id,
@@ -5210,6 +5256,7 @@ async function verifyEndpoint(options) {
       sublineage: model.sublineage,
       signatureSwatches: model.signatureSwatches.length > 0 ? model.signatureSwatches : extractQuerySwatches(refCells),
       sharedCells: agg.sharedCells.length,
+      alignedCells,
       matchScore: distanceToMatchScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
       metrics: agg.metrics,
       sameFamilyAsClaimed: claimedRef ? model.family === claimedRef.family : false,
@@ -5219,8 +5266,8 @@ async function verifyEndpoint(options) {
     });
   }
   candidates.sort((a, b) => {
-    const ra = attributionCompositeRatio(a.metrics, thresh.tauEnergy, thresh.tauHybrid);
-    const rb = attributionCompositeRatio(b.metrics, thresh.tauEnergy, thresh.tauHybrid);
+    const ra = attributionCompositeRatio(a.metrics, thresh.tauEnergy, thresh.tauHybrid, thresh.tauU);
+    const rb = attributionCompositeRatio(b.metrics, thresh.tauEnergy, thresh.tauHybrid, thresh.tauU);
     return ra - rb || a.metrics.energy_reg - b.metrics.energy_reg || a.modelId.localeCompare(b.modelId);
   });
   const topK = options.topK ?? 10;
@@ -5394,9 +5441,19 @@ async function verifyEndpoint(options) {
     const dClaimed = resolvedClaimed.dist;
     const tau = resolvedClaimed.tau;
     matchScore = distanceToMatchScore(dClaimed, tau);
-    const attrClaimed = attributionCompositeRatio(claimedCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid);
-    const attrTop = topCandidate ? attributionCompositeRatio(topCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid) : attrClaimed;
-    const attrSecond = secondCandidate ? attributionCompositeRatio(secondCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid) : Infinity;
+    const attrClaimed = attributionCompositeRatio(
+      claimedCandidate.metrics,
+      thresh.tauEnergy,
+      thresh.tauHybrid,
+      thresh.tauU
+    );
+    const attrTop = topCandidate ? attributionCompositeRatio(topCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid, thresh.tauU) : attrClaimed;
+    const attrSecond = secondCandidate ? attributionCompositeRatio(
+      secondCandidate.metrics,
+      thresh.tauEnergy,
+      thresh.tauHybrid,
+      thresh.tauU
+    ) : Infinity;
     const claimedRefMedianN = claimedRefMedianNPre;
     let usedSmallBaselineRescue = false;
     const suspiciousCeiling = tau * 1.35;
@@ -5695,7 +5752,8 @@ async function verifyEndpoint(options) {
       const attrTop = attributionCompositeRatio(
         topCandidate.metrics,
         thresh.tauEnergy,
-        thresh.tauHybrid
+        thresh.tauHybrid,
+        thresh.tauU
       );
       primaryColorScore = distanceToCompositeColorScore(
         topCandidate.metrics.energy_reg,
@@ -8130,6 +8188,13 @@ function renderForensicsMarkdownReport(options) {
       lines.push(
         `- **${isZh ? "\u534F\u8BAE\u534F\u5546" : "Protocol"}**\uFF1A${explainProtocolFallbackPlain(protoNote.used, protoNote.fallbackFrom, locale)}`
       );
+    }
+    if (ep.verdict.topCandidates.length > 0) {
+      const topRanked = ep.verdict.topCandidates.slice(0, 5).map((c) => {
+        const alignTxt = typeof c.alignedCells === "number" && c.sharedCells > 0 ? isZh ? `\uFF0C${c.alignedCells}/${c.sharedCells} \u683C\u8D34\u5408` : `, ${c.alignedCells}/${c.sharedCells} cells` : "";
+        return `\`${formatModelDisplayLabel(c.modelId, c.agentEnrollment)}\` (${c.matchScore}/100${alignTxt})`;
+      }).join(isZh ? "\uFF1B" : "; ");
+      lines.push(`- **${isZh ? "\u6700\u63A5\u8FD1\u6A21\u578B Top-5" : "Top-5 closest models"}**\uFF1A${topRanked}`);
     }
     if (ep.topPureColorCandidates.length > 0) {
       const top3 = ep.topPureColorCandidates.slice(0, 3).map(

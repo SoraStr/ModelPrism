@@ -168,6 +168,21 @@ export function renderForensicsMarkdownReport(options: {
         `- **${isZh ? "协议协商" : "Protocol"}**：${explainProtocolFallbackPlain(protoNote.used, protoNote.fallbackFrom, locale)}`
       );
     }
+    if (ep.verdict.topCandidates.length > 0) {
+      const topRanked = ep.verdict.topCandidates
+        .slice(0, 5)
+        .map((c) => {
+          const alignTxt =
+            typeof c.alignedCells === "number" && c.sharedCells > 0
+              ? isZh
+                ? `，${c.alignedCells}/${c.sharedCells} 格贴合`
+                : `, ${c.alignedCells}/${c.sharedCells} cells`
+              : "";
+          return `\`${formatModelDisplayLabel(c.modelId, c.agentEnrollment)}\` (${c.matchScore}/100${alignTxt})`;
+        })
+        .join(isZh ? "；" : "; ");
+      lines.push(`- **${isZh ? "最接近模型 Top-5" : "Top-5 closest models"}**：${topRanked}`);
+    }
     if (ep.topPureColorCandidates.length > 0) {
       const top3 = ep.topPureColorCandidates
         .slice(0, 3)

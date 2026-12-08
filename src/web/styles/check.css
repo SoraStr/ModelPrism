@@ -644,6 +644,11 @@
   box-shadow: inset 0 0 0 1px var(--line);
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.rk .meta .align {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
 .rk .sc {
   display: block; text-align: right; font: 650 19px/1 var(--f-sans); letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
