@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   applySignatureCheckToReport,
   buildAgentBaselineId,
+  buildProbeJobs,
   CHANNEL_PURITY_POOL_CAP,
   classifyThinkingSignature,
   collectProbes,
@@ -12,20 +13,25 @@ import {
   crossVerifyThinkingSignature,
   detectQueryAnomalies,
   distanceToCompositeColorScore,
+  estimateVisibleTokens,
   extractBaseModelId,
   extractCompletion,
   flipOneBitInSignature,
   formatModelDisplayLabel,
+  getPresetScheduleSpec,
   groupSamplesByCell,
   isAnthropicAdaptiveOnlyModel,
   isClaudeFamilyModel,
+  loadPrompts,
   matchReferenceModel,
   mergeCustomBaselines,
   normalizeProtocol,
   parseAgentDisplayParts,
   parseColorResponse,
+  resolveStage2Preset,
   samplesToReferenceModel,
   shouldAutoFallbackAnthropicToChat,
+  supportsAnthropicThinkingSignature,
   validateAgentEnrollmentMeta,
   verifyEndpoint,
   verifyEndpointThinkingSignature,
@@ -411,15 +417,15 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
   });
 
   it("triggers What's New release notes automatically on every version update", () => {
-    expect(APP_VERSION).toBe("1.8.0");
+    expect(APP_VERSION).toBe("1.8.1");
     expect(RELEASE_NOTES.length).toBeGreaterThanOrEqual(2);
     expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
 
     expect(shouldShowReleaseNotes(null)).toBe(true);
     expect(shouldShowReleaseNotes("")).toBe(true);
     expect(shouldShowReleaseNotes("1.7.0")).toBe(true);
-    expect(shouldShowReleaseNotes("1.8.0")).toBe(false);
-    expect(shouldShowReleaseNotes("1.8.0", "1.8.1")).toBe(true);
+    expect(shouldShowReleaseNotes("1.8.0")).toBe(true);
+    expect(shouldShowReleaseNotes(APP_VERSION)).toBe(false);
 
     for (const rel of RELEASE_NOTES) {
       expect(rel.headline["zh-CN"].length).toBeGreaterThan(0);
@@ -1532,11 +1538,12 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
         usage: { input_tokens: 90, output_tokens: 110, reasoning_tokens: null, cached_tokens: 0 },
       })
     );
-    expect(
-      detectQueryAnomalies(opusProxiedSamples, { claimedModel: "anthropic/claude-opus-5.5" }).some(
-        (a) => a.code === "hidden_token_overhead"
-      )
-    ).toBe(false);
+    const opusProxiedOverhead = detectQueryAnomalies(opusProxiedSamples, {
+      claimedModel: "anthropic/claude-opus-5.5",
+    }).find((a) => a.code === "hidden_token_overhead");
+    // Surfaced as informational stripped-thinking clue (severity === "info", zero channel penalty),
+    // never a false-alarm warning on encrypted-reasoning frontier claims.
+    expect(opusProxiedOverhead?.severity).toBe("info");
 
     // 5. Built-in Verified Match demo returns >= 85 (not capped at 55) & Model Swap Stage 1+2 Top-1 is deepseek/deepseek-v3.2
     const matchDemo = demos.scenarios.find((s) => s.id === "match")!;
@@ -2195,5 +2202,562 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     expect(singleRep.topCandidate?.metrics.u_reg_sqrt_mean).toBeNull();
     expect(Number.isFinite(singleRep.topCandidate?.matchScore ?? NaN)).toBe(true);
     expect(singleRep.topCandidate?.alignedCells).toBe(15);
+  });
+
+  it("guards Anthropic thinking signature verification against non-Anthropic protocols and keeps sameBaseAgentMatch scoring/headline consistent", async () => {
+    // 1. supportsAnthropicThinkingSignature / verifyEndpointThinkingSignature / crossVerifyThinkingSignature
+    expect(
+      supportsAnthropicThinkingSignature("openai-chat", "https://api.example.com/v1", "claude-sonnet-4-6")
+    ).toBe(false);
+    expect(
+      supportsAnthropicThinkingSignature("auto", "https://openrouter.ai/api/v1/chat/completions", "claude-sonnet-4-6")
+    ).toBe(false);
+    expect(
+      supportsAnthropicThinkingSignature("anthropic-messages", "https://api.anthropic.com/v1", "claude-sonnet-4-6")
+    ).toBe(true);
+
+    let fetchCount = 0;
+    const mockFetch: typeof fetch = async () => {
+      fetchCount += 1;
+      return new Response("should not be called", { status: 500 });
+    };
+    const sigRes = await verifyEndpointThinkingSignature(
+      {
+        baseUrl: "https://relay.example.com/v1",
+        apiKey: "sk-test",
+        model: "claude-sonnet-4-6",
+        protocol: "openai-chat",
+      },
+      { transport: "direct", customFetch: mockFetch }
+    );
+    expect(sigRes.status).toBe("unsupported_protocol");
+    expect(fetchCount).toBe(0);
+
+    const crossRes = await crossVerifyThinkingSignature(
+      {
+        baseUrl: "https://relay.example.com/v1/chat/completions",
+        apiKey: "sk-test",
+        model: "claude-sonnet-4-6",
+        protocol: "anthropic-messages",
+      },
+      {
+        baseUrl: "https://api.anthropic.com/v1",
+        apiKey: "sk-test",
+        model: "claude-sonnet-4-6",
+        protocol: "anthropic-messages",
+      },
+      { transport: "direct", customFetch: mockFetch }
+    );
+    expect(crossRes.status).toBe("error");
+    expect(crossRes.detail).toContain("Anthropic Messages");
+    expect(fetchCount).toBe(0);
+
+    // 2. sameBaseAgentMatch uses matched @agent baseline's hex_jsd for match headline (not stale bare-API drift)
+    const thresholds = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/thresholds.json"), "utf8")
+    ) as ThresholdsData;
+    const tasks = [
+      "hex_random",
+      "hex_favorite",
+      "hex_warm",
+      "hex_cool",
+      "hex_night",
+      "hex_ocean",
+      "hex_forest",
+      "hex_sunset",
+      "rgb_random",
+      "rgb_favorite",
+    ];
+    const bareCells: ReferenceLibraryData["models"][number]["cells"] = {};
+    const agentCells: ReferenceLibraryData["models"][number]["cells"] = {};
+    const querySamples: ProbeSample[] = [];
+    for (let ti = 0; ti < tasks.length; ti++) {
+      const task = tasks[ti];
+      const isRgb = task.startsWith("rgb_");
+      for (const lang of ["en", "zh"] as const) {
+        const ck = `${task}|${lang}`;
+        // Bare API baseline sits far from query (high hex_jsd & energy), while @agent baseline matches query exactly
+        const bareRgb: [number, number, number] = [20 + ti * 5, 200 - ti * 4, 40 + ti * 3];
+        const agentRgb: [number, number, number] = [220 - ti * 6, 40 + ti * 5, 190 - ti * 4];
+        const syntaxCounts: Record<string, number> = isRgb
+          ? { "space:False": 6 }
+          : { "case:upper|hash:True": 6 };
+        bareCells[ck] = {
+          rgb: Array.from({ length: 6 }, () => [...bareRgb] as [number, number, number]),
+          syntaxCounts,
+          nTotal: 6,
+          nValid: 6,
+        };
+        agentCells[ck] = {
+          rgb: Array.from({ length: 6 }, () => [...agentRgb] as [number, number, number]),
+          syntaxCounts,
+          nTotal: 6,
+          nValid: 6,
+        };
+        const rawText = isRgb
+          ? `${agentRgb[0]},${agentRgb[1]},${agentRgb[2]}`
+          : `#${agentRgb.map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+        for (let r = 1; r <= 3; r++) {
+          querySamples.push(
+            makeAnthropicSample({
+              trial_key: `agm|${ck}|r${r}`,
+              claimed_model: "test/base-model",
+              reported_model: "base-model",
+              task_id: task,
+              condition: "semantic_anchor",
+              format: isRgb ? "rgb_triplet" : "hex",
+              lang,
+              rep: r,
+              raw_text: rawText,
+            })
+          );
+        }
+      }
+    }
+    const synthLib: ReferenceLibraryData = {
+      version: "1.6.0",
+      protocol: "hueprint-standard-v1",
+      generatedAt: "2026-10-01T00:00:00.000Z",
+      modelCount: 2,
+      models: [
+        {
+          id: "test/base-model",
+          displayName: "Base Model",
+          aliases: ["base-model"],
+          vendor: "test",
+          family: "base",
+          sublineage: "base",
+          isSingleton: false,
+          sources: ["openrouter"],
+          signatureSwatches: ["#14C828"],
+          cellCount: 20,
+          cells: bareCells,
+        },
+        {
+          id: "test/base-model@agent:test-ide:pro",
+          displayName: "Base Model @ Test IDE",
+          aliases: [],
+          vendor: "test",
+          family: "base",
+          sublineage: "base",
+          isSingleton: false,
+          sources: ["subagent_enrollment"],
+          signatureSwatches: ["#DC28BE"],
+          cellCount: 20,
+          cells: agentCells,
+          agentEnrollment: {
+            sourceType: "subagent_enrollment",
+            baseModelId: "test/base-model",
+            agentName: "Test IDE",
+            subscriptionTier: "Pro",
+            enrolledAt: "2026-10-01T00:00:00.000Z",
+          },
+        },
+      ],
+    };
+
+    const rep = await verifyEndpoint({
+      claimedModel: "test/base-model",
+      samples: querySamples,
+      plannedCalls: querySamples.length,
+      library: synthLib,
+      thresholds,
+      locale: "en-US",
+      scoringMode: "subagent_self_audit",
+      permutations: 0,
+    });
+    expect(rep.verdict).toBe("match");
+    expect(rep.topCandidate?.modelId).toBe("test/base-model@agent:test-ide:pro");
+    expect(rep.claimedModelResolved?.metrics.hex_jsd).toBeGreaterThanOrEqual(0.55);
+    expect(rep.topCandidate?.metrics.hex_jsd).toBeLessThan(0.1);
+    expect(rep.scoreBreakdown?.hybridColorScore).toBeGreaterThanOrEqual(99);
+    // Headline must NOT falsely say "surface drift" when the matched same-base agent baseline has hex_jsd = 0
+    expect(rep.headline.toLowerCase()).not.toContain("drift");
+
+    // applySignatureCheckToReport also respects sameBaseTopAgent when re-rendering match headline in endpoint mode
+    const endpointShapeRep = {
+      ...rep,
+      scoreBreakdown: rep.scoreBreakdown
+        ? { ...rep.scoreBreakdown, scoringMode: "endpoint" as const, channelSignalsExcluded: false }
+        : undefined,
+    };
+    const afterSig = applySignatureCheckToReport(endpointShapeRep, {
+      status: "verified_strict",
+      responseId: "msg_01test",
+      signatureKind: "anthropic_proto",
+      signatureLen: 256,
+      thinkingTokens: 30,
+      controlHttpStatus: 200,
+      tamperHttpStatus: 400,
+      tamperDetail: "Invalid signature",
+      elapsedMs: 120,
+    });
+    expect(afterSig.headline.toLowerCase()).not.toContain("drift");
+  });
+
+  it("enforces cache latency ceiling & consensus-anchor exclusion, ratio hidden-thinking dual-baseline hint, sparse Stealth tentative cap, and Recommended (32+40) preset", async () => {
+    const library = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/reference-library.json"), "utf8")
+    ) as ReferenceLibraryData;
+    const thresholds = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/thresholds.json"), "utf8")
+    ) as ThresholdsData;
+    const battery = await loadPrompts();
+
+    // 1. response_caching_suspect: slow throttled identical cell (median 8.8s vs 18.4s run median) must NOT trigger
+    const slowRunSamples: ProbeSample[] = [
+      ...Array.from({ length: 4 }, (_, i) =>
+        makeAnthropicSample({
+          trial_key: `slow|rgb_warm|zh|r${i + 1}`,
+          task_id: "rgb_warm",
+          lang: "zh",
+          rep: i + 1,
+          raw_text: "#FF5E4D",
+          latency_ms: [8562, 15594, 9090, 4107][i],
+        })
+      ),
+      ...Array.from({ length: 12 }, (_, i) =>
+        makeAnthropicSample({
+          trial_key: `slow|hex_random|en|r${i + 1}`,
+          task_id: "hex_random",
+          lang: "en",
+          rep: i + 1,
+          raw_text: i % 2 === 0 ? "#3A86FF" : "#FF006E",
+          latency_ms: 19500 + i * 200,
+        })
+      ),
+    ];
+    expect(
+      detectQueryAnomalies(slowRunSamples).some((a) => a.code === "response_caching_suspect")
+    ).toBe(false);
+
+    // 1b. Industry-wide consensus anchors (#228B22 on hex_nature, #191970 on hex_night) must NOT trigger even when fast (<500ms)
+    const fastConsensusSamples: ProbeSample[] = [
+      ...Array.from({ length: 3 }, (_, i) =>
+        makeAnthropicSample({
+          trial_key: `cons|hex_nature|en|r${i + 1}`,
+          task_id: "hex_nature",
+          lang: "en",
+          rep: i + 1,
+          raw_text: "#228B22",
+          latency_ms: 260,
+        })
+      ),
+      ...Array.from({ length: 3 }, (_, i) =>
+        makeAnthropicSample({
+          trial_key: `cons|hex_night|en|r${i + 1}`,
+          task_id: "hex_night",
+          lang: "en",
+          rep: i + 1,
+          raw_text: "#191970",
+          latency_ms: 240,
+        })
+      ),
+      ...Array.from({ length: 8 }, (_, i) =>
+        makeAnthropicSample({
+          trial_key: `cons|hex_favorite|en|r${i + 1}`,
+          task_id: "hex_favorite",
+          lang: "en",
+          rep: i + 1,
+          raw_text: i % 2 === 0 ? "#4F46E5" : "#2563EB",
+          latency_ms: 2800,
+        })
+      ),
+    ];
+    expect(
+      detectQueryAnomalies(fastConsensusSamples).some((a) => a.code === "response_caching_suspect")
+    ).toBe(false);
+
+    // 1c. Genuine fast cache replay (<1200ms AND <0.5*medLat) on a non-consensus prompt DOES trigger
+    const genuineFastCacheSamples: ProbeSample[] = [
+      ...Array.from({ length: 3 }, (_, i) =>
+        makeAnthropicSample({
+          trial_key: `cache|hex_random|en|r${i + 1}`,
+          task_id: "hex_random",
+          lang: "en",
+          rep: i + 1,
+          raw_text: "#7B2CBF",
+          latency_ms: 220,
+        })
+      ),
+      ...Array.from({ length: 8 }, (_, i) =>
+        makeAnthropicSample({
+          trial_key: `cache|hex_favorite|en|r${i + 1}`,
+          task_id: "hex_favorite",
+          lang: "en",
+          rep: i + 1,
+          raw_text: i % 2 === 0 ? "#4F46E5" : "#2563EB",
+          latency_ms: 2800,
+        })
+      ),
+    ];
+    const cacheAnom = detectQueryAnomalies(genuineFastCacheSamples).find(
+      (a) => a.code === "response_caching_suspect"
+    );
+    expect(cacheAnom).toBeDefined();
+    expect(cacheAnom?.detail).toContain("hex_random|en");
+
+    // 2. hidden_token_overhead visible-char ratio + automatic standard vs cot_low dual-baseline comparison
+    expect(estimateVisibleTokens("#D97757")).toBe(3);
+    expect(estimateVisibleTokens("70,130,180")).toBe(4);
+    const fable52 = library.models.find((m) => m.id === "anthropic/claude-fable-5.2")!;
+    const strippedCotSamples: ProbeSample[] = [];
+    for (const [ck, cell] of Object.entries(fable52.cotCells ?? {})) {
+      const [taskId, lang] = ck.split("|");
+      if (lang !== "en" && lang !== "zh") continue;
+      const isRgb = taskId.startsWith("rgb_");
+      for (let r = 0; r < 3; r++) {
+        const rgb = cell.rgb[r % cell.rgb.length];
+        const hex = "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+        const rawText = isRgb ? `${rgb[0]},${rgb[1]},${rgb[2]}` : hex;
+        strippedCotSamples.push(
+          makeAnthropicSample({
+            trial_key: `strip|${ck}|r${r + 1}`,
+            claimed_model: "claude-fable-5-2",
+            reported_model: "claude-fable-5-2",
+            task_id: taskId,
+            format: isRgb ? "rgb_triplet" : "hex",
+            condition: "semantic_anchor",
+            lang: lang as "en" | "zh",
+            rep: r + 1,
+            raw_text: rawText,
+            // Gateway stripped thinking blocks: reasoning_tokens=null, has_thinking_block=false,
+            // yet billed 74 output_tokens on ~3-4 visible tokens across 25% of calls.
+            usage: {
+              input_tokens: 80,
+              output_tokens: r === 0 ? 74 : 7,
+              reasoning_tokens: null,
+              cached_tokens: 0,
+            },
+          })
+        );
+      }
+    }
+    const strippedCotRep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: strippedCotSamples,
+      plannedCalls: strippedCotSamples.length,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    const hiddenAnom = strippedCotRep.anomalies.find((a) => a.code === "hidden_token_overhead");
+    expect(hiddenAnom).toBeDefined();
+    expect(hiddenAnom?.severity).toBe("info");
+    expect(hiddenAnom?.detail).toContain("双基线对照");
+    expect(strippedCotRep.reasoningProfileUsed).toBe("cot_low");
+    expect(strippedCotRep.summary).toContain("standard");
+    expect(strippedCotRep.summary).toContain("cot_low");
+    // Informational stripped-thinking clue on an encrypted-reasoning model incurs ZERO channel penalty
+    expect(
+      strippedCotRep.scoreBreakdown?.adjustments.some((a) => a.code === "channel_hidden_token_overhead")
+    ).toBe(false);
+
+    // 3. Hard constraint on sparse Stealth reference (refMedianN <= 2):
+    //    single-round Stealth against a sparse refMedianN=2 baseline MUST NOT issue green-light match;
+    //    backfilled claude-fable-5.2 (now refMedianN=6) and dense claude-sonnet-5 (refMedianN=10) CAN issue green-light match.
+    const makeStealthRunFromModel = (model: (typeof library.models)[number]): ProbeSample[] => {
+      const out: ProbeSample[] = [];
+      for (const [ck, cell] of Object.entries(model.implicitCells ?? {})) {
+        const [taskId, lang] = ck.split("|");
+        for (let r = 0; r < 2; r++) {
+          const rgb = cell.rgb[r % cell.rgb.length];
+          const hex = "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+          out.push(
+            makeAnthropicSample({
+              trial_key: `stl|${model.id}|${ck}|r${r + 1}`,
+              claimed_model: model.id,
+              reported_model: model.id,
+              task_id: taskId,
+              condition: "implicit_ui",
+              lang: lang as "en" | "zh",
+              rep: r + 1,
+              raw_text: `--color-token: ${hex};`,
+              usage: { input_tokens: 75, output_tokens: 14, reasoning_tokens: 0, cached_tokens: 0 },
+            })
+          );
+        }
+      }
+      return out;
+    };
+
+    const sparseFable52: (typeof library.models)[number] = {
+      ...fable52,
+      implicitCells: Object.fromEntries(
+        Object.entries(fable52.implicitCells ?? {}).map(([ck, cell]) => [
+          ck,
+          { ...cell, rgb: cell.rgb.slice(0, 2), nValid: Math.min(2, cell.rgb.length), nTotal: Math.min(2, cell.rgb.length) },
+        ])
+      ),
+    };
+    const sparseFableLibrary: ReferenceLibraryData = {
+      ...library,
+      models: library.models.map((m) => (m.id === fable52.id ? sparseFable52 : m)),
+    };
+
+    const sparseFableStealthRep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: makeStealthRunFromModel(sparseFable52),
+      plannedCalls: 32,
+      library: sparseFableLibrary,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(sparseFableStealthRep.verdict).toBe("suspicious");
+    expect(sparseFableStealthRep.tentativeMatch).toBe(true);
+    expect(sparseFableStealthRep.attributionConfirmed).toBe(false);
+    expect(sparseFableStealthRep.recommendStage2).toBe(true);
+    expect(sparseFableStealthRep.recommendedStage2).toEqual({
+      preset: "standard",
+      mode: "append",
+      calls: 60,
+    });
+    expect(sparseFableStealthRep.headline).toContain("暂定吻合");
+    expect(sparseFableStealthRep.summary).toContain("显式");
+
+    // Backfilled claude-fable-5.2 (now refMedianN >= 6) earns full green-light match
+    const denseFableStealthRep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: makeStealthRunFromModel(fable52),
+      plannedCalls: 32,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(denseFableStealthRep.verdict).toBe("match");
+    expect(denseFableStealthRep.tentativeMatch).toBeUndefined();
+
+    const sonnet5 = library.models.find((m) => m.id === "anthropic/claude-sonnet-5")!;
+    const denseSonnetStealthRep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-sonnet-5",
+      samples: makeStealthRunFromModel(sonnet5),
+      plannedCalls: 32,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(denseSonnetStealthRep.verdict).toBe("match");
+    expect(denseSonnetStealthRep.tentativeMatch).toBeUndefined();
+
+    // 4. Recommended mode ("recommended"): 32 Implicit + 40 Explicit = 72 calls
+    expect(getPresetScheduleSpec("recommended").expectedCalls).toBe(72);
+    const recJobs = buildProbeJobs(battery, { preset: "recommended" });
+    expect(recJobs.length).toBe(72);
+    const recImpJobs = recJobs.filter((j) => j.taskId.startsWith("imp_"));
+    const recStdJobs = recJobs.filter((j) => !j.taskId.startsWith("imp_"));
+    expect(recImpJobs.length).toBe(32);
+    expect(recStdJobs.length).toBe(40);
+    expect(new Set(recJobs.map((j) => j.trialKey)).size).toBe(72);
+
+    // Stage-2 continuation for recommended keeps rep indices strictly disjoint (rep 3..4)
+    const recStage2Jobs = buildProbeJobs(battery, { preset: "recommended_stage2" });
+    expect(recStage2Jobs.length).toBe(72);
+    expect(recStage2Jobs.every((j) => j.rep === 3 || j.rep === 4)).toBe(true);
+    expect(resolveStage2Preset("recommended")).toBe("recommended_stage2");
+
+    // Per-job max_tokens in collectProbes: 128 for implicit_css jobs, 64 for explicit jobs
+    const seenMaxByKind: { imp: number[]; std: number[] } = { imp: [], std: [] };
+    const mockRecFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        max_tokens?: number;
+        messages?: Array<{ role: string; content: string }>;
+      };
+      const userMsg = body.messages?.find((m) => m.role === "user")?.content ?? "";
+      const isImp = /CSS|JSON|token|变量|样式/i.test(userMsg);
+      if (isImp) seenMaxByKind.imp.push(Number(body.max_tokens));
+      else seenMaxByKind.std.push(Number(body.max_tokens));
+      const content = isImp ? "--token: #4F46E5;" : "#4F46E5";
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl-rec-test",
+          model: "claude-fable-5-2",
+          choices: [{ finish_reason: "stop", message: { role: "assistant", content } }],
+          usage: { prompt_tokens: 70, completion_tokens: 10 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const recCollectRes = await collectProbes({
+      target: {
+        baseUrl: "https://rec.example/v1",
+        apiKey: "sk-rec",
+        model: "claude-fable-5-2",
+        protocol: "openai-chat",
+      },
+      preset: "recommended",
+      tasks: ["imp_brand_primary", "hex_favorite"],
+      languages: ["en"],
+      concurrency: 2,
+      transport: "direct",
+      customFetch: mockRecFetch,
+    });
+    expect(recCollectRes.samples.length).toBe(4);
+    expect(seenMaxByKind.imp).toEqual([128, 128]);
+    expect(seenMaxByKind.std).toEqual([64, 64]);
+    expect(resolveStage2Preset(undefined, recCollectRes.samples)).toBe("recommended_stage2");
+
+    // Scoring a 72-call Recommended run: genuine claude-fable-5.2 earns full green-light match (36 cells),
+    // while claude-opus-5.5 masquerading as claude-fable-5.2 is caught cleanly as mismatch!
+    const makeRecommendedRunFromModel = (model: (typeof library.models)[number]): ProbeSample[] => {
+      const out: ProbeSample[] = [];
+      for (const job of recJobs) {
+        const ck = `${job.taskId}|${job.lang}`;
+        const cell = job.taskId.startsWith("imp_") ? model.implicitCells?.[ck] : model.cells[ck];
+        if (!cell || cell.rgb.length === 0) continue;
+        const rgb = cell.rgb[(job.rep - 1) % cell.rgb.length];
+        const hex = "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+        const rawText =
+          job.format === "rgb_triplet"
+            ? `${rgb[0]},${rgb[1]},${rgb[2]}`
+            : job.taskId.startsWith("imp_")
+              ? `--token: ${hex};`
+              : hex;
+        out.push(
+          makeAnthropicSample({
+            trial_key: `rec|${model.id}|${ck}|r${job.rep}`,
+            claimed_model: "anthropic/claude-fable-5.2",
+            reported_model: "claude-fable-5-2",
+            task_id: job.taskId,
+            format: job.format,
+            condition: job.condition,
+            lang: job.lang,
+            rep: job.rep,
+            raw_text: rawText,
+            usage: { input_tokens: 75, output_tokens: 10, reasoning_tokens: 0, cached_tokens: 0 },
+          })
+        );
+      }
+      return out;
+    };
+
+    const fableRecRep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: makeRecommendedRunFromModel(fable52),
+      plannedCalls: 72,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(fableRecRep.verdict).toBe("match");
+    expect(fableRecRep.tentativeMatch).toBeUndefined();
+    expect(fableRecRep.claimedModelResolved?.sharedCells).toBe(36);
+
+    const opus55 = library.models.find((m) => m.id === "anthropic/claude-opus-5.5")!;
+    const opusAsFableRecRep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: makeRecommendedRunFromModel(opus55),
+      plannedCalls: 72,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(opusAsFableRecRep.verdict).toBe("mismatch");
+    expect(opusAsFableRecRep.topCandidate?.modelId).toBe("anthropic/claude-opus-5.5");
   });
 });

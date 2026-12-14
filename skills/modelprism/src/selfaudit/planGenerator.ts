@@ -36,7 +36,7 @@ export interface SubagentSelfAuditPlan {
   createdAt: string;
   sourceMode: "subagent_self_audit";
   preset: ProbePreset;
-  suite: "standard" | "implicit_css";
+  suite: "standard" | "implicit_css" | "mixed";
   claimedModel: string | null;
   seed: number;
   totalCalls: number;
@@ -109,24 +109,33 @@ export async function generateSubagentAuditPlan(options: {
     parity: j.parity,
     systemPrompt: j.systemPrompt,
     userPrompt: j.userPrompt,
-    subagentPrompt: buildBlindSubagentPrompt(j.systemPrompt, j.userPrompt, spec.suite, j.lang),
+    subagentPrompt: buildBlindSubagentPrompt(
+      j.systemPrompt,
+      j.userPrompt,
+      j.condition === "implicit_ui" || j.taskId.startsWith("imp_") ? "implicit_css" : "standard",
+      j.lang
+    ),
   }));
 
   const modeDescZh =
-    spec.suite === "implicit_css"
-      ? "隐式前端 CSS 配色模式（抗编码助手系统提示词干扰，覆盖 213/224 主流模型）"
-      : "标准色彩指纹模式（覆盖全库 224 个模型）";
+    spec.suite === "mixed"
+      ? "推荐联合模式（隐式 32 + 显式 40，兼顾防识别与高置信显式指纹）"
+      : spec.suite === "implicit_css"
+        ? "隐式前端 CSS 配色模式（抗编码助手系统提示词干扰，覆盖 213/224 主流模型）"
+        : "标准色彩指纹模式（覆盖全库 224 个模型）";
   const modeDescEn =
-    spec.suite === "implicit_css"
-      ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 213/224 models)"
-      : "Standard color fingerprint mode (covers all 224 models in library)";
+    spec.suite === "mixed"
+      ? "Recommended combined mode (32 Stealth + 40 Explicit for both anti-evasion and dense explicit confirmation)"
+      : spec.suite === "implicit_css"
+        ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 213/224 models)"
+        : "Standard color fingerprint mode (covers all 224 models in library)";
 
   const outputNoteZh =
-    spec.suite === "implicit_css"
+    spec.suite === "implicit_css" || spec.suite === "mixed"
       ? "部分编码助手子代理在输出 CSS 代码时可能附带简短说明文字"
       : "每题输出极短";
   const outputNoteEn =
-    spec.suite === "implicit_css"
+    spec.suite === "implicit_css" || spec.suite === "mixed"
       ? "coding subagents may occasionally include brief explanations alongside CSS snippets"
       : "each reply is tiny";
 

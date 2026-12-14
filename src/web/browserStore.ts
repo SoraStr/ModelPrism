@@ -1,4 +1,9 @@
-import type { ReferenceCell, ReferenceModel } from "../core/index.js";
+import {
+  validateAgentEnrollmentMeta,
+  type AgentEnrollmentMeta,
+  type ReferenceCell,
+  type ReferenceModel,
+} from "../core/index.js";
 
 const STORAGE_KEY = "hueprint-public-baselines-v1";
 const HEX6_RE = /^#[0-9A-Fa-f]{6}$/;
@@ -224,6 +229,24 @@ export function validateBaselineModelOrThrow(raw: unknown): ReferenceModel {
       ? obj.sublineage.trim().slice(0, 128)
       : family;
 
+  let agentEnrollment: AgentEnrollmentMeta | undefined;
+  if (obj.agentEnrollment !== undefined && obj.agentEnrollment !== null) {
+    if (typeof obj.agentEnrollment !== "object" || Array.isArray(obj.agentEnrollment)) {
+      throw new Error("Baseline model `agentEnrollment` must be an object");
+    }
+    const rawMeta = obj.agentEnrollment as Record<string, unknown>;
+    const capStr = (v: unknown): string | undefined =>
+      typeof v === "string" ? v.trim().slice(0, 256) : undefined;
+    agentEnrollment = validateAgentEnrollmentMeta({
+      baseModelId: capStr(rawMeta.baseModelId),
+      agentName: capStr(rawMeta.agentName),
+      subscriptionTier: capStr(rawMeta.subscriptionTier),
+      agentVersion: capStr(rawMeta.agentVersion),
+      reasoningEffort: capStr(rawMeta.reasoningEffort),
+      enrolledAt: capStr(rawMeta.enrolledAt),
+    });
+  }
+
   return {
     id,
     displayName,
@@ -239,6 +262,7 @@ export function validateBaselineModelOrThrow(raw: unknown): ReferenceModel {
     ...(implicitCount > 0 ? { implicitCells } : {}),
     ...(cotCount > 0 ? { cotCells } : {}),
     ...(cotImplicitCount > 0 ? { cotImplicitCells } : {}),
+    ...(agentEnrollment ? { agentEnrollment } : {}),
     isCustom: true,
   };
 }
@@ -333,6 +357,12 @@ export function saveBrowserCustomBaseline(model: ReferenceModel): ReferenceModel
       toWrite = {
         ...toWrite,
         cotImplicitCells: prev.cotImplicitCells,
+      };
+    }
+    if (!toWrite.agentEnrollment && prev.agentEnrollment) {
+      toWrite = {
+        ...toWrite,
+        agentEnrollment: prev.agentEnrollment,
       };
     }
     existing[idx] = toWrite;

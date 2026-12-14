@@ -81,18 +81,91 @@
 }
 
 /* ==========================================================================
-   Minimal list legend (sits cleanly below toolbar, right above vendor cards)
+   Subbar: minimal list legend (left) + New Models quick capsules (right)
    ========================================================================== */
+
+.lib-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin: 14px 4px 0;
+}
 
 .lib-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 22px;
-  margin: 18px 4px 0;
+  margin: 0;
   padding: 0;
   list-style: none;
   font-size: 12px;
   color: var(--ink-3);
+}
+
+.lib-recent {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-left: auto;
+}
+
+.lib-recent-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.lib-recent-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.lib-recent-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-recent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 26px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  font: 500 11.5px/1 var(--f-mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+
+.lib-recent-pill:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.lib-recent-swatch {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--r-chip);
+  box-shadow: var(--swatch-ring);
+  flex: none;
 }
 
 .lib-legend li {
@@ -132,7 +205,10 @@
 }
 
 .pill-filter {
-  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
   padding: 0 12px;
   border: 1px solid var(--line-soft);
   border-radius: var(--r-pill);
@@ -317,6 +393,10 @@
     gap: 6px 16px;
   }
 
+  .lib-recent {
+    margin-left: 0;
+  }
+
   /* 20 vendor pills wrapped into 9 rows and took a whole screen: one swipeable
      row instead. The next pill is cut off at the edge, which is the hint. */
   .lib-pills {
@@ -357,8 +437,10 @@
 }
 
 @media (pointer: coarse) {
+  .pill-filter,
+  .lib-recent-pill,
   .lm {
-    min-height: 44px;
+    min-block-size: 44px;
   }
 }
 
@@ -366,8 +448,18 @@
   .lib-toolbar,
   .vg,
   .pill-filter,
+  .lib-recent-pill,
   .lm {
     border-color: CanvasText;
+  }
+
+  .lib-recent-dot {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .lib-recent-swatch {
+    outline: 1px solid CanvasText;
   }
 
   .pill-filter[aria-pressed="true"] {

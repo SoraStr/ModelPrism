@@ -240,6 +240,7 @@ export interface WebStrings {
     allVendors: string;
     otherVendors: string;
     myBaselines: string;
+    newModels: string;
     stealthOnly: string;
     sortLabel: string;
     sortName: string;
@@ -531,7 +532,7 @@ const ZH_CN: WebStrings = {
     stealthMissingWarn: (modelId) =>
       `${modelId} 暂无伪装参考样本，请改用快速、标准或深度模式。`,
     deepseekV41FlashVersionWarn:
-      "注意：DeepSeek V4.1 Flash 有两个版本，由于后训练，指纹并不相同，请核对后继续",
+      "注意：DeepSeek V4.1 Flash 有多个日期快照版本（含原版、1017、1214），由于后训练，指纹并不相同，请核对后继续",
     blindStandardHint:
       "未知型号盲测建议使用标准模式（60 题），快速模式误指向其他候选的概率更高。",
     autoRecheckLabel: "拿不准时自动加测",
@@ -707,6 +708,7 @@ const ZH_CN: WebStrings = {
     allVendors: "全部",
     otherVendors: "其他厂商",
     myBaselines: "我的样本",
+    newModels: "新上线模型",
     stealthOnly: "仅看支持伪装",
     sortLabel: "排序",
     sortName: "按名称",
@@ -900,6 +902,8 @@ const ZH_CN: WebStrings = {
     compareFetchDropdown: "从列表选择",
     compareSameModelHint: "接口 B 模型留空时，默认与接口 A 相同。",
     presetLabels: {
+      recommended: "混合实验（隐式32+显式40）",
+      recommended_stage2: "混合实验加测",
       quick: "快速",
       standard: "标准",
       deep: "深度",
@@ -1049,7 +1053,7 @@ const EN_US: WebStrings = {
     stealthMissingWarn: (modelId) =>
       `${modelId} has no Stealth reference yet. Switch to Quick, Standard, or Deep mode.`,
     deepseekV41FlashVersionWarn:
-      "Note: DeepSeek V4.1 Flash has two versions with different fingerprints due to post-training. Please verify before continuing.",
+      "Note: DeepSeek V4.1 Flash has multiple dated versions (base, 1017, 1214) with different fingerprints due to post-training. Please verify before continuing.",
     blindStandardHint:
       "Standard mode (60 calls) is recommended for unlisted blind tests; Quick mode has a higher chance of pointing to a wrong candidate.",
     autoRecheckLabel: "Auto re-check when borderline",
@@ -1225,6 +1229,7 @@ const EN_US: WebStrings = {
     allVendors: "All",
     otherVendors: "Other",
     myBaselines: "My References",
+    newModels: "New Models",
     stealthOnly: "Stealth Ready",
     sortLabel: "Sort",
     sortName: "Name",
@@ -1418,6 +1423,8 @@ const EN_US: WebStrings = {
     compareFetchDropdown: "Pick from fetched list",
     compareSameModelHint: "Leave Endpoint B's model blank to use the same name as A.",
     presetLabels: {
+      recommended: "Mixed beta (32 Stealth + 40 Explicit)",
+      recommended_stage2: "Mixed beta re-check",
       quick: "Quick",
       standard: "Standard",
       deep: "Deep",

@@ -152,6 +152,7 @@ export function classifyDiscoveredModels(
         signatureSwatches: m.signatureSwatches,
         cellCount: m.cellCount,
         cells: {},
+        ...(m.agentEnrollment ? { agentEnrollment: m.agentEnrollment } : {}),
       }) as unknown as ReferenceModel
   );
   const byId = new Map<string, LibraryModelSummary>();

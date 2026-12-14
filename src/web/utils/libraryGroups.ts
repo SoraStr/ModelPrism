@@ -17,9 +17,78 @@ export interface LibraryModelGroup {
   hasImplicitCanary: boolean;
   hasCotProfile: boolean;
   hasCustom: boolean;
+  /** True when at least one variant in the group is a built-in official baseline. */
+  hasBuiltIn: boolean;
+  /** ISO-8601 release timestamp for the underlying model (if known). */
+  releasedAt?: string;
+  /** Parsed epoch milliseconds of `releasedAt` (or source-tag fallback) for recency sorting. */
+  releasedAtMs: number | null;
   /** Max cellCount & totalPoints across variants (used when sorting by cells/points). */
   maxCellCount: number;
   maxTotalPoints: number;
+}
+
+export const RECENT_MODELS_LIMIT = 3;
+
+function parseSourceTagRecencyMs(sources: readonly string[]): number | null {
+  let latest: number | null = null;
+  for (const s of sources) {
+    const m = /(20\d{2})(0[1-9]|1[0-2])/.exec(s);
+    if (!m) continue;
+    const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, 1);
+    if (latest === null || ms > latest) latest = ms;
+  }
+  return latest;
+}
+
+function resolveGroupRecency(
+  variants: readonly LibraryModelSummary[]
+): { releasedAt?: string; releasedAtMs: number | null } {
+  const builtIn = variants.filter((v) => !v.isCustom);
+  const pool = builtIn.length > 0 ? builtIn : variants;
+
+  let bestIso: string | undefined;
+  let bestMs: number | null = null;
+  for (const v of pool) {
+    if (!v.releasedAt) continue;
+    const ms = Date.parse(v.releasedAt);
+    if (!Number.isFinite(ms)) continue;
+    if (bestMs === null || ms > bestMs) {
+      bestMs = ms;
+      bestIso = v.releasedAt;
+    }
+  }
+  if (bestMs !== null) {
+    return { releasedAt: bestIso, releasedAtMs: bestMs };
+  }
+
+  // Fallback for groups that only have agent-enrolled baselines without explicit releasedAt
+  const hasBare = pool.some((v) => !v.agentEnrollment && !v.id.includes("@agent:"));
+  if (!hasBare) {
+    for (const v of pool) {
+      const enrolledAt = v.agentEnrollment?.enrolledAt;
+      if (!enrolledAt) continue;
+      const ms = Date.parse(enrolledAt);
+      if (!Number.isFinite(ms)) continue;
+      if (bestMs === null || ms > bestMs) {
+        bestMs = ms;
+        bestIso = enrolledAt;
+      }
+    }
+    if (bestMs !== null) {
+      return { releasedAt: bestIso, releasedAtMs: bestMs };
+    }
+  }
+
+  // Final fallback: parse YYYYMM from sources (e.g. OR_202612)
+  let sourceMs: number | null = null;
+  for (const v of pool) {
+    const ms = parseSourceTagRecencyMs(v.sources ?? []);
+    if (ms !== null && (sourceMs === null || ms > sourceMs)) {
+      sourceMs = ms;
+    }
+  }
+  return { releasedAt: undefined, releasedAtMs: sourceMs };
 }
 
 function getBaseModelId(
@@ -67,6 +136,7 @@ export function groupLibraryModelsByBase(
       (v) => Boolean(v.agentEnrollment || v.id.includes("@agent:"))
     );
     const baseModelId = getBaseModelId(primary.id, primary.agentEnrollment);
+    const { releasedAt, releasedAtMs } = resolveGroupRecency(variants);
     groups.push({
       baseKey,
       baseModelId,
@@ -76,12 +146,45 @@ export function groupLibraryModelsByBase(
       hasImplicitCanary: variants.some((v) => v.hasImplicitCanary),
       hasCotProfile: variants.some((v) => v.hasCotProfile),
       hasCustom: variants.some((v) => Boolean(v.isCustom)),
+      hasBuiltIn: variants.some((v) => !v.isCustom),
+      ...(releasedAt ? { releasedAt } : {}),
+      releasedAtMs,
       maxCellCount: Math.max(...variants.map((v) => v.cellCount)),
       maxTotalPoints: Math.max(...variants.map((v) => v.totalPoints ?? 0)),
     });
   }
 
   return groups;
+}
+
+/**
+ * Automatically pick the `limit` (default 3) most recently released built-in models
+ * from the grouped library, ordered newest-first.
+ */
+export function selectRecentModelGroups(
+  groups: readonly LibraryModelGroup[],
+  limit = RECENT_MODELS_LIMIT
+): LibraryModelGroup[] {
+  if (limit <= 0) return [];
+  return groups
+    .filter((g) => g.hasBuiltIn && g.releasedAtMs !== null)
+    .sort(
+      (a, b) =>
+        (b.releasedAtMs ?? -Infinity) - (a.releasedAtMs ?? -Infinity) ||
+        a.baseModelId.localeCompare(b.baseModelId)
+    )
+    .slice(0, limit);
+}
+
+/** Format an ISO-8601 release timestamp as a compact `MM-DD` label (UTC) for LibraryView tags. */
+export function formatReleaseShortDate(releasedAt?: string): string | null {
+  if (!releasedAt) return null;
+  const ms = Date.parse(releasedAt);
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(ms);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  return `${mm}-${dd}`;
 }
 
 /**

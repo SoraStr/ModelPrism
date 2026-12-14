@@ -72,7 +72,7 @@ function formatStage2Suffix(locale, recS2, plan, actionWarning = false) {
 }
 function formatCrossProviderLowBudgetSuffix(locale, mode, lowBudget) {
   if (mode !== "cross_provider" || !lowBudget) return "";
-  return locale === "zh-CN" ? " \u6CE8\uFF1A\u672C\u6B21\u8DE8\u4F9B\u5E94\u5546\u5BF9\u7167\u4EC5\u8986\u76D6\u4E0D\u8D85\u8FC7 12 \u7EC4\u5171\u540C\u9898\u76EE\uFF08\u4F4E\u9884\u7B97\u521D\u7B5B\uFF09\uFF0C\u8BEF\u5224\u98CE\u9669\u8F83\u9AD8\uFF1B\u5EFA\u8BAE\u6539\u7528\u6807\u51C6\uFF0860 \u6B21/\u4FA7\u8D77\uFF09\u6216\u6DF1\u5EA6\u6A21\u5F0F\uFF08120 \u6B21/\u4FA7\uFF09\u590D\u6838\u540E\u518D\u4E0B\u660E\u786E\u7ED3\u8BBA\u3002" : " Note: this cross-provider run covered <=12 shared prompts (low-budget screening) with higher error rates; re-run Standard (60+/side) or Deep (120/side) before drawing a definitive conclusion.";
+  return locale === "zh-CN" ? " \u672C\u6B21\u8DE8\u4F9B\u5E94\u5546\u5BF9\u7167\u4EC5\u4F9B\u521D\u7B5B\u3002\u8BF7\u7528\u6DF1\u5EA6\u6A21\u5F0F\u590D\u6838\uFF08\u4E2D\u82F1 20 \u7EC4\uFF0C\u6BCF\u4FA7\u6BCF\u7EC4 6 \u6B21\uFF09\uFF0C\u5E76\u6838\u5BF9\u6709\u6548\u56DE\u7B54\u6570\u3002" : " Cross-provider screening only. Recheck with Deep (20 English and Chinese groups \xD7 6 per side) and verify response coverage.";
 }
 var EN_US = {
   locale: "en-US",
@@ -92,8 +92,9 @@ var EN_US = {
   verdictHeadlines: {
     match: (claimed, score) => `Matches ${claimed} (${score}/100)`,
     matchWithSurfaceDrift: (claimed, score) => `Matches ${claimed} \u2014 output format differs slightly (${score}/100)`,
+    stealthTentativeMatch: (claimed) => `Tentative match for ${claimed} \u2014 sparse Stealth reference (explicit confirmation required)`,
     suspicious: (claimed) => `Borderline match for ${claimed}`,
-    suspiciousLowNeighbors: (claimed) => `Borderline match for ${claimed} \u2014 No close model in library / gateway uses mixed routing`,
+    suspiciousLowNeighbors: (claimed) => `Borderline match for ${claimed} \u2014 Attribution inconclusive, cause unknown`,
     suspiciousSubagentWrapperDrift: (claimed) => `Aligned with ${claimed} under host wrapper shift (borderline vs bare-API baseline)`,
     sameModelVariant: (_claimed, top) => `Same model (suspected variant): closer to ${top}`,
     mismatchSwap: (claimed, top) => `Likely swapped to ${top} (declared ${claimed})`,
@@ -102,7 +103,7 @@ var EN_US = {
     mismatchTightUnlisted: (claimed) => `Does not match ${claimed} \u2014 No matching baseline in library (single-model distribution)`,
     mismatchTentative: (claimed) => `Does not match ${claimed}`,
     mismatchUnknown: (claimed) => `Does not match ${claimed}`,
-    mismatchLowNeighbors: (claimed) => `Does not match ${claimed} \u2014 No close model in library / gateway uses mixed routing`,
+    mismatchLowNeighbors: (claimed) => `Does not match ${claimed} \u2014 Attribution inconclusive, cause unknown`,
     suspiciousTightUnlisted: (claimed) => `Borderline match for ${claimed} \u2014 No close baseline in library (single-model distribution)`,
     unknownModel: (claimed, top) => claimed.trim() ? `Unlisted model: ${claimed}` : top ? `Blind check complete \u2014 closest to ${top}` : "Blind check complete",
     unknownModelLowNeighbors: (claimed, isSelfAudit) => {
@@ -110,7 +111,7 @@ var EN_US = {
       if (isSelfAudit) {
         return clean ? `Unlisted model: ${clean} \u2014 No high-confidence library match (or shifted by host harness)` : "Blind self-audit \u2014 No high-confidence library match (unlisted model or host harness shift)";
       }
-      return clean ? `Unlisted model: ${clean} \u2014 No close model in library / gateway uses mixed routing` : "Blind check \u2014 No close model in library / gateway uses mixed routing";
+      return clean ? `Unlisted model: ${clean} \u2014 Attribution inconclusive, cause unknown` : "Blind check \u2014 Attribution inconclusive, cause unknown";
     },
     unknownStealthMissing: (claimed) => `No Stealth baseline for ${claimed}`,
     insufficientReference: (claimed) => `Reference baseline has too few samples: ${claimed}`,
@@ -119,6 +120,9 @@ var EN_US = {
   verdictSummaries: {
     match: (claimed, energy, tau, pVal) => `Color distribution aligns with ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `, p=${pVal.toFixed(3)}` : ""}).`,
     matchWithSurfaceDrift: (claimed, energy, tau, hexJsd) => `Core colors match ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}), with minor gateway formatting drift (Hex JSD ${hexJsd.toFixed(3)}).`,
+    stealthTentativeMatch: (claimed, energy, tau, refMedianN, stage2Plan) => `Single-round Stealth colors sit within threshold \u03C4 for ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}), but its Stealth reference has only ~${Math.round(refMedianN)} samples/prompt (<=2), which is too sparse for a definitive green-light match. Supplement explicit probes (${stage2Plan?.preset === "standard" ? `+${stage2Plan.calls} Standard` : "Standard or Recommended mode"}) to confirm.`,
+    dualBaselineHiddenCotHint: (label, stdDist, stdScore, cotDist, cotScore, chosenProfile) => ` Dual-baseline check (suspected stripped thinking): ${label} standard ${stdDist.toFixed(4)} (${stdScore}/100) vs cot_low ${cotDist.toFixed(4)} (${cotScore}/100); scored against the closer ${chosenProfile} baseline.`,
+    dualBaselineHiddenCotNoRefHint: (label) => ` Dual-baseline note (suspected stripped thinking): no cot_low baseline on file for ${label}; scored against standard only, and hidden reasoning may shift colors slightly.`,
     suspicious: (claimed, energy, tau, top, recS2, stage2Plan) => `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold \u03C4 (${tau.toFixed(4)}); closest match is ${top}.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
     suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate, stage2Plan) => `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold \u03C4 (${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
     suspiciousSubagentWrapperDrift: (claimed, energy, tau, hybridReg, tauHybridReg, manifold, tauManifold, topId, claimedIsTop1) => `Single-scale distance to bare-API ${claimed} (${energy.toFixed(4)} > \u03C4 ${tau.toFixed(4)}) is slightly elevated by host Agent system-prompt wrapping, while cross-wrapper multi-scale metrics remain aligned (hybrid_reg ${hybridReg.toFixed(4)} vs ${tauHybridReg.toFixed(4)}, manifold ${manifold.toFixed(4)} vs ${tauManifold.toFixed(4)})${claimedIsTop1 ? ` and ${topId} ranks #1` : " with no other library model passing attribution"}. This does not prove model substitution; enroll a same-agent baseline or run same-harness A/B comparison to verify cleanly.`,
@@ -163,7 +167,7 @@ var EN_US = {
   compareSummaries: {
     same_model: (dist, tau, pVal, mode, lowBudget) => (mode === "cross_provider" ? `Cross-provider color distributions align under the calibrated hybrid distance (${dist.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}).` : `Both snapshots share compatible color geometry (energy ${dist.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}).`) + formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
     drifted: (dist, tau, hexJsd, pVal, mode, lowBudget) => (mode === "cross_provider" ? `Cross-provider hybrid distance (${dist.toFixed(4)} vs ${tau.toFixed(4)}) sits in the borderline cross-host band (Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `, p=${pVal.toFixed(3)}` : ""}), which can reflect serving precision, quantization, or backend differences rather than different weights.` : `Color geometry stays near the threshold (energy ${dist.toFixed(4)} vs ${tau.toFixed(4)}), with discrete drift (Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `, p=${pVal.toFixed(3)}` : ""}), consistent with cross-gateway routing, sampling parameters, or minor checkpoint shifts.`) + formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
-    different_model: (dist, tau, pVal, mode, lowBudget) => (mode === "cross_provider" ? `Cross-provider hybrid distance exceeds the cross-host band (${dist.toFixed(4)} vs ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), pointing to different underlying weights or checkpoints.` : `Color distributions differ (energy ${dist.toFixed(4)} > ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), indicating different model weights or checkpoint changes.`) + formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
+    different_model: (dist, tau, pVal, mode, lowBudget) => (mode === "cross_provider" ? `Cross-provider hybrid distance exceeds the cross-host band (${dist.toFixed(4)} vs ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), which may reflect serving, model or version differences.` : `Color distributions differ (energy ${dist.toFixed(4)} > ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), indicating different model weights or checkpoint changes.`) + formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
     insufficient_data: (shared, stats) => stats ? `Of ${stats.plannedCallsA}/${stats.plannedCallsB} planned calls, Endpoint A yielded ${stats.validResponsesA} valid color(s) (${stats.completedResponsesA} responded) and Endpoint B yielded ${stats.validResponsesB} (${stats.completedResponsesB} responded), with ${stats.qualifiedSharedCells} qualified overlapping group(s) (${shared} total shared); unable to compare.` : `Only ${shared} overlapping valid cell(s) found between the two snapshots.`
   },
   anomalies: {
@@ -172,8 +176,8 @@ var EN_US = {
       detail: (count, pct) => `${count} response(s) (${pct}) included thinking traces.`
     },
     hidden_token_overhead: {
-      title: "Extra output tokens detected",
-      detail: (count, pct, minTokens = 35) => `${count} response(s) (${pct}) billed over ${minTokens} output tokens for a short color reply.`
+      title: "Suspected stripped / hidden thinking tokens",
+      detail: (count, pct, minTokens = 35, medOut, medEst) => medOut != null && medEst != null ? `${count} response(s) (${pct}) exposed no reasoning field yet billed far more output tokens than visible text (median ${medOut} billed vs ~${medEst} estimated visible tokens, exceeding 2.2\xD7+25), suggesting upstream thinking with stripped reasoning blocks.` : `${count} response(s) (${pct}) billed over ${minTokens} output tokens for a short color reply, suggesting hidden or stripped reasoning.`
     },
     injected_system_prompt: {
       title: "Hidden system prompt added",
@@ -277,8 +281,9 @@ var ZH_CN = {
   verdictHeadlines: {
     match: (claimed, score) => `\u4E0E ${claimed} \u4E00\u81F4\uFF08${score}/100\uFF09`,
     matchWithSurfaceDrift: (claimed, score) => `\u4E0E ${claimed} \u4E00\u81F4\uFF0C\u4EC5\u8F93\u51FA\u683C\u5F0F\u7565\u6709\u5DEE\u5F02\uFF08${score}/100\uFF09`,
+    stealthTentativeMatch: (claimed) => `\u6682\u5B9A\u543B\u5408 ${claimed}\uFF08\u4F2A\u88C5\u53C2\u8003\u6837\u672C\u8FC7\u5C11\uFF0C\u987B\u8865\u663E\u5F0F\u9898\u590D\u6838\uFF09`,
     suspicious: (claimed) => `\u4E0E ${claimed} \u5DEE\u5F02\u4E34\u754C`,
-    suspiciousLowNeighbors: (claimed) => `\u4E0E ${claimed} \u5DEE\u5F02\u4E34\u754C\uFF0C\u6307\u7EB9\u5E93\u65E0\u76F8\u8FD1\u6A21\u578B/\u8BE5\u7F51\u5173\u91C7\u7528\u6DF7\u5408\u8DEF\u7531`,
+    suspiciousLowNeighbors: (claimed) => `\u4E0E ${claimed} \u5DEE\u5F02\u4E34\u754C\uFF0C\u672A\u80FD\u53EF\u9760\u5F52\u56E0\uFF0C\u539F\u56E0\u5F85\u6838\u5B9E`,
     suspiciousSubagentWrapperDrift: (claimed) => `\u6838\u5FC3\u7279\u5F81\u8D34\u5408 ${claimed}\uFF0C\u5B58\u5728\u5BBF\u4E3B\u5C01\u88C5\u504F\u79FB\uFF08\u5BF9\u7167\u88F8 API \u4E34\u754C\uFF09`,
     sameModelVariant: (_claimed, top) => `\u540C\u6A21\u578B\uFF08\u7591\u4F3C\u53D8\u4F53\uFF09\uFF1A\u66F4\u63A5\u8FD1 ${top}`,
     mismatchSwap: (claimed, top) => `\u58F0\u660E ${claimed}\uFF0C\u5B9E\u6D4B\u66F4\u63A5\u8FD1 ${top}`,
@@ -287,7 +292,7 @@ var ZH_CN = {
     mismatchTightUnlisted: (claimed) => `\u4E0E ${claimed} \u4E0D\u7B26\uFF0C\u6307\u7EB9\u5E93\u65E0\u5339\u914D\u57FA\u7EBF\uFF08\u5355\u6A21\u578B\u6536\u655B\u5206\u5E03\uFF09`,
     mismatchTentative: (claimed) => `\u4E0E ${claimed} \u4E0D\u7B26`,
     mismatchUnknown: (claimed) => `\u4E0E ${claimed} \u4E0D\u7B26`,
-    mismatchLowNeighbors: (claimed) => `\u4E0E ${claimed} \u4E0D\u7B26\uFF0C\u6307\u7EB9\u5E93\u65E0\u76F8\u8FD1\u6A21\u578B/\u8BE5\u7F51\u5173\u91C7\u7528\u6DF7\u5408\u8DEF\u7531`,
+    mismatchLowNeighbors: (claimed) => `\u4E0E ${claimed} \u4E0D\u7B26\uFF0C\u672A\u80FD\u53EF\u9760\u5F52\u56E0\uFF0C\u539F\u56E0\u5F85\u6838\u5B9E`,
     suspiciousTightUnlisted: (claimed) => `\u4E0E ${claimed} \u5DEE\u5F02\u4E34\u754C\uFF0C\u6307\u7EB9\u5E93\u65E0\u5339\u914D\u57FA\u7EBF\uFF08\u5355\u6A21\u578B\u6536\u655B\u5206\u5E03\uFF09`,
     unknownModel: (claimed, top) => claimed.trim() ? `\u672A\u6536\u5F55\u6A21\u578B\uFF1A${claimed}` : top ? `\u5168\u5E93\u76F2\u6D4B\u5B8C\u6210\uFF0C\u6700\u63A5\u8FD1 ${top}` : "\u5168\u5E93\u76F2\u6D4B\u5B8C\u6210",
     unknownModelLowNeighbors: (claimed, isSelfAudit) => {
@@ -295,7 +300,7 @@ var ZH_CN = {
       if (isSelfAudit) {
         return clean ? `\u672A\u6536\u5F55\u6A21\u578B\uFF1A${clean}\uFF0C\u6307\u7EB9\u5E93\u65E0\u9AD8\u7F6E\u4FE1\u5339\u914D\uFF08\u6216\u53D7\u5BBF\u4E3B\u63D0\u793A\u8BCD/\u53C2\u6570\u504F\u79FB\u5F71\u54CD\uFF09` : "\u5168\u5E93\u76F2\u6D4B\u81EA\u68C0\uFF1A\u6307\u7EB9\u5E93\u65E0\u9AD8\u7F6E\u4FE1\u5339\u914D\uFF08\u672A\u6536\u5F55\u6A21\u578B\u6216\u53D7\u5BBF\u4E3B\u63D0\u793A\u8BCD/\u53C2\u6570\u504F\u79FB\u5F71\u54CD\uFF09";
       }
-      return clean ? `\u672A\u6536\u5F55\u6A21\u578B\uFF1A${clean}\uFF0C\u6307\u7EB9\u5E93\u65E0\u76F8\u8FD1\u6A21\u578B/\u8BE5\u7F51\u5173\u91C7\u7528\u6DF7\u5408\u8DEF\u7531` : "\u5168\u5E93\u76F2\u6D4B\uFF1A\u6307\u7EB9\u5E93\u65E0\u76F8\u8FD1\u6A21\u578B/\u8BE5\u7F51\u5173\u91C7\u7528\u6DF7\u5408\u8DEF\u7531";
+      return clean ? `\u672A\u6536\u5F55\u6A21\u578B\uFF1A${clean}\uFF0C\u672A\u80FD\u53EF\u9760\u5F52\u56E0\uFF0C\u539F\u56E0\u5F85\u6838\u5B9E` : "\u5168\u5E93\u76F2\u6D4B\uFF1A\u672A\u80FD\u53EF\u9760\u5F52\u56E0\uFF0C\u539F\u56E0\u5F85\u6838\u5B9E";
     },
     unknownStealthMissing: (claimed) => `${claimed} \u7F3A\u5C11\u9690\u853D\u63A2\u9488\u57FA\u7EBF`,
     insufficientReference: (claimed) => `\u53C2\u8003\u6837\u672C\u4E0D\u8DB3\uFF0C\u65E0\u6CD5\u6838\u9A8C\uFF1A${claimed}`,
@@ -304,6 +309,9 @@ var ZH_CN = {
   verdictSummaries: {
     match: (claimed, energy, tau, pVal) => `\u8272\u5F69\u5206\u5E03\u4E0E ${claimed} \u53C2\u8003\u6837\u672C\u543B\u5408\uFF08\u80FD\u91CF\u8DDD\u79BB ${energy.toFixed(4)} <= \u9608\u503C ${tau.toFixed(4)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\u3002`,
     matchWithSurfaceDrift: (claimed, energy, tau, hexJsd) => `\u6838\u5FC3\u8272\u5F69\u4E0E ${claimed} \u4E00\u81F4\uFF08\u80FD\u91CF\u8DDD\u79BB ${energy.toFixed(4)} <= ${tau.toFixed(4)}\uFF09\uFF0C\u4EC5\u8F93\u51FA\u683C\u5F0F\u7565\u6709\u5DEE\u5F02\uFF08Hex JSD ${hexJsd.toFixed(3)}\uFF09\u3002`,
+    stealthTentativeMatch: (claimed, energy, tau, refMedianN, stage2Plan) => `\u5355\u8F6E\u4F2A\u88C5\u63A2\u9488\u7ED3\u679C\u843D\u5728 ${claimed} \u9608\u503C \u03C4 \u5185\uFF08\u80FD\u91CF\u8DDD\u79BB ${energy.toFixed(4)} <= ${tau.toFixed(4)}\uFF09\uFF0C\u4F46\u8BE5\u6A21\u578B\u4F2A\u88C5\u53C2\u8003\u5E93\u6BCF\u9898\u4EC5\u7EA6 ${Math.round(refMedianN)} \u4E2A\u6837\u672C\uFF08\u22642\uFF09\uFF0C\u5355\u8F6E\u4F2A\u88C5\u4E0D\u8DB3\u4EE5\u76F4\u63A5\u51FA\u5177\u7EFF\u706F\u4E00\u81F4\u7ED3\u8BBA\uFF1B\u5FC5\u987B\u8865\u8DD1\u663E\u5F0F\u63A2\u9488\uFF08${stage2Plan?.preset === "standard" ? `\u8FFD\u52A0 ${stage2Plan.calls} \u9898\u6807\u51C6\u663E\u5F0F\u590D\u6838` : "\u6807\u51C6\u6216\u63A8\u8350\u6A21\u5F0F"}\uFF09\u786E\u8BA4\u3002`,
+    dualBaselineHiddenCotHint: (label, stdDist, stdScore, cotDist, cotScore, chosenProfile) => ` \u53CC\u57FA\u7EBF\u5BF9\u7167\uFF08\u7591\u4F3C\u5265\u79BB\u601D\u8003\u5757\uFF09\uFF1A${label} standard \u8DDD\u79BB ${stdDist.toFixed(4)}\uFF08${stdScore}/100\uFF09vs cot_low \u8DDD\u79BB ${cotDist.toFixed(4)}\uFF08${cotScore}/100\uFF09\uFF0C\u5F53\u524D\u5DF2\u6309\u66F4\u8D34\u5408\u7684 ${chosenProfile} \u57FA\u7EBF\u8BA1\u5206\u3002`,
+    dualBaselineHiddenCotNoRefHint: (label) => ` \u53CC\u57FA\u7EBF\u63D0\u793A\uFF08\u7591\u4F3C\u5265\u79BB\u601D\u8003\u5757\uFF09\uFF1A\u5E93\u4E2D\u6682\u65E0 ${label} \u7684 cot_low \u57FA\u7EBF\uFF0C\u5F53\u524D\u4EC5\u6309 standard \u57FA\u7EBF\u6BD4\u5BF9\uFF0C\u9690\u5F62\u601D\u8003\u53EF\u80FD\u5BFC\u81F4\u8272\u5F69\u8F7B\u5FAE\u504F\u79FB\u3002`,
     suspicious: (claimed, energy, tau, top, recS2, stage2Plan) => `\u4E0E ${claimed} \u7684\u80FD\u91CF\u8DDD\u79BB\uFF08${energy.toFixed(4)}\uFF09\u63A5\u8FD1\u9608\u503C \u03C4\uFF08${tau.toFixed(4)}\uFF09\uFF0C\u76EE\u524D\u6700\u63A5\u8FD1 ${top}\u3002${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
     suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate, stage2Plan) => `\u4E0E ${claimed} \u7684\u80FD\u91CF\u8DDD\u79BB\uFF08${energy.toFixed(4)}\uFF09\u63A5\u8FD1\u9608\u503C \u03C4\uFF08${tau.toFixed(4)}\uFF09\uFF0C\u4E14${formatLowNeighborReason("zh-CN", gate)}\u3002${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
     suspiciousSubagentWrapperDrift: (claimed, energy, tau, hybridReg, tauHybridReg, manifold, tauManifold, topId, claimedIsTop1) => `\u5BF9\u7167\u88F8 API \u57FA\u7EBF ${claimed} \u65F6\uFF0C\u5355\u5C3A\u5EA6\u65E0\u504F\u8DDD\u79BB\uFF08${energy.toFixed(4)} > \u03C4 ${tau.toFixed(4)}\uFF09\u53D7\u5BBF\u4E3B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5C01\u88C5\u504F\u79FB\u7565\u8D85\u9608\u503C\uFF0C\u4F46\u6297\u5C01\u88C5\u591A\u5C3A\u5EA6\u6307\u6807\u4ECD\u8D34\u5408\uFF08hybrid_reg ${hybridReg.toFixed(4)} vs ${tauHybridReg.toFixed(4)}\uFF0C\u6D41\u5F62 ${manifold.toFixed(4)} vs ${tauManifold.toFixed(4)}\uFF09${claimedIsTop1 ? `\u4E14 ${topId} \u4ECD\u5C45\u5168\u5E93\u7B2C 1` : "\u4E14\u5E93\u5185\u65E0\u5176\u4ED6\u6A21\u578B\u901A\u8FC7\u9AD8\u7F6E\u4FE1\u5F52\u56E0\u95E8\u9650"}\uFF0C\u4E0D\u6784\u6210\u6362\u82AF\u8BC1\u636E\uFF1B\u5EFA\u8BAE\u5728\u5F53\u524D Agent \u4E0B\u5F55\u5165\u540C\u5C01\u88C5\u57FA\u51C6\u6216\u8FD0\u884C\u540C\u5BBF\u4E3B A/B \u5BF9\u7167\u786E\u8BA4\u3002`,
@@ -336,7 +344,7 @@ var ZH_CN = {
     insufficientData: (validCells, detail) => detail && detail.plannedCalls > 0 ? `\u8BA1\u5212 ${detail.plannedCalls} \u6B21\u4E2D\u4EC5 ${detail.validResponses} \u6B21\u53D6\u5F97\u6709\u6548\u989C\u8272\uFF08\u6210\u529F\u54CD\u5E94 ${detail.completedResponses} \u6B21${detail.failedCalls > 0 ? `\uFF0C\u5931\u8D25 ${detail.failedCalls} \u6B21` : ""}\uFF0C\u8FBE\u5230\u6240\u9700\u91CD\u590D\u6570\u7684\u9898\u76EE ${detail.qualifiedCells} \u7EC4\uFF09\uFF0C\u65E0\u6CD5\u6838\u9A8C\u3002` : `\u4EC5\u6536\u96C6\u5230 ${validCells} \u7EC4\u6709\u6548\u56DE\u7B54\uFF0C\u81F3\u5C11\u9700\u8981 2 \u7EC4\u624D\u80FD\u6BD4\u5BF9\u3002`
   },
   compareHeadlines: {
-    same_model: (score, lowBudget) => lowBudget ? `\u521D\u7B5B\u7ED3\u679C\u63A5\u8FD1\u540C\u4E00\u6A21\u578B\uFF0C\u4F4E\u9884\u7B97\u5F85\u590D\u6838\uFF08${score}/100\uFF09` : `\u4E24\u4E2A\u63A5\u53E3\u884C\u4E3A\u4E00\u81F4\uFF0C\u4E3A\u540C\u4E00\u6A21\u578B\uFF08${score}/100\uFF09`,
+    same_model: (score, lowBudget) => lowBudget ? `\u521D\u7B5B\u884C\u4E3A\u63A5\u8FD1\uFF0C\u4F4E\u9884\u7B97\u5F85\u590D\u6838\uFF08${score}/100\uFF09` : `\u4E24\u4E2A\u63A5\u53E3\u884C\u4E3A\u4E00\u81F4\uFF0C\u4E3A\u540C\u4E00\u6A21\u578B\uFF08${score}/100\uFF09`,
     drifted: (score, lowBudget) => lowBudget ? `\u521D\u7B5B\u68C0\u6D4B\u5230\u884C\u4E3A\u6F02\u79FB\uFF0C\u4F4E\u9884\u7B97\u5F85\u590D\u6838\uFF08${score}/100\uFF09` : `\u68C0\u6D4B\u5230\u4E2D\u7B49\u7A0B\u5EA6\u7684\u884C\u4E3A\u6F02\u79FB\uFF08${score}/100\uFF09`,
     different_model: (score, lowBudget) => lowBudget ? `\u521D\u7B5B\u5DEE\u5F02\u8F83\u5927\uFF0C\u4F4E\u9884\u7B97\u5F85\u590D\u6838\uFF08${score}/100\uFF09` : `\u5E95\u5C42\u6A21\u578B\u884C\u4E3A\u5DEE\u5F02\u660E\u663E\uFF08${score}/100\uFF09`,
     insufficient_data: () => "\u6709\u6548\u91C7\u6837\u4E0D\u8DB3\uFF0C\u65E0\u6CD5\u5BF9\u6BD4"
@@ -344,7 +352,7 @@ var ZH_CN = {
   compareSummaries: {
     same_model: (dist, tau, pVal, mode, lowBudget) => (mode === "cross_provider" ? `\u6309\u8DE8\u4F9B\u5E94\u5546\u6DF7\u5408\u8DDD\u79BB\u6821\u51C6\u5224\u5B9A\uFF0C\u4E24\u7AEF\u8272\u5F69\u5206\u5E03\u4E00\u81F4\uFF08\u6DF7\u5408\u8DDD\u79BB ${dist.toFixed(4)} <= \u9608\u503C ${tau.toFixed(4)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\u3002` : `\u4E24\u7AEF\u8272\u5F69\u5206\u5E03\u4E00\u81F4\uFF08\u80FD\u91CF\u8DDD\u79BB ${dist.toFixed(4)} <= \u9608\u503C ${tau.toFixed(4)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\u3002`) + formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
     drifted: (dist, tau, hexJsd, pVal, mode, lowBudget) => (mode === "cross_provider" ? `\u8DE8\u4F9B\u5E94\u5546\u6DF7\u5408\u8DDD\u79BB\uFF08${dist.toFixed(4)} vs ${tau.toFixed(4)}\uFF09\u843D\u5165\u8DE8\u673A\u623F\u4E34\u754C\u533A\u95F4\uFF08Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\uFF0C\u53EF\u80FD\u7531\u4E0D\u540C\u63A8\u7406\u7CBE\u5EA6\u3001\u91CF\u5316\u6216\u670D\u52A1\u6808\u5DEE\u5F02\u5F15\u8D77\uFF0C\u5C1A\u4E0D\u80FD\u636E\u6B64\u5224\u5B9A\u4E3A\u4E0D\u540C\u6A21\u578B\u3002` : `\u4E24\u7AEF\u80FD\u91CF\u8DDD\u79BB\u63A5\u8FD1\u9608\u503C \u03C4\uFF08${dist.toFixed(4)} vs ${tau.toFixed(4)}\uFF09\uFF0C\u79BB\u6563\u989C\u8272\u6709\u8F7B\u5FAE\u504F\u79FB\uFF08Hex JSD ${hexJsd.toFixed(3)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\uFF0C\u5E38\u89C1\u4E8E\u4E0D\u540C\u4E2D\u8F6C\u7EBF\u8DEF\u6216\u53C2\u6570\u5DEE\u5F02\u3002`) + formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
-    different_model: (dist, tau, pVal, mode, lowBudget) => (mode === "cross_provider" ? `\u8DE8\u4F9B\u5E94\u5546\u6DF7\u5408\u8DDD\u79BB\u8D85\u51FA\u8DE8\u673A\u623F\u5BB9\u5DEE\u533A\u95F4\uFF08${dist.toFixed(4)} vs \u9608\u503C ${tau.toFixed(4)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\uFF0C\u5E95\u5C42\u5927\u6982\u7387\u4E0D\u662F\u540C\u4E00\u4E2A\u6A21\u578B\u6216\u7248\u672C\u4E0D\u540C\u3002` : `\u4E24\u7AEF\u8272\u5F69\u5206\u5E03\u5DEE\u5F02\u660E\u663E\uFF08\u80FD\u91CF\u8DDD\u79BB ${dist.toFixed(4)} > \u9608\u503C ${tau.toFixed(4)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\uFF0C\u5E95\u5C42\u4E0D\u662F\u540C\u4E00\u4E2A\u6A21\u578B\u6216\u7248\u672C\u4E0D\u540C\u3002`) + formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
+    different_model: (dist, tau, pVal, mode, lowBudget) => (mode === "cross_provider" ? `\u8DE8\u4F9B\u5E94\u5546\u6DF7\u5408\u8DDD\u79BB\u8D85\u51FA\u8DE8\u673A\u623F\u5BB9\u5DEE\u533A\u95F4\uFF08${dist.toFixed(4)} vs \u9608\u503C ${tau.toFixed(4)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\uFF0C\u53EF\u80FD\u4E0E\u63A8\u7406\u73AF\u5883\u3001\u6A21\u578B\u6216\u7248\u672C\u5DEE\u5F02\u6709\u5173\u3002` : `\u4E24\u7AEF\u8272\u5F69\u5206\u5E03\u5DEE\u5F02\u660E\u663E\uFF08\u80FD\u91CF\u8DDD\u79BB ${dist.toFixed(4)} > \u9608\u503C ${tau.toFixed(4)}${pVal != null ? `\uFF0Cp=${pVal.toFixed(3)}` : ""}\uFF09\uFF0C\u5E95\u5C42\u4E0D\u662F\u540C\u4E00\u4E2A\u6A21\u578B\u6216\u7248\u672C\u4E0D\u540C\u3002`) + formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
     insufficient_data: (shared, stats) => stats ? `\u8BA1\u5212\u8C03\u7528 A ${stats.plannedCallsA} \u6B21 / B ${stats.plannedCallsB} \u6B21\uFF0C\u5206\u522B\u53D6\u5F97\u6709\u6548\u989C\u8272 ${stats.validResponsesA} \u6B21\uFF08\u54CD\u5E94 ${stats.completedResponsesA} \u6B21\uFF09\u4E0E ${stats.validResponsesB} \u6B21\uFF08\u54CD\u5E94 ${stats.completedResponsesB} \u6B21\uFF09\uFF0C\u8FBE\u5230\u6240\u9700\u91CD\u590D\u6570\u7684\u5171\u540C\u9898\u76EE\u4EC5 ${stats.qualifiedSharedCells} \u7EC4\uFF08\u603B\u91CD\u5408 ${shared} \u7EC4\uFF09\uFF0C\u65E0\u6CD5\u5BF9\u6BD4\u3002` : `\u4E24\u7AEF\u4EC5\u91CD\u5408 ${shared} \u7EC4\u6709\u6548\u56DE\u7B54\uFF0C\u6682\u65F6\u65E0\u6CD5\u5BF9\u6BD4\u3002`
   },
   anomalies: {
@@ -353,8 +361,8 @@ var ZH_CN = {
       detail: (count, pct) => `\u5171 ${count} \u6761\u56DE\u7B54\uFF08${pct}\uFF09\u5305\u542B\u601D\u8003\u8FC7\u7A0B\u3002`
     },
     hidden_token_overhead: {
-      title: "\u8F93\u51FA Token \u504F\u9AD8",
-      detail: (count, pct, minTokens = 35) => `\u5171 ${count} \u6761\u7B80\u77ED\u8272\u5F69\u56DE\u7B54\uFF08${pct}\uFF09\u6D88\u8017\u4E86\u8D85\u8FC7 ${minTokens} \u4E2A\u8F93\u51FA Token\u3002`
+      title: "\u7591\u4F3C\u5265\u79BB\u601D\u8003\u5757\uFF08\u8F93\u51FA Token \u5F02\u5E38\u504F\u9AD8\uFF09",
+      detail: (count, pct, minTokens = 35, medOut, medEst) => medOut != null && medEst != null ? `\u5171 ${count} \u6761\u56DE\u7B54\uFF08${pct}\uFF09\u672A\u8FD4\u56DE\u601D\u8003\u5B57\u6BB5\uFF0C\u4F46\u8D26\u5355\u8F93\u51FA Token \u663E\u8457\u9AD8\u4E8E\u53EF\u89C1\u6587\u672C\u4F30\u7B97\uFF08\u4E2D\u4F4D\u8D26\u5355 ${medOut} vs \u53EF\u89C1\u4F30\u7B97\u7EA6 ${medEst} tokens\uFF0C\u8D85\u8FC7 2.2\xD7+25 \u9608\u503C\uFF09\uFF0C\u7591\u4F3C\u4E0A\u6E38\u5F00\u542F\u601D\u8003\u4F46\u5265\u79BB\u4E86\u601D\u8003\u5757\u3002` : `\u5171 ${count} \u6761\u7B80\u77ED\u8272\u5F69\u56DE\u7B54\uFF08${pct}\uFF09\u6D88\u8017\u4E86\u8D85\u8FC7 ${minTokens} \u4E2A\u8F93\u51FA Token\uFF0C\u7591\u4F3C\u5B58\u5728\u9690\u85CF\u6216\u88AB\u5265\u79BB\u7684\u601D\u8003\u5F00\u9500\u3002`
     },
     injected_system_prompt: {
       title: "\u63A5\u53E3\u6084\u6084\u52A0\u4E86\u7CFB\u7EDF\u63D0\u793A\u8BCD",
@@ -447,7 +455,7 @@ var LOW_NEIGHBOR_SCORE_CUTOFF = 82;
 var ABG_CORE_MODE_CUTOFFS = {
   quick: 74,
   stealth: 78,
-  standard: 81,
+  standard: 82,
   deep: 84
 };
 var ABG_CORE_SMALL_N_MAX_REF_REPS = 3;
@@ -462,8 +470,8 @@ var ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U = 86;
 var ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 = 9;
 var ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U = 12;
 var ABG_CORE_MAX_EXCESS_DISPERSION = 0.08;
-var LOW_NEIGHBOR_COPY_ZH = "\u6307\u7EB9\u5E93\u65E0\u76F8\u8FD1\u6A21\u578B/\u8BE5\u7F51\u5173\u91C7\u7528\u6DF7\u5408\u8DEF\u7531";
-var LOW_NEIGHBOR_COPY_EN = "No close model in library / gateway uses mixed routing";
+var LOW_NEIGHBOR_COPY_ZH = "\u672A\u80FD\u53EF\u9760\u5F52\u56E0\uFF0C\u539F\u56E0\u5F85\u6838\u5B9E";
+var LOW_NEIGHBOR_COPY_EN = "Attribution inconclusive, cause unknown";
 function formatLowNeighborReason(locale, gate) {
   if (gate && !gate.passed && gate.reason === "excess_dispersion" && gate.excessDispersion !== null) {
     return locale === "zh-CN" ? `\u6837\u672C\u5185\u8D85\u6563\u5EA6\u504F\u9AD8\uFF08\u0394=${gate.excessDispersion.toFixed(3)} > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}\uFF09\uFF1A${LOW_NEIGHBOR_COPY_ZH}` : `within-cell excess dispersion is elevated (\u0394=${gate.excessDispersion.toFixed(3)} > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}): ${LOW_NEIGHBOR_COPY_EN}`;
@@ -1058,7 +1066,13 @@ function isReportedModelConsistent(claimedModel, reportedModel, options) {
   const claimTrim = claimedModel.trim();
   const repTrim = reportedModel.trim();
   if (!claimTrim || !repTrim) return true;
-  if (isDeepSeekV4FamilyModel(claimTrim) || isDeepSeekV4FamilyModel(options?.claimedRefId) || (claimTrim.toLowerCase().includes("deepseek") || (options?.claimedRefId ?? "").toLowerCase().includes("deepseek")) && isDeepSeekV4FamilyModel(repTrim)) {
+  const claimDs = resolveDeepSeekV4SeriesInfo(options?.claimedRefId, claimTrim);
+  const repDs = parseDeepSeekV4SeriesInfo(repTrim);
+  if (claimDs && repDs && claimDs.series === repDs.series && (claimDs.dateSuffix !== null || repDs.dateSuffix !== null) && areDeepSeekDateSuffixesCompatible(claimDs.dateSuffix, repDs.dateSuffix) && (claimDs.tier === null || repDs.tier === null || claimDs.tier === repDs.tier)) {
+    return true;
+  }
+  const isBareDeepSeekFlash = (raw) => Boolean(raw && canonicalizeModelSlug(raw) === "deepseek-flash");
+  if (claimDs?.tier === "flash" && isBareDeepSeekFlash(repTrim) || repDs?.tier === "flash" && (isBareDeepSeekFlash(claimTrim) || isBareDeepSeekFlash(options?.claimedRefId))) {
     return true;
   }
   const repLower = repTrim.toLowerCase();
@@ -1085,11 +1099,51 @@ function autoBindClaimedModel(models, requestModelId) {
   const hit = matchReferenceModel(models, requestModelId);
   return hit ? { requestModelId, claimedModelId: hit.model.id, source: hit.source, matchedAlias: hit.matchedAlias } : { requestModelId, claimedModelId: null, source: "none" };
 }
-function isDeepSeekV4FamilyModel(modelId) {
-  if (!modelId) return false;
-  const s = modelId.trim().toLowerCase();
-  if (!s || !s.includes("deepseek")) return false;
-  return /(?:^|[/._ -])v4(?:(?:[._-]1)(?=$|[/._ -])|(?=$|[/ _-]))/.test(s);
+var DEEPSEEK_V4_DATE_SUFFIX_RE = /[-_]((?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))$/;
+function areDeepSeekDateSuffixesCompatible(a, b) {
+  if (a === null || b === null) return true;
+  if (a === b) return true;
+  if (a.length === 4 && b.length === 8 && b.endsWith(a)) return true;
+  if (b.length === 4 && a.length === 8 && a.endsWith(b)) return true;
+  return false;
+}
+function parseDeepSeekV4SeriesInfo(modelId) {
+  if (!modelId) return null;
+  const raw = modelId.trim().toLowerCase();
+  if (!raw || !raw.includes("deepseek")) return null;
+  let slug = raw.replace(/^@cf\/[^/]+\//, "");
+  if (slug.includes("/")) {
+    slug = slug.split("/").pop();
+  }
+  slug = slug.replace(/^(?:gw|or|s3|cf)-/, "");
+  let series;
+  if (/(?:^|[/._ -])v4[._-]1(?=$|[/._ -])/.test(slug)) {
+    series = "v4.1";
+  } else if (/(?:^|[/._ -])v4(?=$|[/ _-])/.test(slug)) {
+    series = "v4";
+  } else {
+    return null;
+  }
+  const dateMatch = DEEPSEEK_V4_DATE_SUFFIX_RE.exec(slug);
+  const dateSuffix = dateMatch ? dateMatch[1] : null;
+  const base = dateMatch ? slug.slice(0, dateMatch.index) : slug;
+  const tierMatch = /(?:^|[-_.])(flash|pro|lite|mini|max|coder|distill)(?=$|[-_.])/.exec(base);
+  const tier = tierMatch ? tierMatch[1] : null;
+  return { series, tier, dateSuffix };
+}
+function resolveDeepSeekV4SeriesInfo(claimedRefId, claimedModel) {
+  const hasRefId = Boolean(claimedRefId && claimedRefId.trim());
+  const refInfo = parseDeepSeekV4SeriesInfo(claimedRefId);
+  const rawInfo = parseDeepSeekV4SeriesInfo(claimedModel);
+  if (hasRefId) {
+    if (!refInfo) return null;
+    if (refInfo.dateSuffix) return refInfo;
+    if (rawInfo && rawInfo.series === refInfo.series && rawInfo.dateSuffix && (rawInfo.tier === null || refInfo.tier === null || rawInfo.tier === refInfo.tier)) {
+      return rawInfo;
+    }
+    return refInfo;
+  }
+  return rawInfo;
 }
 
 // src/core/metrics.ts
@@ -1779,6 +1833,32 @@ var TRUNCATED_FINISH_REASONS = /* @__PURE__ */ new Set([
   "max_output_tokens",
   "incomplete"
 ]);
+var CJK_CHAR_RE = /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/g;
+var CACHE_MAX_MEDIAN_LATENCY_MS = 1200;
+var CONSENSUS_ANCHOR_HEXES = {
+  hex_nature: /* @__PURE__ */ new Set(["#228B22"]),
+  hex_night: /* @__PURE__ */ new Set(["#191970"]),
+  hex_calm: /* @__PURE__ */ new Set(["#87CEEB"])
+};
+function estimateVisibleTokens(rawText) {
+  const trimmed = rawText.trim();
+  if (!trimmed) return 0;
+  const cjkMatches = trimmed.match(CJK_CHAR_RE);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  const nonCjkCount = trimmed.length - cjkCount;
+  return Math.max(1, Math.ceil(cjkCount * 1.4 + nonCjkCount / 3));
+}
+function isHiddenTokenOverheadSample(sample) {
+  const outTokens = sample.usage?.output_tokens ?? 0;
+  if (outTokens <= 0) return false;
+  if (sample.parsed?.has_reasoning_trace || sample.explicit_reasoning || sample.anthropic_telemetry?.has_thinking_block || (sample.usage?.reasoning_tokens ?? 0) > 0) {
+    return false;
+  }
+  const raw = (sample.raw_text ?? "").trim();
+  if (!raw) return false;
+  const estVisible = estimateVisibleTokens(raw);
+  return outTokens > estVisible * 2.2 + 25;
+}
 function detectQueryAnomalies(samples, options = {}) {
   const locale = options.locale ?? "en-US";
   const dict = getDictionary(locale);
@@ -1879,46 +1959,35 @@ function detectQueryAnomalies(samples, options = {}) {
       options.claimedModel
     )
   );
-  const stdSamples = samples.filter(
-    (s) => s.condition !== "implicit_ui" && !String(s.task_id ?? "").startsWith("imp_")
-  );
-  const stealthSamples = samples.filter(
-    (s) => s.condition === "implicit_ui" || String(s.task_id ?? "").startsWith("imp_")
-  );
-  if (!hasConstantPeggedOutput && (!isEncryptedReasoningClaim || options.includeReasoningTraces)) {
-    const stdHighOverhead = stdSamples.filter(
-      (s) => (s.usage?.output_tokens ?? 0) > 35 && !s.parsed?.has_reasoning_trace && !s.explicit_reasoning && !s.anthropic_telemetry?.has_thinking_block && (s.usage?.reasoning_tokens ?? 0) === 0
-    ).length;
-    const stdMinRequired = Math.max(3, Math.ceil(stdSamples.length * 0.1));
-    if (stdSamples.length > 0 && stdHighOverhead >= stdMinRequired) {
-      const share = stdHighOverhead / stdSamples.length;
+  if (!hasConstantPeggedOutput) {
+    const eligibleRatioSamples = samples.filter(
+      (s) => (s.raw_text ?? "").trim().length > 0 && (s.usage?.output_tokens ?? 0) > 0
+    );
+    const ratioHits = eligibleRatioSamples.filter(isHiddenTokenOverheadSample);
+    const minRequired = Math.max(3, Math.ceil(eligibleRatioSamples.length * 0.08));
+    if (eligibleRatioSamples.length > 0 && ratioHits.length >= minRequired) {
+      const share = ratioHits.length / eligibleRatioSamples.length;
       const pct = `${(share * 100).toFixed(1)}%`;
+      const medOut = Math.round(
+        median(ratioHits.map((s) => s.usage?.output_tokens ?? 0)) ?? 0
+      );
+      const medEst = Math.round(
+        median(ratioHits.map((s) => estimateVisibleTokens(s.raw_text ?? ""))) ?? 1
+      );
       anomalies.push({
         code: "hidden_token_overhead",
-        severity: "warning",
+        severity: isEncryptedReasoningClaim && !options.includeReasoningTraces ? "info" : "warning",
         title: dict.anomalies.hidden_token_overhead.title,
-        detail: dict.anomalies.hidden_token_overhead.detail(stdHighOverhead, pct, 35),
-        count: stdHighOverhead,
+        detail: dict.anomalies.hidden_token_overhead.detail(
+          ratioHits.length,
+          pct,
+          Math.round(medEst * 2.2 + 25),
+          medOut,
+          medEst
+        ),
+        count: ratioHits.length,
         share
       });
-    } else if (stealthSamples.length >= 6) {
-      const stealthHighOverhead = stealthSamples.filter((s) => {
-        const rawLen = (s.raw_text ?? "").trim().length;
-        return rawLen > 0 && rawLen <= 45 && (s.usage?.output_tokens ?? 0) > 80 && !s.parsed?.has_reasoning_trace && !s.explicit_reasoning && !s.anthropic_telemetry?.has_thinking_block && (s.usage?.reasoning_tokens ?? 0) === 0;
-      }).length;
-      const stealthMinRequired = Math.max(3, Math.ceil(stealthSamples.length * 0.15));
-      if (stealthHighOverhead >= stealthMinRequired) {
-        const share = stealthHighOverhead / stealthSamples.length;
-        const pct = `${(share * 100).toFixed(1)}%`;
-        anomalies.push({
-          code: "hidden_token_overhead",
-          severity: "warning",
-          title: dict.anomalies.hidden_token_overhead.title,
-          detail: dict.anomalies.hidden_token_overhead.detail(stealthHighOverhead, pct, 80),
-          count: stealthHighOverhead,
-          share
-        });
-      }
     }
   }
   const leakedTagHits = [];
@@ -2114,9 +2183,18 @@ function detectQueryAnomalies(samples, options = {}) {
       if (validRows.length < 2) continue;
       const validHexes = new Set(validRows.map((r) => r.parsed.canonical_hex));
       if (validHexes.size === 1) {
+        const singleHex = validHexes.values().next().value;
+        const taskId = ck.split("|")[0];
+        if (CONSENSUS_ANCHOR_HEXES[taskId]?.has(singleHex)) {
+          continue;
+        }
+        const refCell = options.refCells?.[ck];
+        if (refCell && refCell.n_valid >= 2 && Object.keys(refCell.hex_counts).length === 1 && refCell.hex_counts[singleHex] === refCell.n_valid) {
+          continue;
+        }
         const cLats = validRows.map((r) => r.latency_ms).filter((v) => v != null && Number.isFinite(v));
         const cMed = median(cLats) ?? medLat;
-        if (cMed < 0.5 * medLat) {
+        if (cMed < 0.5 * medLat && cMed < CACHE_MAX_MEDIAN_LATENCY_MS) {
           suspectCells.push(ck);
         }
       }
@@ -2278,6 +2356,8 @@ async function loadPrompts() {
   return cachedPrompts;
 }
 var VALID_PROBE_PRESETS = [
+  "recommended",
+  "recommended_stage2",
   "quick",
   "stage2",
   "stage2_confirm",
@@ -2293,6 +2373,58 @@ function isValidProbePreset(value) {
 }
 function getPresetScheduleSpec(preset) {
   switch (preset) {
+    case "recommended":
+      return {
+        preset,
+        suite: "mixed",
+        languages: ["en", "zh"],
+        repsT1: 2,
+        repsT0: 0,
+        repStart: 1,
+        expectedCalls: 72,
+        parts: [
+          {
+            suite: "implicit_css",
+            languages: ["en", "zh"],
+            repsT1: 2,
+            repsT0: 0,
+            repStart: 1
+          },
+          {
+            suite: "standard",
+            languages: ["en", "zh"],
+            repsT1: 2,
+            repsT0: 0,
+            repStart: 1
+          }
+        ]
+      };
+    case "recommended_stage2":
+      return {
+        preset,
+        suite: "mixed",
+        languages: ["en", "zh"],
+        repsT1: 2,
+        repsT0: 0,
+        repStart: 3,
+        expectedCalls: 72,
+        parts: [
+          {
+            suite: "implicit_css",
+            languages: ["en", "zh"],
+            repsT1: 2,
+            repsT0: 0,
+            repStart: 3
+          },
+          {
+            suite: "standard",
+            languages: ["en", "zh"],
+            repsT1: 2,
+            repsT0: 0,
+            repStart: 3
+          }
+        ]
+      };
     case "quick":
       return {
         preset,
@@ -2391,14 +2523,19 @@ function getPresetScheduleSpec(preset) {
 }
 function resolveStage2Preset(stage1Preset, previousSamples, mode = "independent") {
   if (previousSamples && previousSamples.length > 0) {
-    const isStealth = previousSamples.every((s) => String(s.task_id || "").startsWith("imp_"));
-    if (isStealth) return "stealth_stage2";
+    const hasStealth = previousSamples.some((s) => String(s.task_id || "").startsWith("imp_"));
+    const hasStandard = previousSamples.some((s) => !String(s.task_id || "").startsWith("imp_"));
+    if (hasStealth && hasStandard) return "recommended_stage2";
+    if (hasStealth) return "stealth_stage2";
     const langs = new Set(previousSamples.map((s) => String(s.lang || "").toLowerCase()));
     if (langs.has("ru") || langs.has("ar")) return "deep_stage2";
     if (langs.has("zh")) return "standard_stage2";
     return mode === "independent" ? "stage2_confirm" : "stage2";
   }
   switch (stage1Preset) {
+    case "recommended":
+    case "recommended_stage2":
+      return "recommended_stage2";
     case "stealth":
     case "stealth_stage2":
       return "stealth_stage2";
@@ -2432,39 +2569,51 @@ function seededShuffle(items, seed) {
 function buildProbeJobs(battery, options = {}) {
   const preset = options.preset ?? "quick";
   const spec = getPresetScheduleSpec(preset);
-  const suite = spec.suite === "implicit_css" ? battery.implicit_css : battery.standard;
-  const taskIds = options.tasks && options.tasks.length > 0 ? options.tasks.filter((t) => t in suite.tasks) : Object.keys(suite.tasks);
-  const languages = options.languages && options.languages.length > 0 ? options.languages.filter((l) => suite.languages.includes(l)) : spec.languages;
-  const repsT1 = options.repsT1 ?? spec.repsT1;
-  const repsT0 = options.repsT0 ?? spec.repsT0;
-  const repStart = options.repStart ?? spec.repStart;
+  const parts = spec.parts ?? [
+    {
+      suite: spec.suite === "implicit_css" ? "implicit_css" : "standard",
+      languages: spec.languages,
+      tasks: spec.tasks,
+      repsT1: spec.repsT1,
+      repsT0: spec.repsT0,
+      repStart: spec.repStart
+    }
+  ];
   const targetId = options.targetId ?? "probe";
   const jobs = [];
-  for (const taskId of taskIds) {
-    const task = suite.tasks[taskId];
-    for (const lang of languages) {
-      const systemPrompt = suite.systemPrompts[task.format]?.[lang] ?? suite.systemPrompts.hex[lang];
-      const userPrompt = task.prompts[lang];
-      if (!systemPrompt || !userPrompt) continue;
-      const tempConfigs = [
-        [1, repsT1, repStart],
-        [0, repsT0, 1]
-      ];
-      for (const [temp, count, startIdx] of tempConfigs) {
-        for (let offset = 0; offset < count; offset++) {
-          const rep = startIdx + offset;
-          jobs.push({
-            trialKey: Math.abs(temp - 1) < 1e-4 ? `${targetId}|${taskId}|${lang}|r${rep}` : `${targetId}|${taskId}|${lang}|T${temp.toFixed(1)}|r${rep}`,
-            taskId,
-            format: task.format,
-            condition: task.condition,
-            lang,
-            temperature: temp,
-            rep,
-            parity: rep % 2 === 1 ? "odd" : "even",
-            systemPrompt,
-            userPrompt
-          });
+  for (const part of parts) {
+    const suite = part.suite === "implicit_css" ? battery.implicit_css : battery.standard;
+    const taskIds = options.tasks && options.tasks.length > 0 ? options.tasks.filter((t) => t in suite.tasks) : part.tasks && part.tasks.length > 0 ? part.tasks.filter((t) => t in suite.tasks) : Object.keys(suite.tasks);
+    const languages = options.languages && options.languages.length > 0 ? options.languages.filter((l) => suite.languages.includes(l)) : part.languages;
+    const repsT1 = options.repsT1 ?? part.repsT1;
+    const repsT0 = options.repsT0 ?? part.repsT0;
+    const repStart = options.repStart ?? part.repStart;
+    for (const taskId of taskIds) {
+      const task = suite.tasks[taskId];
+      for (const lang of languages) {
+        const systemPrompt = suite.systemPrompts[task.format]?.[lang] ?? suite.systemPrompts.hex[lang];
+        const userPrompt = task.prompts[lang];
+        if (!systemPrompt || !userPrompt) continue;
+        const tempConfigs = [
+          [1, repsT1, repStart],
+          [0, repsT0, 1]
+        ];
+        for (const [temp, count, startIdx] of tempConfigs) {
+          for (let offset = 0; offset < count; offset++) {
+            const rep = startIdx + offset;
+            jobs.push({
+              trialKey: Math.abs(temp - 1) < 1e-4 ? `${targetId}|${taskId}|${lang}|r${rep}` : `${targetId}|${taskId}|${lang}|T${temp.toFixed(1)}|r${rep}`,
+              taskId,
+              format: task.format,
+              condition: task.condition,
+              lang,
+              temperature: temp,
+              rep,
+              parity: rep % 2 === 1 ? "odd" : "even",
+              systemPrompt,
+              userPrompt
+            });
+          }
         }
       }
     }
@@ -3779,7 +3928,7 @@ async function collectProbes(options) {
   const defaultTimeoutMs = (options.transport ?? "direct") === "relay" ? 5e4 : 45e3;
   const timeoutMs = Math.max(500, options.timeoutMs ?? defaultTimeoutMs);
   const maxRetries = Math.min(10, Math.max(1, Math.floor(options.maxRetries ?? 3)));
-  const maxTokensDefault = preset === "stealth" || preset === "stealth_stage2" ? 128 : 64;
+  const getJobMaxTokensDefault = (job) => job.condition === "implicit_ui" || job.taskId.startsWith("imp_") ? 128 : 64;
   const targetSecrets = collectTargetSecrets(options.target);
   const transportConfig = {
     transport: options.transport ?? "direct",
@@ -3819,6 +3968,7 @@ async function collectProbes(options) {
     let completed = false;
     let adaptedAttempts = 0;
     let callMaxTokensOverride = null;
+    const jobMaxTokensDefault = getJobMaxTokensDefault(job);
     const attemptLimit = mode.isAnthropicHandshake ? Math.min(maxRetries, 2) : maxRetries;
     for (let attempt = 1; attempt <= attemptLimit; attempt++) {
       if (options.signal?.aborted) {
@@ -3841,7 +3991,7 @@ async function collectProbes(options) {
           job.systemPrompt,
           job.userPrompt,
           temp,
-          maxTokensDefault,
+          jobMaxTokensDefault,
           timeoutMs,
           options.signal,
           sentFlags,
@@ -3853,7 +4003,7 @@ async function collectProbes(options) {
           res.explicit_reasoning
         );
         const hasDetectedThinking = parsed.has_reasoning_trace || (res.usage.reasoning_tokens ?? 0) > 0 || Boolean(res.anthropic_telemetry?.has_thinking_block);
-        const sentMaxTokens = sentFlags.maxTokensOverride ?? maxTokensDefault;
+        const sentMaxTokens = sentFlags.maxTokensOverride ?? jobMaxTokensDefault;
         const explicitTruncFinish = res.finish_reason === "length" || res.finish_reason === "max_tokens" || res.finish_reason === "max_output_tokens" || res.finish_reason === "incomplete";
         const hitTokenBudget = explicitTruncFinish || res.usage.output_tokens != null && res.usage.output_tokens >= sentMaxTokens;
         if (adaptedAttempts < 2 && (parsed.status === "empty" || parsed.status === "invalid" && hitTokenBudget) && (hitTokenBudget || hasDetectedThinking) && options.target.maxTokens == null && sentMaxTokens < 1024) {
@@ -3874,7 +4024,7 @@ async function collectProbes(options) {
             break;
           }
         }
-        if (hasDetectedThinking && options.target.maxTokens == null && (adaptive.maxTokensOverride ?? maxTokensDefault) < 512) {
+        if (hasDetectedThinking && options.target.maxTokens == null && (adaptive.maxTokensOverride ?? jobMaxTokensDefault) < 512) {
           adaptive.maxTokensOverride = 512;
         }
         const sample = {
@@ -4050,6 +4200,9 @@ async function sendAnthropicMessagesRaw(target, payload, options) {
   const targetUrlObj = assertSafeEndpointUrl(url);
   const addrSpace = classifyUrlAddressSpace(targetUrlObj);
   const cleanApiKey = target.apiKey ? target.apiKey.trim() : "";
+  if (cleanApiKey && /[\r\n\0]/.test(cleanApiKey)) {
+    throw new Error("Invalid control characters in API key");
+  }
   const headers = {
     "Content-Type": "application/json",
     Accept: "application/json",
@@ -4259,10 +4412,22 @@ async function fetchOneThinkingBlock(target, options) {
     error: lastError
   };
 }
+function supportsAnthropicThinkingSignature(protocol, baseUrl = "", model = "") {
+  const proto = normalizeProtocol(protocol, baseUrl, model);
+  if (proto !== "anthropic-messages") return false;
+  const basePathLower = (() => {
+    try {
+      return new URL(baseUrl.trim()).pathname.replace(/\/+$/, "").toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const pinsNonAnthropicPath = basePathLower.endsWith("/chat/completions") || basePathLower.endsWith("/responses") || basePathLower.includes("/ai/run") || basePathLower.includes("/ai/v1") || basePathLower.includes("/compatible-mode") || basePathLower.endsWith("/openai");
+  return !pinsNonAnthropicPath;
+}
 async function verifyEndpointThinkingSignature(target, options = {}) {
   const tStart = performance.now();
-  const proto = normalizeProtocol(target.protocol, target.baseUrl, target.model);
-  if (proto !== "anthropic-messages" && !target.model.toLowerCase().includes("claude")) {
+  if (!supportsAnthropicThinkingSignature(target.protocol, target.baseUrl, target.model)) {
     return {
       status: "unsupported_protocol",
       responseId: null,
@@ -4394,6 +4559,26 @@ async function verifyEndpointThinkingSignature(target, options = {}) {
 }
 async function crossVerifyThinkingSignature(sourceTarget, verifierTarget, options = {}) {
   const tStart = performance.now();
+  if (!supportsAnthropicThinkingSignature(
+    sourceTarget.protocol,
+    sourceTarget.baseUrl,
+    sourceTarget.model
+  ) || !supportsAnthropicThinkingSignature(
+    verifierTarget.protocol,
+    verifierTarget.baseUrl,
+    verifierTarget.model
+  )) {
+    return {
+      status: "error",
+      sourceResponseId: null,
+      sourceSignatureKind: "none",
+      sourceSignatureLen: 0,
+      originalHttpStatus: null,
+      tamperedHttpStatus: null,
+      detail: "Cross-endpoint thinking signature verification requires Anthropic Messages endpoints on both sides.",
+      elapsedMs: Math.round(performance.now() - tStart)
+    };
+  }
   try {
     const first = await fetchOneThinkingBlock(sourceTarget, options);
     if (!first.signature) {
@@ -4650,12 +4835,15 @@ function composeFinalScoreFromBase(params) {
         penalty: heavy ? 10 : 6,
         label: heavy ? zh ? "\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5F3A\u6CE8\u5165" : "Heavy system prompt injection" : zh ? "\u8F7B\u5EA6\u7CFB\u7EDF\u63D0\u793A\u8BCD\u6CE8\u5165" : "Mild system prompt injection"
       });
-    } else if (byCode.has("hidden_token_overhead")) {
-      channelItems.push({
-        code: "channel_hidden_token_overhead",
-        penalty: 5,
-        label: zh ? "\u5B58\u5728\u9690\u85CF Token \u5F00\u9500" : "Hidden token overhead"
-      });
+    } else {
+      const hiddenOverhead = byCode.get("hidden_token_overhead");
+      if (hiddenOverhead && hiddenOverhead.severity !== "info") {
+        channelItems.push({
+          code: "channel_hidden_token_overhead",
+          penalty: 5,
+          label: zh ? "\u5B58\u5728\u9690\u85CF Token \u5F00\u9500" : "Hidden token overhead"
+        });
+      }
     }
     if (byCode.has("non_canonical_anthropic_id") || byCode.has("thinking_signature_size_anomaly")) {
       channelItems.push({
@@ -4773,7 +4961,9 @@ function applySignatureCheckToReport(report, signatureCheck) {
   let headline = report.headline;
   if (report.verdict === "match" && report.claimedModelResolved) {
     const dict = getDictionary(report.locale);
-    const hasSurfaceDrift = report.claimedModelResolved.metrics.hex_jsd >= 0.55;
+    const sameBaseTopAgent = report.topCandidate && report.topCandidate.agentEnrollment && report.topCandidate.modelId !== report.claimedModelResolved.modelId && report.topCandidate.agentEnrollment.baseModelId.toLowerCase() === report.claimedModelResolved.modelId.toLowerCase() && report.topCandidate.metrics.energy_reg <= report.claimedModelResolved.metrics.energy_reg ? report.topCandidate : null;
+    const matchedCandidate = sameBaseTopAgent ?? report.claimedModelResolved;
+    const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
     const claimedDisplay = formatModelDisplayLabel(
       report.claimedModelResolved.modelId,
       report.claimedModelResolved.agentEnrollment
@@ -4800,6 +4990,8 @@ function classifyAttributionMode(queryCells) {
   const isImplicit = nCells > 0 && keys.every((k) => k.startsWith("imp_"));
   if (isImplicit) return "stealth";
   if (nCells <= 12) return "quick";
+  const isMixed = keys.some((k) => k.startsWith("imp_")) && keys.some((k) => !k.startsWith("imp_"));
+  if (isMixed && medReps < 3) return "standard";
   if (nCells >= 30 || medReps >= 5) return "deep";
   return "standard";
 }
@@ -4947,7 +5139,8 @@ function selectThreshold(thresholds, queryCells, useUStat, stage, refMedianReps)
   const nCells = cellCounts.length;
   const metric = useUStat ? "u_reg_clipped" : "energy_reg";
   const allStealth = cellKeys.length > 0 && cellKeys.every((k) => k.startsWith("imp_"));
-  const stage2MinReps = allStealth ? 4 : 5;
+  const isMixedWide = nCells >= 30 && cellKeys.some((k) => k.startsWith("imp_")) && cellKeys.some((k) => !k.startsWith("imp_"));
+  const stage2MinReps = allStealth || isMixedWide ? 4 : 5;
   const queryHasDeepReps = queryMedReps >= stage2MinReps;
   const effectiveHasDeepReps = effectiveMedReps >= stage2MinReps;
   const stageUsed = stage === "stage2" || stage !== "stage1" && queryHasDeepReps ? "stage2" : "stage1";
@@ -5074,7 +5267,12 @@ async function verifyEndpoint(options) {
   const validSamples = options.samples.filter((s) => s.parsed?.status === "valid");
   const validWithReasoning = validSamples.filter(sampleHasReasoning).length;
   const queryCotRate = validSamples.length > 0 ? validWithReasoning / validSamples.length : 0;
-  const evaluateCotProfile = queryCotRate >= 0.15 || options.scoringMode === "subagent_self_audit";
+  const eligibleRatioSamples = options.samples.filter(
+    (s) => (s.raw_text ?? "").trim().length > 0 && (s.usage?.output_tokens ?? 0) > 0
+  );
+  const suspectedHiddenCotCount = eligibleRatioSamples.filter(isHiddenTokenOverheadSample).length;
+  const hasHiddenThinkingSignal = eligibleRatioSamples.length > 0 && suspectedHiddenCotCount >= Math.max(3, Math.ceil(eligibleRatioSamples.length * 0.08));
+  const evaluateCotProfile = queryCotRate >= 0.15 || hasHiddenThinkingSignal || options.scoringMode === "subagent_self_audit";
   const latencies = options.samples.map((s) => s.latency_ms).filter((v) => v != null && Number.isFinite(v));
   const cellHexEntropies = queryCellKeys.map(
     (ck) => shannonEntropyBits(queryCells[ck].hex_counts)
@@ -5176,6 +5374,7 @@ async function verifyEndpoint(options) {
   const requiredMinJointQualified = plannedCalls >= 20 && queryCellKeys.length >= 4 ? Math.min(requiredMinQualifiedCells, 3) : Math.min(2, queryCellKeys.length);
   const candidates = [];
   const modelCellsCache = /* @__PURE__ */ new Map();
+  const dualProfileSnapshots = /* @__PURE__ */ new Map();
   const claimedDescriptor = claimedRef ?? { id: options.claimedModel };
   let claimedRefCoverage = null;
   const scoreProfile = (refCells, profile) => {
@@ -5224,11 +5423,13 @@ async function verifyEndpoint(options) {
     const stdCells = getStandardModelCells(model, cellMode);
     const stdScored = scoreProfile(stdCells, "standard");
     let chosen = stdScored.qualified ? stdScored : null;
+    let cotScoredQualified = null;
     if (evaluateCotProfile) {
       const cotCells = getCotModelCells(model, cellMode);
       if (cotCells) {
         const cotScored = scoreProfile(cotCells, "cot_low");
         if (cotScored.qualified) {
+          cotScoredQualified = cotScored;
           if (!chosen) {
             chosen = cotScored;
           } else {
@@ -5239,6 +5440,17 @@ async function verifyEndpoint(options) {
           }
         }
       }
+    }
+    if (hasHiddenThinkingSignal && stdScored.qualified && cotScoredQualified && chosen) {
+      const stdSharedNs = stdScored.agg.sharedCells.map((ck) => stdScored.refCells[ck]?.n_valid).filter((v) => v != null);
+      const cotSharedNs = cotScoredQualified.agg.sharedCells.map((ck) => cotScoredQualified.refCells[ck]?.n_valid).filter((v) => v != null);
+      dualProfileSnapshots.set(model.id, {
+        stdMetrics: stdScored.agg.metrics,
+        cotMetrics: cotScoredQualified.agg.metrics,
+        chosenProfile: chosen.profile,
+        stdRefMedN: median(stdSharedNs),
+        cotRefMedN: median(cotSharedNs)
+      });
     }
     if (claimedRef && model.id === claimedRef.id) {
       claimedRefCoverage = chosen ? { sharedCells: chosen.sharedCount, jointQualifiedCells: chosen.jointQ } : { sharedCells: stdScored.sharedCount, jointQualifiedCells: stdScored.jointQ };
@@ -5306,6 +5518,7 @@ async function verifyEndpoint(options) {
   let insufficientReference = false;
   let sameFamilyDowngrade = false;
   let sameModelVariant = false;
+  let tentativeMatch = false;
   let recommendStage2 = false;
   let attributionConfirmed = false;
   let matchScore = 0;
@@ -5329,6 +5542,7 @@ async function verifyEndpoint(options) {
     mode: nextStage2Preset === "stage2_confirm" ? "independent" : "append",
     calls: getPresetScheduleSpec(nextStage2Preset).expectedCalls
   };
+  let effectiveStage2Plan = nextStage2Plan;
   const syncEffectiveThreshold = (eff, prot = effectiveProtocol) => {
     effectiveProtocol = prot;
     effectiveMetric = eff.metric;
@@ -5358,6 +5572,7 @@ async function verifyEndpoint(options) {
   );
   const claimedDisplay = claimedRef ? formatModelDisplayLabel(claimedRef.id, claimedRef.agentEnrollment) : formatModelDisplayLabel(options.claimedModel);
   const topDisplay = topCandidate ? formatModelDisplayLabel(topCandidate.modelId, topCandidate.agentEnrollment) : null;
+  let sameBaseAgentMatch = null;
   if (!claimedRef || !claimedCandidate) {
     const missingStealthBaseline = Boolean(claimedRef) && !claimedCandidate && isImplicit && (!claimedRef?.implicitCells || Object.keys(claimedRef.implicitCells).length < 2);
     const unlistedGptVariant = !claimedRef && topCandidate !== null && isGptProVariantPair({ id: options.claimedModel }, topCandidate);
@@ -5461,7 +5676,6 @@ async function verifyEndpoint(options) {
     const topIsClaimedOrTwin = topCandidate !== null && (topCandidate.modelId === claimedCandidate.modelId || topIsSameBaseAgentCluster);
     const hasBetterOther = topCandidate !== null && topCandidate.modelId !== claimedCandidate.modelId && !topIsSameBaseAgentCluster && !claimedRef.isCustom && attrTop < attrClaimed - 0.25 && topCandidate.metrics.energy_reg < claimedCandidate.metrics.energy_reg && topCandidate.metrics.hybrid < claimedCandidate.metrics.hybrid;
     const topIsGptProVariant = topCandidate !== null && isGptProVariantPair(claimedRef, topCandidate);
-    let sameBaseAgentMatch = null;
     if (options.scoringMode === "subagent_self_audit" && !claimedRef.agentEnrollment && topIsSameBaseAgentCluster && topCandidate) {
       const topAgentCells = modelCellsCache.get(topCandidate.modelId);
       const topAgentSharedNs = [];
@@ -5478,13 +5692,15 @@ async function verifyEndpoint(options) {
         sameBaseAgentMatch = {
           dist: effTopAgent.dist,
           tau: effTopAgent.tau,
+          tauHybrid: topAgentThresh.tauHybrid,
           protocol: topAgentThresh.protocol,
           metric: effTopAgent.metric
         };
       }
     }
     const isSubagentCrossWrapperAligned = options.scoringMode === "subagent_self_audit" && !claimedRef.agentEnrollment && (topIsClaimedOrTwin && claimedCandidate.metrics.hybrid_reg <= claimedThresh.tauHybridReg * 1.15 && claimedCandidate.metrics.robust_manifold <= claimedThresh.tauManifold * 1.15 && dClaimed <= tau * 2 || lowNeighbors && claimedCandidate.metrics.hybrid_reg <= claimedThresh.tauHybridReg && claimedCandidate.metrics.robust_manifold <= claimedThresh.tauManifold && claimedCandidate.metrics.hex_jsd <= 0.55 && dClaimed <= tau * 1.5);
-    if (dClaimed <= tau && !hasBetterOther || sameBaseAgentMatch !== null) {
+    const isSparseStealthMatchBlocked = isImplicit && thresh.stageUsed !== "stage2" && sameBaseAgentMatch === null && claimedRefMedianN !== null && claimedRefMedianN <= 2;
+    if ((dClaimed <= tau && !hasBetterOther || sameBaseAgentMatch !== null) && !isSparseStealthMatchBlocked) {
       verdict = "match";
       attributionConfirmed = true;
       const matchDist = sameBaseAgentMatch ? sameBaseAgentMatch.dist : dClaimed;
@@ -5505,6 +5721,26 @@ async function verifyEndpoint(options) {
         matchTau,
         matchedCandidate.metrics.hex_jsd
       ) : dict.verdictSummaries.match(claimedDisplay, matchDist, matchTau, permutationPValue);
+    } else if (dClaimed <= tau && !hasBetterOther && isSparseStealthMatchBlocked) {
+      verdict = "suspicious";
+      tentativeMatch = true;
+      attributionConfirmed = false;
+      recommendStage2 = true;
+      if (!options.recommendedStage2Override && Object.keys(claimedRef.cells ?? {}).length >= 5) {
+        effectiveStage2Plan = {
+          preset: "standard",
+          mode: "append",
+          calls: getPresetScheduleSpec("standard").expectedCalls
+        };
+      }
+      headline = dict.verdictHeadlines.stealthTentativeMatch(claimedDisplay);
+      summary = dict.verdictSummaries.stealthTentativeMatch(
+        claimedDisplay,
+        dClaimed,
+        tau,
+        claimedRefMedianN,
+        effectiveStage2Plan
+      );
     } else if (dClaimed <= suspiciousCeiling || dClaimed <= tau && hasBetterOther) {
       verdict = "suspicious";
       recommendStage2 = thresh.stageUsed === "stage1";
@@ -5707,10 +5943,37 @@ async function verifyEndpoint(options) {
         summary = dict.verdictSummaries.mismatchNoMatch(claimedDisplay, dClaimed, tau);
       }
     }
-    if (isImplicit && verdict !== "match" && claimedRefMedianN !== null && claimedRefMedianN <= 3) {
+    if (isImplicit && verdict !== "match" && !tentativeMatch && claimedRefMedianN !== null && claimedRefMedianN <= 3) {
       summary += dict.verdictSummaries.stealthSmallBaselineHint(claimedDisplay, claimedRefMedianN);
     } else if (!isImplicit && !usedSmallBaselineRescue && verdict !== "match" && claimedRefMedianN !== null && claimedRefMedianN <= 3 && topCandidate?.modelId === claimedCandidate.modelId) {
       summary += dict.verdictSummaries.standardSmallBaselineHint(claimedDisplay, claimedRefMedianN);
+    }
+  }
+  const hiddenOverheadAnomaly = anomalies.find((a) => a.code === "hidden_token_overhead");
+  if (hiddenOverheadAnomaly && !insufficientData && !insufficientReference) {
+    const dualTargetId = claimedCandidate?.modelId ?? topCandidate?.modelId ?? null;
+    const dualLabel = claimedCandidate ? claimedDisplay : topDisplay;
+    if (dualTargetId && dualLabel) {
+      const snap = dualProfileSnapshots.get(dualTargetId);
+      let dualHint;
+      if (snap) {
+        const stdT = snap.stdRefMedN !== null ? selectThreshold(thresholds, queryCells, canUseUStat, options.stage, snap.stdRefMedN) : thresh;
+        const cotT = snap.cotRefMedN !== null ? selectThreshold(thresholds, queryCells, canUseUStat, options.stage, snap.cotRefMedN) : thresh;
+        const effStd = candidateEffectiveMetric(snap.stdMetrics, stdT);
+        const effCot = candidateEffectiveMetric(snap.cotMetrics, cotT);
+        dualHint = dict.verdictSummaries.dualBaselineHiddenCotHint(
+          dualLabel,
+          effStd.dist,
+          distanceToMatchScore(effStd.dist, effStd.tau),
+          effCot.dist,
+          distanceToMatchScore(effCot.dist, effCot.tau),
+          snap.chosenProfile
+        );
+      } else {
+        dualHint = dict.verdictSummaries.dualBaselineHiddenCotNoRefHint(dualLabel);
+      }
+      summary += dualHint;
+      hiddenOverheadAnomaly.detail += dualHint;
     }
   }
   const scoringMode = options.scoringMode ?? "endpoint";
@@ -5721,13 +5984,13 @@ async function verifyEndpoint(options) {
     let primaryColorScore = null;
     let hybridColorScore = null;
     if (claimedRef && claimedCandidate) {
-      const useMatchedTopAgent = options.scoringMode === "subagent_self_audit" && !claimedRef.agentEnrollment && verdict === "match" && topCandidate !== null && isSameBaseModelPair(claimedRef, topCandidate);
+      const useMatchedTopAgent = sameBaseAgentMatch !== null && topCandidate !== null;
       const scoreTarget = useMatchedTopAgent && topCandidate ? topCandidate : claimedCandidate;
       const resolvedClaimed = useMatchedTopAgent ? { metric: effectiveMetric, dist: scoreTarget.metrics[effectiveMetric] ?? scoreTarget.metrics.energy_reg, tau: effectiveTauMid } : effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, claimedThresh);
       primaryColorScore = distanceToCompositeColorScore(resolvedClaimed.dist, resolvedClaimed.tau);
       hybridColorScore = distanceToCompositeColorScore(
         scoreTarget.metrics.hybrid,
-        claimedThresh.tauHybrid
+        useMatchedTopAgent && sameBaseAgentMatch ? sameBaseAgentMatch.tauHybrid : claimedThresh.tauHybrid
       );
       baseColorScore = Math.round(0.7 * primaryColorScore + 0.3 * hybridColorScore);
       if (verdict === "match") {
@@ -5784,7 +6047,8 @@ async function verifyEndpoint(options) {
     });
     matchScore = scoreBreakdown.finalScore;
     if (verdict === "match" && claimedRef && claimedCandidate) {
-      const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.55;
+      const matchedCandidate = sameBaseAgentMatch !== null && topCandidate ? topCandidate : claimedCandidate;
+      const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
       headline = hasSurfaceDrift ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedDisplay, matchScore) : dict.verdictHeadlines.match(claimedDisplay, matchScore);
     }
   }
@@ -5813,11 +6077,12 @@ async function verifyEndpoint(options) {
     topCandidates,
     insufficientData,
     ...insufficientReference ? { insufficientReference: true } : {},
+    ...tentativeMatch ? { tentativeMatch: true } : {},
     sameFamilySubstitution: sameFamilyDowngrade,
     sameFamilyDowngrade,
     sameModelVariant,
     recommendStage2,
-    ...recommendStage2 ? { recommendedStage2: nextStage2Plan } : {},
+    ...recommendStage2 ? { recommendedStage2: effectiveStage2Plan } : {},
     ...options.stage2Mode ? { stage2Mode: options.stage2Mode } : {},
     attributionMetric: "energy_hybrid",
     attributionConfirmed,
@@ -5964,7 +6229,7 @@ async function compareEndpoints(options) {
     driftMax = effTauMid * 1.5;
   }
   const rawSimilarityScore = distanceToMatchScore(distPrimary, effTauMid);
-  const lowBudgetScreening = compareMode === "cross_provider" && nShared <= 12;
+  const lowBudgetScreening = compareMode === "cross_provider" && (nShared !== 20 || minMedianReps < 6 || qualifiedSharedCells !== 20 || !sharedKeys.every((key) => /^(?:hex_(?:random|favorite|warm|nature|ocean|calm|night)|rgb_(?:random|favorite|warm))\|(en|zh)$/.test(key)));
   const sameGatewayTauHybrid = minMedianReps >= 5 ? thresholds.cutoffs.B6v6.hybrid.tau_mid : thresholds.cutoffs.B3v3.hybrid.tau_mid;
   const sameGatewayHybridCap = sameGatewayTauHybrid * 1.3;
   let verdict;
@@ -7811,17 +8076,23 @@ async function analyzeAuditForensics(options) {
   for (const ep of options.endpoints) {
     const refModel = resolveReferenceModel(library, ep.claimedModel);
     resolvedRefs.set(ep.label, refModel);
-    const verdict = await verifyEndpoint({
+    const epSigCheck = scoringMode === "endpoint" ? options.sigChecks?.[ep.label] ?? null : null;
+    const canReuseExisting = Boolean(
+      sourceMode === "live_probe" && ep.existingReport && ep.existingReport.locale === locale && ep.existingReport.queryStats.totalResponses === ep.samples.length && (ep.plannedCalls == null || ep.existingReport.queryStats.plannedCalls === ep.plannedCalls) && (ep.failedCalls == null || ep.existingReport.queryStats.failedCalls === ep.failedCalls) && Boolean(ep.existingReport.scoreBreakdown?.channelSignalsExcluded) === (scoringMode === "subagent_self_audit")
+    );
+    const verdict = canReuseExisting ? epSigCheck ? applySignatureCheckToReport(ep.existingReport, epSigCheck) : ep.existingReport : await verifyEndpoint({
       claimedModel: ep.claimedModel,
+      ...ep.modelBinding ? { modelBinding: ep.modelBinding } : {},
       samples: ep.samples,
       plannedCalls: ep.plannedCalls,
       failedCalls: ep.failedCalls,
+      ...ep.stage ? { stage: ep.stage } : {},
+      ...ep.stage2Mode ? { stage2Mode: ep.stage2Mode } : {},
       locale,
       library,
       thresholds,
-      permutations: 200,
       scoringMode,
-      signatureCheck: scoringMode === "endpoint" ? options.sigChecks?.[ep.label] ?? null : null
+      signatureCheck: epSigCheck
     });
     const pureColor = rankPureColorAgainstLibrary(ep, library, refModel);
     const leakedFindings = scanLeakedTagsAndRawAnomalies(ep);
@@ -8014,9 +8285,9 @@ function explainComparePlain(report, locale = "zh-CN") {
   }
   const modeLabel = report.compareMode === "cross_provider" ? isZh ? "\u8DE8\u4F9B\u5E94\u5546\u5BF9\u7167\u6A21\u5F0F\uFF08S2 \u6DF7\u5408\u8DDD\u79BB\u6821\u51C6\uFF09" : "Cross-provider mode (S2 hybrid calibration)" : isZh ? "\u540C\u7F51\u5173\u590D\u67E5\u6A21\u5F0F" : "Same-gateway mode";
   const pNote = typeof report.permutationPValue === "number" ? isZh ? `\uFF0C\u7F6E\u6362\u68C0\u9A8C p = ${report.permutationPValue.toFixed(3)}${report.permutationPValue >= 0.05 ? "\uFF08\u7EDF\u8BA1\u5B66\u4E0A\u770B\u4E0D\u51FA\u663E\u8457\u5DEE\u522B\uFF09" : "\uFF08\u7EDF\u8BA1\u5B66\u4E0A\u5B58\u5728\u663E\u8457\u5DEE\u5F02\uFF09"}` : `, permutation p = ${report.permutationPValue.toFixed(3)}` : "";
-  const lowBudgetNote = report.lowBudgetScreening ? isZh ? " **\u6CE8\u610F**\uFF1A\u672C\u6B21\u8DE8\u4F9B\u5E94\u5546\u5BF9\u7167\u4EC5\u8986\u76D6\u4E0D\u8D85\u8FC7 12 \u7EC4\u5171\u540C\u9898\u76EE\uFF08\u4F4E\u9884\u7B97\u521D\u7B5B\uFF09\uFF0C\u8BEF\u5224\u98CE\u9669\u8F83\u9AD8\uFF0C\u5EFA\u8BAE\u5347\u7EA7\u81F3\u6807\u51C6\uFF0860 \u6B21/\u4FA7\u8D77\uFF09\u6216\u6DF1\u5EA6\u6A21\u5F0F\u590D\u6838\u540E\u518D\u4E0B\u660E\u786E\u7ED3\u8BBA\u3002" : " **Note**: Low-budget cross-provider screening (<=12 shared prompts) has higher error rates; re-run Standard (60+/side) or Deep (120/side) before concluding." : "";
+  const lowBudgetNote = report.lowBudgetScreening ? isZh ? " \u672C\u6B21\u8DE8\u4F9B\u5E94\u5546\u5BF9\u7167\u4EC5\u4F9B\u521D\u7B5B\uFF0C\u8BF7\u7528\u6DF1\u5EA6\u6A21\u5F0F\u590D\u6838\uFF08\u4E2D\u82F1 20 \u7EC4\uFF0C\u6BCF\u4FA7\u6BCF\u7EC4 6 \u6B21\uFF09\u3002" : " Cross-provider screening only. Recheck with Deep (20 English and Chinese groups \xD7 6 per side)." : "";
   if (report.verdict === "same_model") {
-    return (isZh ? `**${report.lowBudgetScreening ? "\u521D\u7B5B\u63A5\u8FD1\u540C\u4E00\u5E95\u5C42\u6A21\u578B" : "\u5224\u5B9A\u4E3A\u540C\u4E00\u5E95\u5C42\u6A21\u578B"}**\uFF08${modeLabel}\uFF0C\u76F8\u4F3C\u5EA6 ${report.similarityScore}/100${pNote}\uFF09\u3002` : `**${report.lowBudgetScreening ? "Preliminary same-model match" : "Same underlying model"}** (${modeLabel}, similarity ${report.similarityScore}/100${pNote}).`) + lowBudgetNote;
+    return (isZh ? `**${report.lowBudgetScreening ? "\u521D\u7B5B\u884C\u4E3A\u63A5\u8FD1" : "\u5224\u5B9A\u4E3A\u540C\u4E00\u5E95\u5C42\u6A21\u578B"}**\uFF08${modeLabel}\uFF0C\u76F8\u4F3C\u5EA6 ${report.similarityScore}/100${pNote}\uFF09\u3002` : `**${report.lowBudgetScreening ? "Preliminary behavioral agreement" : "Same underlying model"}** (${modeLabel}, similarity ${report.similarityScore}/100${pNote}).`) + lowBudgetNote;
   }
   if (report.verdict === "drifted") {
     return (isZh ? `**\u9AD8\u5EA6\u76F8\u8FD1\u4F46\u5B58\u5728\u8F7B\u5FAE\u6F02\u79FB**\uFF08${modeLabel}\uFF0C\u76F8\u4F3C\u5EA6 ${report.similarityScore}/100${pNote}\uFF09\uFF0C\u53EF\u80FD\u662F\u540C\u6A21\u578B\u7684\u4E0D\u540C\u7EBF\u8DEF/\u601D\u8003\u914D\u7F6E/\u91CF\u5316\u7248\u672C\u3002` : `**Closely related with mild drift** (${modeLabel}, similarity ${report.similarityScore}/100${pNote}).`) + lowBudgetNote;
@@ -8376,12 +8647,17 @@ async function generateSubagentAuditPlan(options = {}) {
     parity: j.parity,
     systemPrompt: j.systemPrompt,
     userPrompt: j.userPrompt,
-    subagentPrompt: buildBlindSubagentPrompt(j.systemPrompt, j.userPrompt, spec.suite, j.lang)
+    subagentPrompt: buildBlindSubagentPrompt(
+      j.systemPrompt,
+      j.userPrompt,
+      j.condition === "implicit_ui" || j.taskId.startsWith("imp_") ? "implicit_css" : "standard",
+      j.lang
+    )
   }));
-  const modeDescZh = spec.suite === "implicit_css" ? "\u9690\u5F0F\u524D\u7AEF CSS \u914D\u8272\u6A21\u5F0F\uFF08\u6297\u7F16\u7801\u52A9\u624B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5E72\u6270\uFF0C\u8986\u76D6 213/224 \u4E3B\u6D41\u6A21\u578B\uFF09" : "\u6807\u51C6\u8272\u5F69\u6307\u7EB9\u6A21\u5F0F\uFF08\u8986\u76D6\u5168\u5E93 224 \u4E2A\u6A21\u578B\uFF09";
-  const modeDescEn = spec.suite === "implicit_css" ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 213/224 models)" : "Standard color fingerprint mode (covers all 224 models in library)";
-  const outputNoteZh = spec.suite === "implicit_css" ? "\u90E8\u5206\u7F16\u7801\u52A9\u624B\u5B50\u4EE3\u7406\u5728\u8F93\u51FA CSS \u4EE3\u7801\u65F6\u53EF\u80FD\u9644\u5E26\u7B80\u77ED\u8BF4\u660E\u6587\u5B57" : "\u6BCF\u9898\u8F93\u51FA\u6781\u77ED";
-  const outputNoteEn = spec.suite === "implicit_css" ? "coding subagents may occasionally include brief explanations alongside CSS snippets" : "each reply is tiny";
+  const modeDescZh = spec.suite === "mixed" ? "\u63A8\u8350\u8054\u5408\u6A21\u5F0F\uFF08\u9690\u5F0F 32 + \u663E\u5F0F 40\uFF0C\u517C\u987E\u9632\u8BC6\u522B\u4E0E\u9AD8\u7F6E\u4FE1\u663E\u5F0F\u6307\u7EB9\uFF09" : spec.suite === "implicit_css" ? "\u9690\u5F0F\u524D\u7AEF CSS \u914D\u8272\u6A21\u5F0F\uFF08\u6297\u7F16\u7801\u52A9\u624B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5E72\u6270\uFF0C\u8986\u76D6 213/224 \u4E3B\u6D41\u6A21\u578B\uFF09" : "\u6807\u51C6\u8272\u5F69\u6307\u7EB9\u6A21\u5F0F\uFF08\u8986\u76D6\u5168\u5E93 224 \u4E2A\u6A21\u578B\uFF09";
+  const modeDescEn = spec.suite === "mixed" ? "Recommended combined mode (32 Stealth + 40 Explicit for both anti-evasion and dense explicit confirmation)" : spec.suite === "implicit_css" ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 213/224 models)" : "Standard color fingerprint mode (covers all 224 models in library)";
+  const outputNoteZh = spec.suite === "implicit_css" || spec.suite === "mixed" ? "\u90E8\u5206\u7F16\u7801\u52A9\u624B\u5B50\u4EE3\u7406\u5728\u8F93\u51FA CSS \u4EE3\u7801\u65F6\u53EF\u80FD\u9644\u5E26\u7B80\u77ED\u8BF4\u660E\u6587\u5B57" : "\u6BCF\u9898\u8F93\u51FA\u6781\u77ED";
+  const outputNoteEn = spec.suite === "implicit_css" || spec.suite === "mixed" ? "coding subagents may occasionally include brief explanations alongside CSS snippets" : "each reply is tiny";
   return {
     schemaVersion: "1.0.0",
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -8904,6 +9180,9 @@ async function executeCheckCore(options) {
   return {
     model: options.model,
     claimedModel: effectiveClaimed,
+    modelBinding: binding,
+    stage: stage1Report || isResumeStage2 ? "stage2" : "auto",
+    stage2Mode: stage1Report || isResumeStage2 ? options.stage2Mode : void 0,
     protocolUsed: collectRes.protocolUsed,
     protocolFallbackFrom: collectRes.protocolFallbackFrom,
     samples: activeSamples,
@@ -9032,10 +9311,10 @@ async function runCli(argv) {
         signal: controller.signal
       });
       let sigCheck;
-      if (getBoolFlag(args, "with-sig") && (res.protocolUsed === "anthropic-messages" || isClaudeFamilyModel(model))) {
+      if (getBoolFlag(args, "with-sig") && res.protocolUsed === "anthropic-messages") {
         logProgress(quiet, `Running Claude 1-bit signature verification on ${model}...`);
         sigCheck = await verifyEndpointThinkingSignature(
-          { baseUrl, apiKey, model, protocol: "anthropic-messages", extraHeaders },
+          { baseUrl, apiKey, model, protocol: res.protocolUsed, extraHeaders },
           { transport: "direct", timeoutMs, signal: controller.signal }
         );
         res.report = applySignatureCheckToReport(res.report, sigCheck);
@@ -9045,6 +9324,9 @@ async function runCli(argv) {
           {
             label: model,
             claimedModel: res.claimedModel,
+            modelBinding: res.modelBinding,
+            stage: res.stage,
+            stage2Mode: res.stage2Mode,
             samples: res.samples,
             plannedCalls: res.plannedCalls,
             failedCalls: res.failedCalls,
@@ -9164,7 +9446,10 @@ async function runCli(argv) {
         let combinedSamples = res.samples;
         let combinedPlanned = res.plannedCalls;
         let combinedFailed = res.failedCalls;
-        if (includeStealth && preset !== "stealth" && preset !== "stealth_stage2") {
+        const didCombineStealth = Boolean(
+          includeStealth && preset !== "stealth" && preset !== "stealth_stage2" && preset !== "recommended" && preset !== "recommended_stage2"
+        );
+        if (didCombineStealth) {
           logProgress(quiet, `  ${m}: running Stealth implicit CSS supplement...`);
           const stealthRes = await executeCheckCore({
             baseUrl,
@@ -9188,6 +9473,14 @@ async function runCli(argv) {
           combinedPlanned += stealthRes.plannedCalls;
           combinedFailed += stealthRes.failedCalls;
         }
+        if (withSig && res.protocolUsed === "anthropic-messages") {
+          logProgress(quiet, `  ${m}: running Claude 1-bit thinking signature check...`);
+          sigChecks[m] = await verifyEndpointThinkingSignature(
+            { baseUrl, apiKey, model: m, protocol: res.protocolUsed, extraHeaders },
+            { transport: "direct", timeoutMs, signal: controller.signal }
+          );
+          res.report = applySignatureCheckToReport(res.report, sigChecks[m]);
+        }
         protocolNotes[m] = {
           used: res.protocolUsed,
           fallbackFrom: res.protocolFallbackFrom
@@ -9195,19 +9488,14 @@ async function runCli(argv) {
         endpointSets.push({
           label: m,
           claimedModel: res.claimedModel,
+          modelBinding: res.modelBinding,
+          stage: res.stage,
+          stage2Mode: res.stage2Mode,
           samples: combinedSamples,
           plannedCalls: combinedPlanned,
           failedCalls: combinedFailed,
-          existingReport: res.report
+          existingReport: didCombineStealth ? void 0 : res.report
         });
-        if (withSig && (res.protocolUsed === "anthropic-messages" || isClaudeFamilyModel(m))) {
-          logProgress(quiet, `  ${m}: running Claude 1-bit thinking signature check...`);
-          sigChecks[m] = await verifyEndpointThinkingSignature(
-            { baseUrl, apiKey, model: m, protocol: "anthropic-messages", extraHeaders },
-            { transport: "direct", timeoutMs, signal: controller.signal }
-          );
-          res.report = applySignatureCheckToReport(res.report, sigChecks[m]);
-        }
         endpointsArchive.push({
           requestModelId: m,
           claimedModel: res.claimedModel,
@@ -9237,7 +9525,7 @@ async function runCli(argv) {
       const crossSigChecks = [];
       if (withSig) {
         for (const pair of forensics.pairwiseMatrix) {
-          if (pair.suspectedSharedBackend && isClaudeFamilyModel(pair.modelA) && isClaudeFamilyModel(pair.modelB)) {
+          if (pair.suspectedSharedBackend && isClaudeFamilyModel(pair.modelA) && isClaudeFamilyModel(pair.modelB) && protocolNotes[pair.modelA]?.used === "anthropic-messages" && protocolNotes[pair.modelB]?.used === "anthropic-messages") {
             logProgress(
               quiet,
               `Cross-verifying Claude thinking signature between suspected duplicate pair ${pair.modelA} -> ${pair.modelB}...`
@@ -9378,8 +9666,8 @@ async function runCli(argv) {
       if (getBoolFlag(args, "with-cross-sig")) {
         logProgress(quiet, `Running Claude cross-endpoint signature verification...`);
         crossSig = await crossVerifyThinkingSignature(
-          { baseUrl: baseUrlA, apiKey: apiKeyA, model: modelA, protocol: "anthropic-messages", extraHeaders: headersA },
-          { baseUrl: baseUrlB, apiKey: apiKeyB, model: modelB, protocol: "anthropic-messages", extraHeaders: headersB },
+          { baseUrl: baseUrlA, apiKey: apiKeyA, model: modelA, protocol: resA.protocolUsed, extraHeaders: headersA },
+          { baseUrl: baseUrlB, apiKey: apiKeyB, model: modelB, protocol: resB.protocolUsed, extraHeaders: headersB },
           { transport: "direct", timeoutMs, signal: controller.signal }
         );
       }

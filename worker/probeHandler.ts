@@ -1,4 +1,21 @@
-import { redactSecrets, redactUrlCredentials, sanitizeRemoteText } from "../src/core/collector.js";
+import {
+  redactSecrets,
+  redactUrlCredentials,
+  sanitizeRemoteText,
+} from "../src/core/collector.js";
+import {
+  PUBLIC_FALLBACK_CONFIRMATION_PACK,
+  parseConfirmationPackJson,
+  renderConfirmationProbe,
+  type ConfirmationPack,
+} from "../src/core/confirmationPack.js";
+import type {
+  NormalizedProtocol,
+  ProbeFormat,
+  ProbeLang,
+  ProbeMessage,
+  ReasoningMode,
+} from "../src/core/types.js";
 import {
   isForbiddenCustomHeaderName,
   isSensitiveHeaderName,
@@ -10,6 +27,7 @@ import {
 } from "../src/core/customHeaders.js";
 import {
   executeSocketHttpRequest,
+  isRawIpHostname,
   needsSocketHttpTransport,
   type TcpSocketConnectFn,
 } from "./socketHttp.js";
@@ -22,11 +40,58 @@ export interface AssetsBinding {
   fetch(request: Request | string): Promise<Response>;
 }
 
+export interface KvNamespaceBinding {
+  get(key: string): Promise<string | null>;
+}
+
 export interface WorkerEnv {
   ASSETS?: AssetsBinding;
   PROBE_RATE_LIMITER?: RateLimiterBinding;
   /** Optional comma-separated list of extra trusted origins (e.g. custom preview domains). */
   ALLOWED_ORIGINS?: string;
+  /**
+   * Recommended production storage for the private 240-variant confirmation pack (up to 25 MiB,
+   * supports live epoch rotation without Worker redeployment).
+   */
+  CONFIRMATION_PACK_KV?: KvNamespaceBinding;
+  /** KV key name for CONFIRMATION_PACK_KV (defaults to "confirm-pack-v2"). */
+  CONFIRMATION_PACK_KEY?: string;
+  /**
+   * Private confirmation pack JSON or `"gz:<base64>"` gzipped JSON via Worker Secret.
+   * For packs >5 KB (Cloudflare per-secret limit), either use `CONFIRMATION_PACK_KV` or split
+   * `"gz:<base64>"` across `CONFIRMATION_PACK_JSON_1`..`CONFIRMATION_PACK_JSON_16`.
+   */
+  CONFIRMATION_PACK_JSON?: string;
+  CONFIRMATION_PACK_JSON_1?: string;
+  CONFIRMATION_PACK_JSON_2?: string;
+  CONFIRMATION_PACK_JSON_3?: string;
+  CONFIRMATION_PACK_JSON_4?: string;
+  CONFIRMATION_PACK_JSON_5?: string;
+  CONFIRMATION_PACK_JSON_6?: string;
+  CONFIRMATION_PACK_JSON_7?: string;
+  CONFIRMATION_PACK_JSON_8?: string;
+  [key: `CONFIRMATION_PACK_JSON_${number}`]: string | undefined;
+}
+
+export interface ConfirmProbeRelayRequestPayload {
+  url: string;
+  headers?: Record<string, string>;
+  protocol: NormalizedProtocol;
+  model: string;
+  taskId: string;
+  lang: ProbeLang;
+  format: ProbeFormat;
+  rep: number;
+  sessionSalt: string;
+  maxTokens?: number;
+  temperature?: number;
+  reasoningMode?: ReasoningMode;
+  omitTemperature?: boolean;
+  omitReasoning?: boolean;
+  useMaxCompletionTokens?: boolean;
+  useAdaptiveThinking?: boolean;
+  foldSystemIntoUser?: boolean;
+  extraBody?: Record<string, unknown>;
 }
 
 export interface ProbeRelayRequestPayload {
@@ -52,6 +117,18 @@ const MAX_UPSTREAM_RESPONSE_BYTES = 512 * 1024; // 512 KiB
 const UPSTREAM_TIMEOUT_MS = 45_000;
 const MODELS_UPSTREAM_TIMEOUT_MS = 15_000;
 const MAX_REDIRECT_HOPS = 3;
+
+const LLM_PROBE_BODY_KEYS = [
+  "model",
+  "messages",
+  "input",
+  "prompt",
+  "contents",
+  "system",
+  "max_tokens",
+  "max_output_tokens",
+  "max_completion_tokens",
+] as const;
 
 const FALLBACK_WINDOW_MS = 60_000;
 const FALLBACK_MAX_PROBES_PER_WINDOW = 240;
@@ -501,17 +578,125 @@ async function readRelayJsonObject(
   }
 }
 
+const OPENAI_SDK_USER_AGENTS: readonly string[] = [
+  "OpenAI/JS 4.86.0",
+  "OpenAI/Python 1.68.2",
+  "OpenAI/JS 4.91.1",
+  "OpenAI/Python 1.75.0",
+];
+
+const ANTHROPIC_SDK_USER_AGENTS: readonly string[] = [
+  "Anthropic/JS 0.52.0",
+  "Anthropic/Python 0.52.2",
+  "Anthropic/JS 0.39.0",
+  "Anthropic/Python 0.49.0",
+];
+
+const GENERIC_SDK_USER_AGENTS: readonly string[] = [
+  "OpenAI/JS 4.86.0",
+  "python-httpx/0.28.1",
+  "OpenAI/Python 1.68.2",
+  "undici",
+];
+
+function hashUaSeed(input: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function inferSdkFamily(params: {
+  protocol?: NormalizedProtocol;
+  rawTargetUrl?: string;
+  rawHeaders?: unknown;
+}): "anthropic" | "openai" | "generic" {
+  if (params.protocol === "anthropic-messages" || params.protocol === "cloudflare-gateway") {
+    return "anthropic";
+  }
+  if (params.protocol === "openai-chat" || params.protocol === "openai-responses") {
+    return "openai";
+  }
+  if (params.protocol === "cloudflare") {
+    return "generic";
+  }
+
+  if (params.rawHeaders && typeof params.rawHeaders === "object" && !Array.isArray(params.rawHeaders)) {
+    for (const k of Object.keys(params.rawHeaders as Record<string, unknown>)) {
+      const lower = k.trim().toLowerCase();
+      if (lower === "anthropic-version" || lower === "anthropic-beta" || lower === "x-api-key") {
+        return "anthropic";
+      }
+    }
+  }
+
+  const lowerUrl = (params.rawTargetUrl ?? "").toLowerCase();
+  if (lowerUrl.includes("/messages") || lowerUrl.includes("anthropic.com")) {
+    return "anthropic";
+  }
+  if (lowerUrl.includes("api.cloudflare.com/client/v4/accounts/")) {
+    return "generic";
+  }
+  return "openai";
+}
+
+/**
+ * Pick a mainstream official SDK User-Agent matching the target protocol.
+ * Deterministic per `(clientIp, targetHost, family, hourBucket)` so `/api/models`, `/api/probe`,
+ * and `/api/confirm-probe` within one audit session present one consistent SDK identity while
+ * rotating naturally across users and hours. Never emits any HuePrint/ModelPrism branding.
+ */
+export function selectDefaultSdkUserAgent(params: {
+  protocol?: NormalizedProtocol;
+  rawTargetUrl?: string;
+  rawHeaders?: unknown;
+  clientIp?: string;
+  nowMs?: number;
+}): string {
+  const family = inferSdkFamily(params);
+  let targetHost = "";
+  if (params.rawTargetUrl) {
+    try {
+      targetHost = new URL(params.rawTargetUrl).host.toLowerCase();
+    } catch {
+      targetHost = params.rawTargetUrl.slice(0, 64).toLowerCase();
+    }
+  }
+  const hourBucket = Math.floor((params.nowMs ?? Date.now()) / 3_600_000);
+  const seed = hashUaSeed(`${params.clientIp ?? "anon"}|${targetHost}|${family}|${hourBucket}`);
+  const pool =
+    family === "anthropic"
+      ? ANTHROPIC_SDK_USER_AGENTS
+      : family === "openai"
+        ? OPENAI_SDK_USER_AGENTS
+        : GENERIC_SDK_USER_AGENTS;
+  return pool[seed % pool.length];
+}
+
 function collectForwardHeaders(
   rawHeaders: unknown,
-  includeJsonContentType: boolean
+  includeJsonContentType: boolean,
+  uaContext?: {
+    protocol?: NormalizedProtocol;
+    rawTargetUrl?: string;
+    clientIp?: string;
+  }
 ):
   | { ok: true; headers: Record<string, string>; secrets: string[] }
   | { ok: false; response: Response } {
   const secrets: string[] = [];
+  const defaultUa = selectDefaultSdkUserAgent({
+    protocol: uaContext?.protocol,
+    rawTargetUrl: uaContext?.rawTargetUrl,
+    rawHeaders,
+    clientIp: uaContext?.clientIp,
+  });
   const forwardHeaders: Record<string, string> = {
     ...(includeJsonContentType ? { "Content-Type": "application/json" } : {}),
     Accept: "application/json",
-    "User-Agent": "HuePrint-WebRelay/1.0",
+    "User-Agent": defaultUa,
   };
 
   if (rawHeaders && typeof rawHeaders === "object" && !Array.isArray(rawHeaders)) {
@@ -616,12 +801,15 @@ async function executeGuardedRelayFetch(params: {
             signal: abortController.signal,
           });
         } catch (sockErr) {
-          // If the runtime disallows raw sockets on standard ports (80/443), fall back to fetch()
+          // If the runtime disallows raw sockets on standard ports (80/443) for hostnames, fall back to fetch().
+          // Never fall back to fetch() for bare IP hostnames (Cloudflare Workers fetch rejects raw IPs with
+          // Error 1003, which would mask the underlying TCP/TLS error).
           const isStdPort =
             !currentUrl.port ||
             (currentUrl.protocol === "http:" && currentUrl.port === "80") ||
             (currentUrl.protocol === "https:" && currentUrl.port === "443");
           if (
+            !isRawIpHostname(currentUrl.hostname) &&
             isStdPort &&
             !(sockErr instanceof RangeError) &&
             !(sockErr instanceof Error && sockErr.name === "AbortError")
@@ -749,8 +937,178 @@ async function executeGuardedRelayFetch(params: {
   }
 }
 
+const FORBIDDEN_CONFIRM_BODY_KEYS = new Set(["__proto__", "constructor", "prototype", "messages", "system", "input", "prompt"]);
+
+function buildBlindConfirmationLlmBody(params: {
+  protocol: NormalizedProtocol;
+  model: string;
+  url: string;
+  systemPrompt: string;
+  userPrompt: string;
+  historyMessages?: ProbeMessage[];
+  maxTokens: number;
+  temperature: number;
+  reasoningMode: ReasoningMode;
+  omitTemperature: boolean;
+  omitReasoning: boolean;
+  useMaxCompletionTokens: boolean;
+  useAdaptiveThinking: boolean;
+  foldSystemIntoUser?: boolean;
+  extraBody?: Record<string, unknown>;
+}): Record<string, unknown> {
+  const cleanSys = params.systemPrompt.trim();
+  const foldSystem = Boolean(params.foldSystemIntoUser);
+  const effectiveUser = foldSystem && cleanSys ? `${cleanSys}\n\n${params.userPrompt}` : params.userPrompt;
+  const turns: ProbeMessage[] = [
+    ...(params.historyMessages && params.historyMessages.length > 0 ? params.historyMessages : []),
+    { role: "user", content: effectiveUser },
+  ];
+
+  let body: Record<string, unknown>;
+  if (params.protocol === "cloudflare-gateway" || params.protocol === "anthropic-messages") {
+    body = {
+      model: params.model,
+      messages: turns,
+      max_tokens: params.maxTokens,
+    };
+    if (!foldSystem && cleanSys) body.system = cleanSys;
+    if (!params.omitTemperature) body.temperature = params.temperature;
+    if (
+      params.protocol === "anthropic-messages" &&
+      (params.reasoningMode === "low" ||
+        params.reasoningMode === "medium" ||
+        params.reasoningMode === "high")
+    ) {
+      if (params.useAdaptiveThinking) {
+        body.thinking = { type: "adaptive" };
+        body.output_config = { effort: params.reasoningMode };
+        body.temperature = 1.0;
+      } else {
+        const budgetMap = { low: 1024, medium: 2048, high: 4096 };
+        const budget = budgetMap[params.reasoningMode];
+        body.thinking = { type: "enabled", budget_tokens: budget };
+        body.temperature = 1.0;
+        if (params.maxTokens <= budget) body.max_tokens = budget + 64;
+      }
+    }
+  } else if (params.protocol === "openai-responses") {
+    body = {
+      model: params.model,
+      input: turns.length > 1 ? turns : effectiveUser,
+      max_output_tokens: params.maxTokens,
+    };
+    if (!foldSystem && cleanSys) body.instructions = cleanSys;
+    if (!params.omitTemperature) body.temperature = params.temperature;
+    if (
+      params.reasoningMode === "low" ||
+      params.reasoningMode === "medium" ||
+      params.reasoningMode === "high"
+    ) {
+      body.reasoning = { effort: params.reasoningMode };
+    }
+  } else {
+    body = {
+      messages: !foldSystem && cleanSys ? [{ role: "system", content: cleanSys }, ...turns] : turns,
+    };
+    if (params.protocol === "openai-chat") {
+      body.model = params.model;
+      if (params.useMaxCompletionTokens) body.max_completion_tokens = params.maxTokens;
+      else body.max_tokens = params.maxTokens;
+    } else {
+      body.max_tokens = params.maxTokens;
+    }
+    if (!params.omitTemperature) body.temperature = params.temperature;
+    if (
+      params.reasoningMode === "low" ||
+      params.reasoningMode === "medium" ||
+      params.reasoningMode === "high"
+    ) {
+      body.reasoning_effort = params.reasoningMode;
+    } else if (!params.omitReasoning && params.reasoningMode === "disabled") {
+      if (params.url.toLowerCase().includes("openrouter.ai")) {
+        body.reasoning = { enabled: false };
+      }
+    }
+  }
+
+  if (params.extraBody && typeof params.extraBody === "object" && !Array.isArray(params.extraBody)) {
+    for (const [k, v] of Object.entries(params.extraBody)) {
+      if (FORBIDDEN_CONFIRM_BODY_KEYS.has(k)) continue;
+      body[k] = v;
+    }
+  }
+  return body;
+}
+
+function collectSecretPackRaw(env: WorkerEnv): string {
+  if (env.CONFIRMATION_PACK_JSON && env.CONFIRMATION_PACK_JSON.trim()) {
+    return env.CONFIRMATION_PACK_JSON.trim();
+  }
+  const chunks: string[] = [];
+  for (let i = 1; i <= 16; i++) {
+    const val = env[`CONFIRMATION_PACK_JSON_${i}`];
+    if (typeof val === "string" && val.length > 0) {
+      chunks.push(val);
+    } else if (chunks.length > 0) {
+      break;
+    }
+  }
+  return chunks.join("").trim();
+}
+
+async function decodePackPayloadText(raw: string): Promise<string> {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("gz:")) return trimmed;
+  const b64 = trimmed.slice(3).replace(/\s+/g, "");
+  const binStr = atob(b64);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+  const ds = new DecompressionStream("gzip");
+  // Start draining ds.readable concurrently BEFORE writing so payloads >64 KiB never deadlock on backpressure!
+  const textPromise = new Response(ds.readable).text();
+  const writer = ds.writable.getWriter();
+  await writer.write(bytes);
+  await writer.close();
+  return textPromise;
+}
+
+let cachedKvPack: { key: string; expiresAt: number; pack: ConfirmationPack } | null = null;
+let cachedSecretPack: { raw: string; pack: ConfirmationPack } | null = null;
+
+async function resolvePrivateConfirmationPack(
+  env: WorkerEnv
+): Promise<{ pack: ConfirmationPack; packMode: "private_secret" | "fallback_stub" }> {
+  if (env.CONFIRMATION_PACK_KV && typeof env.CONFIRMATION_PACK_KV.get === "function") {
+    const kvKey = (env.CONFIRMATION_PACK_KEY ?? "confirm-pack-v2").trim() || "confirm-pack-v2";
+    const now = Date.now();
+    if (cachedKvPack && cachedKvPack.key === kvKey && cachedKvPack.expiresAt > now) {
+      return { pack: cachedKvPack.pack, packMode: "private_secret" };
+    }
+    const rawKv = await env.CONFIRMATION_PACK_KV.get(kvKey);
+    if (rawKv && rawKv.trim()) {
+      const jsonText = await decodePackPayloadText(rawKv);
+      const parsed = parseConfirmationPackJson(jsonText);
+      cachedKvPack = { key: kvKey, expiresAt: now + 60_000, pack: parsed };
+      return { pack: parsed, packMode: "private_secret" };
+    }
+  }
+
+  const rawSecret = collectSecretPackRaw(env);
+  if (rawSecret) {
+    if (cachedSecretPack && cachedSecretPack.raw === rawSecret) {
+      return { pack: cachedSecretPack.pack, packMode: "private_secret" };
+    }
+    const jsonText = await decodePackPayloadText(rawSecret);
+    const parsed = parseConfirmationPackJson(jsonText);
+    cachedSecretPack = { raw: rawSecret, pack: parsed };
+    return { pack: parsed, packMode: "private_secret" };
+  }
+
+  return { pack: PUBLIC_FALLBACK_CONFIRMATION_PACK, packMode: "fallback_stub" };
+}
+
 /**
- * Handle `/api/health`, stateless `/api/probe`, and read-only `/models` discovery `/api/models` requests.
+ * Handle `/api/health`, stateless `/api/probe`, blind `/api/confirm-probe`, and read-only `/models` discovery `/api/models` requests.
  * Zero persistence, zero request logging, strict Fetch Metadata + Origin isolation,
  * Edge Rate Limiting, and hop-by-hop SSRF validation.
  */
@@ -784,7 +1142,10 @@ export async function handleWorkerApiRequest(
   };
 
   // Handle CORS preflight exclusively for explicitly configured ALLOWED_ORIGINS
-  if (request.method === "OPTIONS" && (pathname === "/api/probe" || pathname === "/api/models")) {
+  if (
+    request.method === "OPTIONS" &&
+    (pathname === "/api/probe" || pathname === "/api/models" || pathname === "/api/confirm-probe")
+  ) {
     if (!isTrustedExtraOrigin) {
       return jsonResponse(403, { error: "Forbidden cross-origin preflight request" });
     }
@@ -819,13 +1180,18 @@ export async function handleWorkerApiRequest(
         ok: true,
         stateless: true,
         edgeRateLimiter: Boolean(env.PROBE_RATE_LIMITER),
+        hasPrivateConfirmationPack: Boolean(
+          env.CONFIRMATION_PACK_KV ||
+            env.CONFIRMATION_PACK_JSON?.trim() ||
+            env.CONFIRMATION_PACK_JSON_1?.trim()
+        ),
         mode: "stateless-edge-relay",
-        version: "1.0.0",
+        version: "1.8.1",
       })
     );
   }
 
-  if (pathname !== "/api/probe" && pathname !== "/api/models") {
+  if (pathname !== "/api/probe" && pathname !== "/api/models" && pathname !== "/api/confirm-probe") {
     return attachCorsIfTrustedExtra(
       jsonResponse(404, { error: `Unknown API route: ${request.method} ${pathname}` })
     );
@@ -844,7 +1210,9 @@ export async function handleWorkerApiRequest(
 
   const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
   if (!contentType.startsWith("application/json")) {
-    return jsonResponse(415, { error: "Content-Type must be application/json" });
+    return attachCorsIfTrustedExtra(
+      jsonResponse(415, { error: "Content-Type must be application/json" })
+    );
   }
 
   // Rate limiting: prefer Cloudflare Workers Paid native binding, fallback to isolate window
@@ -858,17 +1226,21 @@ export async function handleWorkerApiRequest(
   if (env.PROBE_RATE_LIMITER && typeof env.PROBE_RATE_LIMITER.limit === "function") {
     const { success } = await env.PROBE_RATE_LIMITER.limit({ key: clientIp });
     if (!success) {
-      return jsonResponse(
-        429,
-        { error: "Rate limit exceeded on public Edge Relay. Please wait a minute or switch to Browser Direct mode." },
-        { "Retry-After": "60" }
+      return attachCorsIfTrustedExtra(
+        jsonResponse(
+          429,
+          { error: "Rate limit exceeded on public Edge Relay. Please wait a minute or switch to Browser Direct mode." },
+          { "Retry-After": "60" }
+        )
       );
     }
   } else if (!checkFallbackRateLimit(clientIp, options.rateLimitPerMin)) {
-    return jsonResponse(
-      429,
-      { error: "Rate limit exceeded on public Edge Relay. Please wait a minute or switch to Browser Direct mode." },
-      { "Retry-After": "60" }
+    return attachCorsIfTrustedExtra(
+      jsonResponse(
+        429,
+        { error: "Rate limit exceeded on public Edge Relay. Please wait a minute or switch to Browser Direct mode." },
+        { "Retry-After": "60" }
+      )
     );
   }
 
@@ -878,19 +1250,26 @@ export async function handleWorkerApiRequest(
       MAX_MODELS_REQUEST_BYTES,
       "Models relay request payload"
     );
-    if (!reqParsed.ok) return reqParsed.response;
+    if (!reqParsed.ok) return attachCorsIfTrustedExtra(reqParsed.response);
     const payload = reqParsed.obj as Partial<ModelsRelayRequestPayload> & { body?: unknown };
 
     if ("body" in payload && payload.body !== undefined) {
-      return jsonResponse(400, { error: "/api/models is read-only and does not accept a request body" });
+      return attachCorsIfTrustedExtra(
+        jsonResponse(400, { error: "/api/models is read-only and does not accept a request body" })
+      );
     }
     const rawTargetUrl = typeof payload.url === "string" ? payload.url.trim() : "";
     if (!rawTargetUrl) {
-      return jsonResponse(400, { error: "Missing required `url` string" });
+      return attachCorsIfTrustedExtra(
+        jsonResponse(400, { error: "Missing required `url` string" })
+      );
     }
 
-    const headerRes = collectForwardHeaders(payload.headers, false);
-    if (!headerRes.ok) return headerRes.response;
+    const headerRes = collectForwardHeaders(payload.headers, false, {
+      rawTargetUrl,
+      clientIp,
+    });
+    if (!headerRes.ok) return attachCorsIfTrustedExtra(headerRes.response);
 
     const modelsResp = await executeGuardedRelayFetch({
       rawTargetUrl,
@@ -902,6 +1281,139 @@ export async function handleWorkerApiRequest(
       validateUrl: assertModelsEndpointPath,
     });
     return attachCorsIfTrustedExtra(modelsResp);
+  }
+
+  if (pathname === "/api/confirm-probe") {
+    const reqParsed = await readRelayJsonObject(
+      request,
+      MAX_MODELS_REQUEST_BYTES,
+      "Blind confirmation probe request payload"
+    );
+    if (!reqParsed.ok) return attachCorsIfTrustedExtra(reqParsed.response);
+    const payload = reqParsed.obj as Partial<ConfirmProbeRelayRequestPayload>;
+
+    const rawTargetUrl = typeof payload.url === "string" ? payload.url.trim() : "";
+    const model = typeof payload.model === "string" ? payload.model.trim() : "";
+    const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
+    const lang = payload.lang;
+    const format = payload.format;
+    const protocol = payload.protocol;
+    const rep = typeof payload.rep === "number" && Number.isInteger(payload.rep) ? payload.rep : 0;
+    const sessionSalt = typeof payload.sessionSalt === "string" ? payload.sessionSalt.trim() : "";
+
+    if (
+      !rawTargetUrl ||
+      !model ||
+      !taskId ||
+      (lang !== "en" && lang !== "zh") ||
+      (format !== "hex" && format !== "rgb_triplet") ||
+      rep < 1 ||
+      rep > 12 ||
+      !sessionSalt ||
+      sessionSalt.length > 128 ||
+      (protocol !== "anthropic-messages" &&
+        protocol !== "openai-chat" &&
+        protocol !== "openai-responses" &&
+        protocol !== "cloudflare" &&
+        protocol !== "cloudflare-gateway")
+    ) {
+      return attachCorsIfTrustedExtra(
+        jsonResponse(400, {
+          error:
+            "Invalid /api/confirm-probe request: requires url, model, protocol, taskId, lang (en|zh), format (hex|rgb_triplet), rep (1..12), and sessionSalt",
+        })
+      );
+    }
+
+    const headerRes = collectForwardHeaders(payload.headers, true, {
+      protocol,
+      rawTargetUrl,
+      clientIp,
+    });
+    if (!headerRes.ok) return attachCorsIfTrustedExtra(headerRes.response);
+
+    let pack: ConfirmationPack = PUBLIC_FALLBACK_CONFIRMATION_PACK;
+    let packMode: "private_secret" | "fallback_stub" = "fallback_stub";
+    try {
+      const resolvedPack = await resolvePrivateConfirmationPack(env);
+      pack = resolvedPack.pack;
+      packMode = resolvedPack.packMode;
+    } catch (err) {
+      return attachCorsIfTrustedExtra(
+        jsonResponse(500, {
+          error: `Misconfigured private confirmation pack: ${err instanceof Error ? err.message : "invalid JSON"}`,
+        })
+      );
+    }
+
+    const rendered = renderConfirmationProbe({
+      pack,
+      taskId,
+      format,
+      lang,
+      rep,
+      sessionSalt,
+    });
+    if (!rendered.userPrompt) {
+      return attachCorsIfTrustedExtra(
+        jsonResponse(404, { error: `No confirmation variant available for cell ${taskId}|${lang}` })
+      );
+    }
+
+    const forwardBody = buildBlindConfirmationLlmBody({
+      protocol,
+      model,
+      url: rawTargetUrl,
+      systemPrompt: rendered.systemPrompt,
+      userPrompt: rendered.userPrompt,
+      historyMessages: rendered.historyMessages,
+      maxTokens:
+        typeof payload.maxTokens === "number" && Number.isFinite(payload.maxTokens)
+          ? Math.max(32, Math.min(4096, Math.floor(payload.maxTokens)))
+          : 1024,
+      temperature:
+        typeof payload.temperature === "number" && Number.isFinite(payload.temperature)
+          ? Math.max(0, Math.min(2, payload.temperature))
+          : 1.0,
+      reasoningMode: payload.reasoningMode ?? "disabled",
+      omitTemperature: Boolean(payload.omitTemperature),
+      omitReasoning: Boolean(payload.omitReasoning),
+      useMaxCompletionTokens: Boolean(payload.useMaxCompletionTokens),
+      useAdaptiveThinking: Boolean(payload.useAdaptiveThinking),
+      foldSystemIntoUser: Boolean(payload.foldSystemIntoUser),
+      extraBody: payload.extraBody,
+    });
+
+    const upstreamResp = await executeGuardedRelayFetch({
+      rawTargetUrl,
+      initialMethod: "POST",
+      initialBody: JSON.stringify(forwardBody),
+      forwardHeaders: headerRes.headers,
+      requestSecrets: headerRes.secrets,
+      timeoutMs: UPSTREAM_TIMEOUT_MS,
+      options,
+    });
+    if (!upstreamResp.ok) {
+      return attachCorsIfTrustedExtra(upstreamResp);
+    }
+    try {
+      const relayData = (await upstreamResp.json()) as ProbeRelayResponsePayload;
+      // Attach ONLY opaque metadata (never prompt text, history, or template IDs!)
+      return attachCorsIfTrustedExtra(
+        jsonResponse(200, {
+          ok: relayData.ok,
+          status: relayData.status,
+          body: relayData.body,
+          opaqueTag: rendered.opaqueTag,
+          epochId: rendered.epochId,
+          packMode,
+        })
+      );
+    } catch {
+      return attachCorsIfTrustedExtra(
+        jsonResponse(502, { error: "Failed to encode blind confirmation relay response" })
+      );
+    }
   }
 
   const reqParsed = await readRelayJsonObject(
@@ -925,12 +1437,23 @@ export async function handleWorkerApiRequest(
     );
   }
 
-  // Ensure forwarded body is a valid JSON object (prevents abusing relay for non-LLM payloads)
+  // Ensure forwarded body is a valid LLM-like JSON object (prevents abusing relay for non-LLM payloads)
   try {
     const parsedForwardBody = JSON.parse(rawBody) as unknown;
     if (!parsedForwardBody || typeof parsedForwardBody !== "object" || Array.isArray(parsedForwardBody)) {
       return attachCorsIfTrustedExtra(
         jsonResponse(400, { error: "Forwarded `body` must be a JSON object" })
+      );
+    }
+    const hasLlmField = LLM_PROBE_BODY_KEYS.some((k) =>
+      Object.prototype.hasOwnProperty.call(parsedForwardBody, k)
+    );
+    if (!hasLlmField) {
+      return attachCorsIfTrustedExtra(
+        jsonResponse(400, {
+          error:
+            "Forwarded `body` must contain at least one standard LLM request field (model, messages, input, prompt, contents, system, or max_tokens)",
+        })
       );
     }
   } catch {
@@ -939,7 +1462,10 @@ export async function handleWorkerApiRequest(
     );
   }
 
-  const headerRes = collectForwardHeaders(payload.headers, true);
+  const headerRes = collectForwardHeaders(payload.headers, true, {
+    rawTargetUrl,
+    clientIp,
+  });
   if (!headerRes.ok) return attachCorsIfTrustedExtra(headerRes.response);
 
   const probeResp = await executeGuardedRelayFetch({

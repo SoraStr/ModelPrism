@@ -159,15 +159,15 @@ export function explainComparePlain(report: CompareReport, locale: Locale = "zh-
 
   const lowBudgetNote = report.lowBudgetScreening
     ? isZh
-      ? " **注意**：本次跨供应商对照仅覆盖不超过 12 组共同题目（低预算初筛），误判风险较高，建议升级至标准（60 次/侧起）或深度模式复核后再下明确结论。"
-      : " **Note**: Low-budget cross-provider screening (<=12 shared prompts) has higher error rates; re-run Standard (60+/side) or Deep (120/side) before concluding."
+      ? " 本次跨供应商对照仅供初筛，请用深度模式复核（中英 20 组，每侧每组 6 次）。"
+      : " Cross-provider screening only. Recheck with Deep (20 English and Chinese groups × 6 per side)."
     : "";
 
   if (report.verdict === "same_model") {
     return (
       (isZh
-        ? `**${report.lowBudgetScreening ? "初筛接近同一底层模型" : "判定为同一底层模型"}**（${modeLabel}，相似度 ${report.similarityScore}/100${pNote}）。`
-        : `**${report.lowBudgetScreening ? "Preliminary same-model match" : "Same underlying model"}** (${modeLabel}, similarity ${report.similarityScore}/100${pNote}).`) +
+        ? `**${report.lowBudgetScreening ? "初筛行为接近" : "判定为同一底层模型"}**（${modeLabel}，相似度 ${report.similarityScore}/100${pNote}）。`
+        : `**${report.lowBudgetScreening ? "Preliminary behavioral agreement" : "Same underlying model"}** (${modeLabel}, similarity ${report.similarityScore}/100${pNote}).`) +
       lowBudgetNote
     );
   }

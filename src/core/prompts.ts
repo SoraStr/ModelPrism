@@ -1,7 +1,10 @@
+import { applyPromptCamouflage } from "./camouflage.js";
 import type {
+  CamouflageMode,
   ProbeCondition,
   ProbeFormat,
   ProbeLang,
+  ProbeMessage,
   ProbePreset,
   ProbeSample,
   PromptsBatteryData,
@@ -48,18 +51,30 @@ export function setPromptsCache(data: PromptsBatteryData): void {
   cachedPrompts = data;
 }
 
-export interface PresetScheduleSpec {
-  preset: ProbePreset;
+export interface PresetSchedulePart {
   suite: "standard" | "implicit_css";
   languages: ProbeLang[];
   tasks?: string[];
   repsT1: number;
   repsT0: number;
   repStart: number;
+}
+
+export interface PresetScheduleSpec {
+  preset: ProbePreset;
+  suite: "standard" | "implicit_css" | "mixed";
+  languages: ProbeLang[];
+  tasks?: string[];
+  repsT1: number;
+  repsT0: number;
+  repStart: number;
   expectedCalls: number;
+  parts?: readonly PresetSchedulePart[];
 }
 
 export const VALID_PROBE_PRESETS: readonly ProbePreset[] = [
+  "recommended",
+  "recommended_stage2",
   "quick",
   "stage2",
   "stage2_confirm",
@@ -77,6 +92,58 @@ export function isValidProbePreset(value: unknown): value is ProbePreset {
 
 export function getPresetScheduleSpec(preset: ProbePreset): PresetScheduleSpec {
   switch (preset) {
+    case "recommended":
+      return {
+        preset,
+        suite: "mixed",
+        languages: ["en", "zh"],
+        repsT1: 2,
+        repsT0: 0,
+        repStart: 1,
+        expectedCalls: 72,
+        parts: [
+          {
+            suite: "implicit_css",
+            languages: ["en", "zh"],
+            repsT1: 2,
+            repsT0: 0,
+            repStart: 1,
+          },
+          {
+            suite: "standard",
+            languages: ["en", "zh"],
+            repsT1: 2,
+            repsT0: 0,
+            repStart: 1,
+          },
+        ],
+      };
+    case "recommended_stage2":
+      return {
+        preset,
+        suite: "mixed",
+        languages: ["en", "zh"],
+        repsT1: 2,
+        repsT0: 0,
+        repStart: 3,
+        expectedCalls: 72,
+        parts: [
+          {
+            suite: "implicit_css",
+            languages: ["en", "zh"],
+            repsT1: 2,
+            repsT0: 0,
+            repStart: 3,
+          },
+          {
+            suite: "standard",
+            languages: ["en", "zh"],
+            repsT1: 2,
+            repsT0: 0,
+            repStart: 3,
+          },
+        ],
+      };
     case "quick":
       return {
         preset,
@@ -184,14 +251,19 @@ export function resolveStage2Preset(
   mode: "independent" | "append" = "independent"
 ): ProbePreset {
   if (previousSamples && previousSamples.length > 0) {
-    const isStealth = previousSamples.every((s) => String(s.task_id || "").startsWith("imp_"));
-    if (isStealth) return "stealth_stage2";
+    const hasStealth = previousSamples.some((s) => String(s.task_id || "").startsWith("imp_"));
+    const hasStandard = previousSamples.some((s) => !String(s.task_id || "").startsWith("imp_"));
+    if (hasStealth && hasStandard) return "recommended_stage2";
+    if (hasStealth) return "stealth_stage2";
     const langs = new Set(previousSamples.map((s) => String(s.lang || "").toLowerCase()));
     if (langs.has("ru") || langs.has("ar")) return "deep_stage2";
     if (langs.has("zh")) return "standard_stage2";
     return mode === "independent" ? "stage2_confirm" : "stage2";
   }
   switch (stage1Preset) {
+    case "recommended":
+    case "recommended_stage2":
+      return "recommended_stage2";
     case "stealth":
     case "stealth_stage2":
       return "stealth_stage2";
@@ -217,6 +289,8 @@ export interface ProbeJob {
   parity: "odd" | "even";
   systemPrompt: string;
   userPrompt: string;
+  historyMessages?: ProbeMessage[];
+  camouflageVariant?: string;
 }
 
 function seededShuffle<T>(items: T[], seed: number): T[] {
@@ -248,59 +322,104 @@ export function buildProbeJobs(
     repStart?: number;
     seed?: number;
     targetId?: string;
+    camouflage?: CamouflageMode;
   } = {}
 ): ProbeJob[] {
   const preset = options.preset ?? "quick";
   const spec = getPresetScheduleSpec(preset);
-  const suite = spec.suite === "implicit_css" ? battery.implicit_css : battery.standard;
-
-  const taskIds =
-    options.tasks && options.tasks.length > 0
-      ? options.tasks.filter((t) => t in suite.tasks)
-      : Object.keys(suite.tasks);
-
-  const languages =
-    options.languages && options.languages.length > 0
-      ? options.languages.filter((l) => suite.languages.includes(l))
-      : spec.languages;
-
-  const repsT1 = options.repsT1 ?? spec.repsT1;
-  const repsT0 = options.repsT0 ?? spec.repsT0;
-  const repStart = options.repStart ?? spec.repStart;
+  const parts: readonly PresetSchedulePart[] = spec.parts ?? [
+    {
+      suite: spec.suite === "implicit_css" ? "implicit_css" : "standard",
+      languages: spec.languages,
+      tasks: spec.tasks,
+      repsT1: spec.repsT1,
+      repsT0: spec.repsT0,
+      repStart: spec.repStart,
+    },
+  ];
   const targetId = options.targetId ?? "probe";
-
+  const camouflageMode: CamouflageMode = options.camouflage ?? "none";
+  const seedValue = options.seed ?? 20260711;
   const jobs: ProbeJob[] = [];
 
-  for (const taskId of taskIds) {
-    const task = suite.tasks[taskId];
-    for (const lang of languages) {
-      const systemPrompt = suite.systemPrompts[task.format]?.[lang] ?? suite.systemPrompts.hex[lang];
-      const userPrompt = task.prompts[lang];
-      if (!systemPrompt || !userPrompt) continue;
+  for (const part of parts) {
+    const suite = part.suite === "implicit_css" ? battery.implicit_css : battery.standard;
+    const taskIds =
+      options.tasks && options.tasks.length > 0
+        ? options.tasks.filter((t) => t in suite.tasks)
+        : part.tasks && part.tasks.length > 0
+          ? part.tasks.filter((t) => t in suite.tasks)
+          : Object.keys(suite.tasks);
 
-      const tempConfigs: Array<[number, number, number]> = [
-        [1.0, repsT1, repStart],
-        [0.0, repsT0, 1],
-      ];
-      for (const [temp, count, startIdx] of tempConfigs) {
-        for (let offset = 0; offset < count; offset++) {
-          const rep = startIdx + offset;
-          jobs.push({
-            trialKey: `${targetId}|${taskId}|${lang}|T${temp.toFixed(1)}|r${rep}`,
-            taskId,
-            format: task.format,
-            condition: task.condition,
-            lang,
-            temperature: temp,
-            rep,
-            parity: rep % 2 === 1 ? "odd" : "even",
-            systemPrompt,
-            userPrompt,
-          });
+    const languages =
+      options.languages && options.languages.length > 0
+        ? options.languages.filter((l) => suite.languages.includes(l))
+        : part.languages;
+
+    const repsT1 = options.repsT1 ?? part.repsT1;
+    const repsT0 = options.repsT0 ?? part.repsT0;
+    const repStart = options.repStart ?? part.repStart;
+
+    for (const taskId of taskIds) {
+      const task = suite.tasks[taskId];
+      for (const lang of languages) {
+        const systemPrompt = suite.systemPrompts[task.format]?.[lang] ?? suite.systemPrompts.hex[lang];
+        const userPrompt = task.prompts[lang];
+        if (!systemPrompt || !userPrompt) continue;
+
+        const tempConfigs: Array<[number, number, number]> = [
+          [1.0, repsT1, repStart],
+          [0.0, repsT0, 1],
+        ];
+        for (const [temp, count, startIdx] of tempConfigs) {
+          for (let offset = 0; offset < count; offset++) {
+            const rep = startIdx + offset;
+            const trialKey = `${targetId}|${taskId}|${lang}|T${temp.toFixed(1)}|r${rep}`;
+            if (camouflageMode !== "none") {
+              const cam = applyPromptCamouflage({
+                mode: camouflageMode,
+                taskId,
+                format: task.format,
+                lang,
+                rep,
+                trialKey,
+                seed: seedValue,
+                canonicalSystemPrompt: systemPrompt,
+                canonicalUserPrompt: userPrompt,
+              });
+              jobs.push({
+                trialKey,
+                taskId,
+                format: task.format,
+                condition: task.condition,
+                lang,
+                temperature: temp,
+                rep,
+                parity: rep % 2 === 1 ? "odd" : "even",
+                systemPrompt: cam.systemPrompt,
+                userPrompt: cam.userPrompt,
+                ...(cam.historyMessages ? { historyMessages: cam.historyMessages } : {}),
+                camouflageVariant: cam.variantTag,
+              });
+            } else {
+              jobs.push({
+                trialKey,
+                taskId,
+                format: task.format,
+                condition: task.condition,
+                lang,
+                temperature: temp,
+                rep,
+                parity: rep % 2 === 1 ? "odd" : "even",
+                systemPrompt,
+                userPrompt,
+              });
+            }
+          }
         }
       }
     }
   }
 
-  return seededShuffle(jobs, options.seed ?? 20260711);
+  return seededShuffle(jobs, seedValue);
 }

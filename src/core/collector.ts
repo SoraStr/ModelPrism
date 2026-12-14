@@ -15,6 +15,7 @@ import type {
   CollectorTarget,
   CrossSignatureCheckResult,
   NormalizedProtocol,
+  ProbeMessage,
   ProbeSample,
   SampleUsage,
   ThinkingSignatureCheckResult,
@@ -1085,7 +1086,8 @@ async function callModelEndpoint(
     transport: TransportMode;
     relayEndpoint: string;
     customFetch?: typeof fetch;
-  }
+  },
+  historyMessages?: ProbeMessage[]
 ): Promise<ExtractedCompletion & { latency_ms: number; temperature_sent: number | null }> {
   const targetSecrets = collectTargetSecrets(target);
   const url = buildEndpointUrl(
@@ -1109,29 +1111,37 @@ async function callModelEndpoint(
 
   let payload: Record<string, unknown>;
 
+  const cleanSystemPrompt = systemPrompt.trim();
   const foldSystem = Boolean(target.foldSystemIntoUser);
-  const foldedUserPrompt = foldSystem && systemPrompt ? `${systemPrompt}\n\n${userPrompt}` : userPrompt;
+  const foldedUserPrompt =
+    foldSystem && cleanSystemPrompt ? `${cleanSystemPrompt}\n\n${userPrompt}` : userPrompt;
+  const conversationTurns: ProbeMessage[] = [
+    ...(historyMessages && historyMessages.length > 0 ? historyMessages : []),
+    { role: "user", content: foldedUserPrompt },
+  ];
 
   if (protocol === "cloudflare-gateway") {
     if (cleanApiKey) headers.Authorization = `Bearer ${cleanApiKey}`;
     payload = {
       model: target.model,
-      messages: [{ role: "user", content: foldedUserPrompt }],
+      messages: conversationTurns,
       max_tokens: maxTokens,
     };
-    if (!foldSystem) payload.system = systemPrompt;
+    if (!foldSystem && cleanSystemPrompt) payload.system = cleanSystemPrompt;
     if (!overrides?.omitTemperature) {
       payload.temperature = temperature;
     }
   } else if (protocol === "openai-chat" || protocol === "cloudflare") {
     if (cleanApiKey) headers.Authorization = `Bearer ${cleanApiKey}`;
     payload = {
-      messages: foldSystem
-        ? [{ role: "user", content: foldedUserPrompt }]
-        : [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
+      messages:
+        foldSystem || !cleanSystemPrompt
+          ? conversationTurns
+          : [
+              { role: "system", content: cleanSystemPrompt },
+              ...(historyMessages && historyMessages.length > 0 ? historyMessages : []),
+              { role: "user", content: userPrompt },
+            ],
     };
     if (protocol === "openai-chat" && overrides?.useMaxCompletionTokens) {
       payload.max_completion_tokens = maxTokens;
@@ -1163,10 +1173,10 @@ async function callModelEndpoint(
     if (cleanApiKey) headers.Authorization = `Bearer ${cleanApiKey}`;
     payload = {
       model: target.model,
-      input: foldedUserPrompt,
+      input: historyMessages && historyMessages.length > 0 ? conversationTurns : foldedUserPrompt,
       max_output_tokens: maxTokens,
     };
-    if (!foldSystem) payload.instructions = systemPrompt;
+    if (!foldSystem && cleanSystemPrompt) payload.instructions = cleanSystemPrompt;
     if (!overrides?.omitTemperature) {
       payload.temperature = temperature;
     }
@@ -1180,10 +1190,10 @@ async function callModelEndpoint(
     headers["anthropic-version"] = "2023-06-01";
     payload = {
       model: target.model,
-      messages: [{ role: "user", content: foldedUserPrompt }],
+      messages: conversationTurns,
       max_tokens: maxTokens,
     };
-    if (!foldSystem) payload.system = systemPrompt;
+    if (!foldSystem && cleanSystemPrompt) payload.system = cleanSystemPrompt;
     if (!overrides?.omitTemperature) {
       payload.temperature = temperature;
     }
@@ -1455,6 +1465,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
     repStart: options.repStart,
     seed: options.seed,
     targetId: `${activeProtocol}:${options.target.model}`,
+    camouflage: options.camouflage,
   });
 
   const concurrency = Math.min(64, Math.max(1, Math.floor(options.concurrency ?? 6)));
@@ -1462,7 +1473,14 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
   const defaultTimeoutMs = (options.transport ?? "direct") === "relay" ? 50000 : 45000;
   const timeoutMs = Math.max(500, options.timeoutMs ?? defaultTimeoutMs);
   const maxRetries = Math.min(10, Math.max(1, Math.floor(options.maxRetries ?? 3)));
-  const maxTokensDefault = preset === "stealth" || preset === "stealth_stage2" ? 128 : 64;
+  const isCamouflagedRun = Boolean(options.camouflage && options.camouflage !== "none");
+  const getJobMaxTokensDefault = (job: (typeof jobs)[number]): number =>
+    isCamouflagedRun
+      ? 1024
+      : job.condition === "implicit_ui" || job.taskId.startsWith("imp_")
+        ? 128
+        : 64;
+  const jitterMs = Math.max(0, Math.min(10000, Math.floor(options.jitterMs ?? 0)));
   const targetSecrets = collectTargetSecrets(options.target);
   const transportConfig = {
     transport: options.transport ?? "direct",
@@ -1511,6 +1529,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
     let completed = false;
     let adaptedAttempts = 0;
     let callMaxTokensOverride: number | null = null;
+    const jobMaxTokensDefault = getJobMaxTokensDefault(job);
     const attemptLimit = mode.isAnthropicHandshake ? Math.min(maxRetries, 2) : maxRetries;
 
     for (let attempt = 1; attempt <= attemptLimit; attempt++) {
@@ -1538,11 +1557,12 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           job.systemPrompt,
           job.userPrompt,
           temp,
-          maxTokensDefault,
+          jobMaxTokensDefault,
           timeoutMs,
           options.signal,
           sentFlags,
-          transportConfig
+          transportConfig,
+          job.historyMessages
         );
         const parsed = parseColorResponse(
           res.raw_text,
@@ -1555,7 +1575,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           (res.usage.reasoning_tokens ?? 0) > 0 ||
           Boolean(res.anthropic_telemetry?.has_thinking_block);
 
-        const sentMaxTokens = sentFlags.maxTokensOverride ?? maxTokensDefault;
+        const sentMaxTokens = sentFlags.maxTokensOverride ?? jobMaxTokensDefault;
         const explicitTruncFinish =
           res.finish_reason === "length" ||
           res.finish_reason === "max_tokens" ||
@@ -1606,7 +1626,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
         if (
           hasDetectedThinking &&
           options.target.maxTokens == null &&
-          (adaptive.maxTokensOverride ?? maxTokensDefault) < 512
+          (adaptive.maxTokensOverride ?? jobMaxTokensDefault) < 512
         ) {
           adaptive.maxTokensOverride = 512;
         }
@@ -1634,6 +1654,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           ...(res.anthropic_telemetry ? { anthropic_telemetry: res.anthropic_telemetry } : {}),
           raw_text: res.raw_text,
           explicit_reasoning: res.explicit_reasoning,
+          ...(job.camouflageVariant ? { camouflage_variant: job.camouflageVariant } : {}),
           parsed,
         };
 
@@ -1794,6 +1815,13 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
       const idx = nextIdx++;
       if (idx >= jobs.length) return;
       const job = jobs[idx];
+      if (jitterMs > 0) {
+        try {
+          await sleepWithAbort(Math.floor(Math.random() * jitterMs), options.signal);
+        } catch {
+          return;
+        }
+      }
       const outcome = await executeJob(job, activeProtocol, { isAnthropicHandshake: false });
       if (outcome.aborted || options.signal?.aborted) return;
       if (!outcome.completed) {
@@ -1844,6 +1872,9 @@ async function sendAnthropicMessagesRaw(
   const targetUrlObj = assertSafeEndpointUrl(url);
   const addrSpace = classifyUrlAddressSpace(targetUrlObj);
   const cleanApiKey = target.apiKey ? target.apiKey.trim() : "";
+  if (cleanApiKey && /[\r\n\0]/.test(cleanApiKey)) {
+    throw new Error("Invalid control characters in API key");
+  }
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -2128,13 +2159,36 @@ async function fetchOneThinkingBlock(
  * thinking blocks, but cannot rule out a relay verifying its own self-issued signatures; use
  * `crossVerifyThinkingSignature` against a trusted reference endpoint to verify shared official keys.
  */
+export function supportsAnthropicThinkingSignature(
+  protocol: ApiProtocol | string | undefined,
+  baseUrl = "",
+  model = ""
+): boolean {
+  const proto = normalizeProtocol(protocol, baseUrl, model);
+  if (proto !== "anthropic-messages") return false;
+  const basePathLower = (() => {
+    try {
+      return new URL(baseUrl.trim()).pathname.replace(/\/+$/, "").toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const pinsNonAnthropicPath =
+    basePathLower.endsWith("/chat/completions") ||
+    basePathLower.endsWith("/responses") ||
+    basePathLower.includes("/ai/run") ||
+    basePathLower.includes("/ai/v1") ||
+    basePathLower.includes("/compatible-mode") ||
+    basePathLower.endsWith("/openai");
+  return !pinsNonAnthropicPath;
+}
+
 export async function verifyEndpointThinkingSignature(
   target: CollectorTarget,
   options: SignatureVerifyOptions = {}
 ): Promise<ThinkingSignatureCheckResult> {
   const tStart = performance.now();
-  const proto = normalizeProtocol(target.protocol, target.baseUrl, target.model);
-  if (proto !== "anthropic-messages" && !target.model.toLowerCase().includes("claude")) {
+  if (!supportsAnthropicThinkingSignature(target.protocol, target.baseUrl, target.model)) {
     return {
       status: "unsupported_protocol",
       responseId: null,
@@ -2290,6 +2344,29 @@ export async function crossVerifyThinkingSignature(
   options: SignatureVerifyOptions = {}
 ): Promise<CrossSignatureCheckResult> {
   const tStart = performance.now();
+  if (
+    !supportsAnthropicThinkingSignature(
+      sourceTarget.protocol,
+      sourceTarget.baseUrl,
+      sourceTarget.model
+    ) ||
+    !supportsAnthropicThinkingSignature(
+      verifierTarget.protocol,
+      verifierTarget.baseUrl,
+      verifierTarget.model
+    )
+  ) {
+    return {
+      status: "error",
+      sourceResponseId: null,
+      sourceSignatureKind: "none",
+      sourceSignatureLen: 0,
+      originalHttpStatus: null,
+      tamperedHttpStatus: null,
+      detail: "Cross-endpoint thinking signature verification requires Anthropic Messages endpoints on both sides.",
+      elapsedMs: Math.round(performance.now() - tStart),
+    };
+  }
   try {
     const first = await fetchOneThinkingBlock(sourceTarget, options);
     if (!first.signature) {

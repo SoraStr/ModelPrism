@@ -66,11 +66,26 @@ function hueprintDevEdgeRelayPlugin(): Plugin {
       }
 
       const method = (req.method || "GET").toUpperCase();
+      const MAX_DEV_RELAY_BYTES = 64 * 1024 + 1024;
       let bodyBuffer: Buffer | undefined;
       if (method !== "GET" && method !== "HEAD") {
         const chunks: Buffer[] = [];
+        let totalBytes = 0;
         for await (const chunk of req) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > MAX_DEV_RELAY_BYTES) {
+            res.statusCode = 413;
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.end(
+              JSON.stringify({
+                error: "Probe request payload exceeds 64 KiB limit",
+              })
+            );
+            req.destroy();
+            return;
+          }
+          chunks.push(buf);
         }
         bodyBuffer = Buffer.concat(chunks);
       }

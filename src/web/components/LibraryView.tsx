@@ -4,8 +4,11 @@ import type { WebStrings } from "../i18n/webI18n.js";
 import type { LibraryModelSummary } from "../types.js";
 import {
   formatGroupAgentSummary,
+  formatReleaseShortDate,
   groupLibraryModelsByBase,
   pickGroupClickTarget,
+  RECENT_MODELS_LIMIT,
+  selectRecentModelGroups,
   variantMatchesQuery,
   type LibraryModelGroup,
 } from "../utils/libraryGroups.js";
@@ -118,6 +121,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [sortBy, setSortBy] = useState<SortKey>("name");
 
   const allGroups = useMemo(() => groupLibraryModelsByBase(models), [models]);
+  const recentGroups = useMemo(
+    () => selectRecentModelGroups(allGroups, RECENT_MODELS_LIMIT),
+    [allGroups]
+  );
 
   const { vendorPills, prominentSet } = useMemo(() => {
     const counts = new Map<string, number>();
@@ -182,20 +189,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const groupedVendors = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = allGroups.filter((g) => {
-      const vk = canonicalVendorKey(g.primary);
-      if (vendor === "custom") {
-        if (!g.hasCustom) return false;
-      } else if (vendor === "other") {
-        if (prominentSet.has(vk)) return false;
-      } else if (vendor !== "all") {
-        if (vk !== vendor) return false;
-      }
-
-      if (!q) return true;
-      const vendorLabelLower = vendorDisplayLabel(vk, locale).toLowerCase();
-      return g.variants.some((v) => variantMatchesQuery(v, q, vendorLabelLower));
-    });
 
     const sortList = (list: LibraryModelGroup[]) => {
       if (sortBy === "cells") {
@@ -210,6 +203,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }
       return [...list].sort((a, b) => a.baseModelId.localeCompare(b.baseModelId));
     };
+
+    const filtered = allGroups.filter((g) => {
+      const vk = canonicalVendorKey(g.primary);
+      if (vendor === "custom") {
+        if (!g.hasCustom) return false;
+      } else if (vendor === "other") {
+        if (prominentSet.has(vk)) return false;
+      } else if (vendor !== "all") {
+        if (vk !== vendor) return false;
+      }
+
+      if (!q) return true;
+      const vendorLabelLower = vendorDisplayLabel(vk, locale).toLowerCase();
+      return g.variants.some((v) => variantMatchesQuery(v, q, vendorLabelLower));
+    });
 
     const groups = new Map<string, LibraryModelGroup[]>();
     for (const g of filtered) {
@@ -296,20 +304,69 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       </div>
 
-      <ul className="lib-legend">
-        <li>
-          <span className="sig" aria-hidden="true">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <i key={i} style={{ backgroundColor: "var(--hatch)" }} />
-            ))}
-          </span>
-          {strings.library.legendSwatches}
-        </li>
-        <li>
-          <span className="n">12c  480p</span>
-          {strings.library.legendCounts}
-        </li>
-      </ul>
+      <div className="lib-subbar">
+        <ul className="lib-legend">
+          <li>
+            <span className="sig" aria-hidden="true">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <i key={i} style={{ backgroundColor: "var(--hatch)" }} />
+              ))}
+            </span>
+            {strings.library.legendSwatches}
+          </li>
+          <li>
+            <span className="n">12c  480p</span>
+            {strings.library.legendCounts}
+          </li>
+        </ul>
+
+        {recentGroups.length > 0 && (
+          <div
+            className="lib-recent"
+            role="group"
+            aria-label={strings.library.newModels}
+          >
+            <span className="lib-recent-label">
+              <span className="lib-recent-dot" aria-hidden="true" />
+              {strings.library.newModels}
+            </span>
+            <div className="lib-recent-pills">
+              {recentGroups.map((g) => {
+                const m = g.primary;
+                const shortName = g.baseModelId.includes("/")
+                  ? g.baseModelId.split("/").slice(1).join("/")
+                  : g.baseModelId;
+                const primaryHx =
+                  m.signatureSwatches[0] && /^#[0-9A-Fa-f]{6}$/.test(m.signatureSwatches[0])
+                    ? m.signatureSwatches[0]
+                    : undefined;
+                const shortDate = formatReleaseShortDate(g.releasedAt);
+                return (
+                  <button
+                    key={`recent-${g.baseKey}`}
+                    type="button"
+                    className="lib-recent-pill"
+                    data-model-id={m.id}
+                    title={
+                      shortDate
+                        ? `${g.baseModelId} (${g.releasedAt?.slice(0, 10)})`
+                        : g.baseModelId
+                    }
+                    onClick={() => onSelectModel(m.id)}
+                  >
+                    <span
+                      className="lib-recent-swatch"
+                      aria-hidden="true"
+                      style={{ backgroundColor: primaryHx ?? "var(--hatch)" }}
+                    />
+                    <span className="lib-recent-id">{shortName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
 
       {groupedVendors.length === 0 ? (
         <div className="idle-note lib-empty">

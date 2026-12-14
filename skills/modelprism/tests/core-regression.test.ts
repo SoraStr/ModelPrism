@@ -5,10 +5,12 @@ import {
   compareEndpoints,
   crossVerifyThinkingSignature,
   isClaudeFamilyModel,
+  isReportedModelConsistent,
   loadReferenceLibrary,
   normalizeProtocol,
   parseColorResponse,
   shouldAutoFallbackAnthropicToChat,
+  supportsAnthropicThinkingSignature,
   verifyEndpoint,
   verifyEndpointThinkingSignature,
   type ProbeSample,
@@ -302,7 +304,7 @@ describe("Standalone Core Engine Regression Suite", () => {
     expect(repSparse.insufficientReference).toBe(true);
     expect(repSparse.summary).toContain("请补录基线");
 
-    // 4. Cross-provider 10x3 sets lowBudgetScreening: true; 20x3 clears it
+    // 4. Cross-provider 10x3 and 20x3 are both screening only
     const cmpQuick = await compareEndpoints({
       samplesA: makeSamples(["en"], 1, 3),
       samplesB: makeSamples(["en"], 4, 3),
@@ -320,7 +322,8 @@ describe("Standalone Core Engine Regression Suite", () => {
       permutations: 0,
       locale: "zh-CN",
     });
-    expect(cmpStd.lowBudgetScreening).toBeUndefined();
+    expect(cmpStd.lowBudgetScreening).toBe(true);
+    expect(cmpStd.summary).toContain("深度模式");
 
     // 5. Subagent self-audit excludes all API channel/signature signals from composite match score
     const subSamples = makeSamples(["en", "zh"], 1, 3).map((s) => ({
@@ -355,5 +358,66 @@ describe("Standalone Core Engine Regression Suite", () => {
     expect(selfVerdict.scoreBreakdown?.channelSignalsExcluded).toBe(true);
     expect(selfVerdict.scoreBreakdown?.channelPenaltyApplied).toBe(0);
     expect(selfVerdict.matchScore).toBeGreaterThanOrEqual(85);
+
+    // 6. live_probe forensics reuses existingReport cleanly without 999 vs 200 permutation score drift
+    const liveSamples = makeSamples(["en", "zh"], 1, 3);
+    const liveReport = await verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      samples: liveSamples,
+      plannedCalls: liveSamples.length,
+      failedCalls: 0,
+      library,
+      locale: "zh-CN",
+      permutations: 999,
+    });
+    const liveForensics = await analyzeAuditForensics({
+      endpoints: [
+        {
+          label: "openai/gpt-4o",
+          claimedModel: "openai/gpt-4o",
+          samples: liveSamples,
+          plannedCalls: liveSamples.length,
+          failedCalls: 0,
+          existingReport: liveReport,
+        },
+      ],
+      library,
+      locale: "zh-CN",
+      sourceMode: "live_probe",
+    });
+    expect(liveForensics.endpoints[0].verdict).toBe(liveReport);
+
+    // 7. Skill core DeepSeek V4/V4.1 same-series dated-suffix consistency + protocol guard match WebUI core
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: library.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "deepseek-v4-flash", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: library.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "gpt-4o-mini", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: library.models,
+      })
+    ).toBe(false);
+    expect(
+      supportsAnthropicThinkingSignature("openai-chat", "https://relay.example.com/v1", "claude-sonnet-4-6")
+    ).toBe(false);
+    const badSig = await verifyEndpointThinkingSignature(
+      {
+        baseUrl: "https://relay.example.com/v1/chat/completions",
+        apiKey: "sk-test",
+        model: "claude-sonnet-4-6",
+        protocol: "anthropic-messages",
+      },
+      { transport: "direct" }
+    );
+    expect(badSig.status).toBe("unsupported_protocol");
   });
 });

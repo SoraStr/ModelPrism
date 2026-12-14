@@ -1,5 +1,6 @@
 import type {
   CompareVerdictLevel,
+  ModelBinding,
   ProbeSample,
   VerificationReport,
 } from "../core/index.js";
@@ -35,6 +36,9 @@ export interface ForensicFinding {
 export interface EndpointSampleSet {
   label: string;
   claimedModel: string;
+  modelBinding?: ModelBinding;
+  stage?: "stage1" | "stage2" | "auto";
+  stage2Mode?: "independent" | "append";
   samples: ProbeSample[];
   plannedCalls?: number;
   failedCalls?: number;

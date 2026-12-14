@@ -26,7 +26,7 @@ import type {
   LibraryModelSummary,
 } from "../types.js";
 import { rgb255ToHex } from "../utils/color.js";
-import { downloadJson } from "../utils/download.js";
+import { buildTimestampUuidFilename, downloadJson } from "../utils/download.js";
 import { ColophonFooter } from "./shared/FormControls.js";
 import {
   classifyDiscoveredModels,
@@ -683,6 +683,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     stage2Mode?: "independent" | "append";
     claimedModelId?: string | null;
     previousSamples?: ProbeSample[];
+    previousRounds?: AuditResultPayload["rounds"];
     previousPlannedCalls?: number;
     previousFailedCalls?: number;
     signal: AbortSignal;
@@ -705,6 +706,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         locale,
         concurrency,
         previousSamples: params.previousSamples,
+        previousRounds: params.previousRounds,
         previousPlannedCalls: params.previousPlannedCalls,
         previousFailedCalls: params.previousFailedCalls,
         transport,
@@ -805,6 +807,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           stage2Mode,
           claimedModelId: plan.claimedModelId,
           previousSamples: standardResult.samples,
+          previousRounds: standardResult.rounds,
           previousPlannedCalls: standardResult.report.queryStats.plannedCalls,
           previousFailedCalls: standardResult.report.queryStats.failedCalls,
           signal: controller.signal,
@@ -1215,7 +1218,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
 
   const handleExportSiteJson = () => {
     downloadJson(
-      `hueprint-site-audit-${Date.now()}.json`,
+      buildTimestampUuidFilename("hueprint-site-audit"),
       buildEasySiteExportPayload({
         scenario: isDemoReplay ? "demo_replay" : scenario,
         suspicions: activeSuspicions,

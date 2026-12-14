@@ -3,11 +3,13 @@ import {
   autoBindClaimedModel,
   buildEndpointUrl,
   buildProbeJobs,
+  collectBlindConfirmationProbes,
   collectHeaderSecrets,
   collectProbes,
   compareEndpoints,
   computeCellDistance,
   crossVerifyThinkingSignature,
+  evaluateConfirmationBimodality,
   groupSamplesByCell,
   isValidProbePreset,
   loadDemoScenarios,
@@ -22,8 +24,10 @@ import {
   resolveStage2Preset,
   samplesToReferenceModel,
   sanitizeExtraHeaders,
+  selectConfirmationCells,
   shouldAutoFallbackAnthropicToChat,
   summarizeReferenceCell,
+  type ConfirmationReport,
   type ModelBinding,
   VALID_PROBE_PRESETS,
   verifyEndpoint,
@@ -57,6 +61,7 @@ import {
 } from "./browserStore.js";
 import type {
   AuditResultPayload,
+  AuditRoundUsage,
   CompareResultPayload,
   DemoScenarioSummary,
   EnrollResultPayload,
@@ -322,6 +327,29 @@ function computeUsageSummary(samples: readonly ProbeSample[]): UsageSummary {
     outputTokens,
     reasoningTokens,
   };
+}
+
+function measureRound(
+  phase: AuditRoundUsage["phase"],
+  planned: number,
+  samples: readonly ProbeSample[],
+  requests: number,
+  cancelled = false
+): AuditRoundUsage {
+  return {
+    phase, planned, requests, cancelled,
+    responses: samples.length,
+    valid: samples.filter((s) => s.parsed.status === "valid").length,
+    ...computeUsageSummary(samples),
+  };
+}
+
+export function summarizeAuditRounds(rounds: readonly AuditRoundUsage[]) {
+  const totals = { planned: 0, requests: 0, responses: 0, valid: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0 };
+  for (const round of rounds) {
+    for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] += round[key];
+  }
+  return totals;
 }
 
 function mergeSampleLists(
@@ -666,6 +694,7 @@ export async function runAuditStream(
     locale: Locale;
     concurrency?: number;
     previousSamples?: ProbeSample[];
+    previousRounds?: AuditRoundUsage[];
     previousPlannedCalls?: number;
     previousFailedCalls?: number;
     /** "independent" scores only the fresh Stage-2 batch (paper protocol); "append" merges onto Stage-1 samples. */
@@ -707,6 +736,7 @@ export async function runAuditStream(
   const isStage2Preset =
     requestedPreset === "stage2" ||
     requestedPreset === "stage2_confirm" ||
+    requestedPreset === "recommended_stage2" ||
     requestedPreset === "stealth_stage2" ||
     requestedPreset === "standard_stage2" ||
     requestedPreset === "deep_stage2";
@@ -750,6 +780,8 @@ export async function runAuditStream(
   });
 
   let firstError: Error | null = null;
+  const send = getActiveProbeFetch();
+  let requests = 0;
   try {
     const collectRes = await collectProbes({
       target,
@@ -757,7 +789,10 @@ export async function runAuditStream(
       concurrency,
       promptsBattery,
       transport,
-      customFetch: customProbeFetch,
+      customFetch: (input, init) => {
+        requests++;
+        return send(input, init);
+      },
       signal,
       onSample: (sample, progress) => {
         callbacks.onSample?.({ sample, progress });
@@ -833,11 +868,16 @@ export async function runAuditStream(
     callbacks.onResult?.({
       report,
       samples: scoredSamples,
+      rounds: [
+        ...(body.previousRounds ?? []),
+        measureRound(isStage2 ? "stage2" : "stage1", collectRes.totalCalls, collectRes.samples, requests),
+      ],
       ...(isIndependentStage2 && previousSamples.length > 0
         ? { stage1Samples: previousSamples }
         : {}),
       ...clouds,
       usageSummary,
+      protocolUsed: collectRes.protocolUsed,
     });
   } catch (err) {
     if (!signal?.aborted) {
@@ -1011,6 +1051,8 @@ export async function runCompareStream(
       cellDistancesByCell,
       usageA: resA.usageSummary,
       usageB: resB.usageSummary,
+      protocolUsedA: resA.protocolUsed,
+      protocolUsedB: resB.protocolUsed,
     });
   } catch (err) {
     if (!signal?.aborted) {
@@ -1286,4 +1328,145 @@ export async function runCrossSignatureCheck(
     customFetch: customProbeFetch,
     signal,
   });
+}
+
+/**
+ * Run the 15-call Post-Match Blind Confirmation & Bimodality Check via Cloudflare Worker
+ * `/api/confirm-probe` (Option 2a: Edge Relay only, 0 bytes of prompt plaintext in client JS).
+ */
+export async function runBlindConfirmationAudit(
+  body: {
+    baseUrl?: string;
+    apiKey?: string;
+    model: string;
+    claimedModel: string;
+    protocol?: ApiProtocol;
+    accountId?: string;
+    extraHeaders?: Record<string, string>;
+    foldSystemIntoUser?: boolean;
+    reasoningProfileUsed?: "standard" | "cot_low";
+    mainSamples: readonly ProbeSample[];
+    concurrency?: number;
+    onProgress?: (completed: number, total: number) => void;
+  },
+  signal?: AbortSignal
+): Promise<{
+  report: ConfirmationReport;
+  usage: AuditRoundUsage;
+  packMode: "private_secret" | "fallback_stub" | "local_private_pack";
+  epochId: string | null;
+}> {
+  const [{ library }, thresholds] = await Promise.all([
+    getMergedBrowserLibrary(),
+    loadThresholds(),
+  ]);
+  const isMainStealth = body.mainSamples.some((s) => String(s.task_id || "").startsWith("imp_"));
+  const observedCotRate =
+    body.mainSamples.length > 0
+      ? body.mainSamples.filter(
+          (s) =>
+            s.anthropic_telemetry?.has_thinking_block ||
+            (s.usage?.reasoning_tokens ?? 0) > 0 ||
+            s.parsed?.has_reasoning_trace
+        ).length / body.mainSamples.length
+      : 0;
+  // Align strictly with main report's chosen profile instead of drifting at an arbitrary 0.4 cutoff
+  const preferCot = body.reasoningProfileUsed
+    ? body.reasoningProfileUsed === "cot_low"
+    : observedCotRate > 0.5;
+
+  // Plan A: Prefer zero-drift `implicit_css` Stealth confirmation (5 cells x 3 reps = 15 calls)
+  // whenever the claimed model has >=4 valid Stealth anchors in the reference library, even if
+  // the main scan ran Quick/Standard/Deep. This eliminates standard short-prompt phrasing drift
+  // AND penetrates relays that selectively hijack or color-steer canonical standard prompts.
+  // When a model lacks Stealth anchors, fall back to same-suite `standard` strictly restricted
+  // to the languages and tasks actually present in `mainSamples` (fixing Quick EN-only mismatch).
+  const mainValidEnZh = body.mainSamples.filter(
+    (s) => s.parsed?.status === "valid" && (s.lang === "en" || s.lang === "zh")
+  );
+  const mainTaskIds = new Set(mainValidEnZh.map((s) => s.task_id));
+  const mainLangs = Array.from(
+    new Set(mainValidEnZh.map((s) => s.lang as "en" | "zh"))
+  );
+  const effectiveMainLangs: ("en" | "zh")[] = mainLangs.length > 0 ? mainLangs : ["en", "zh"];
+
+  const stealthPlan = selectConfirmationCells(body.claimedModel, library, {
+    suite: "implicit_css",
+    cellCount: 5,
+    repsPerCell: 3,
+    languages: isMainStealth ? effectiveMainLangs : ["en", "zh"],
+    preferCot,
+    ...(isMainStealth && mainTaskIds.size >= 4 ? { availableTaskIds: mainTaskIds } : {}),
+  });
+
+  const useStealthConfirmation = stealthPlan.length >= 4;
+  const plan = useStealthConfirmation
+    ? stealthPlan
+    : selectConfirmationCells(body.claimedModel, library, {
+        suite: "standard",
+        cellCount: 5,
+        repsPerCell: 3,
+        languages: effectiveMainLangs,
+        preferCot,
+        ...(mainTaskIds.size >= 4 ? { availableTaskIds: mainTaskIds } : {}),
+      });
+
+  const baseTarget = resolveBrowserTarget(body, "relay");
+  const target = {
+    ...baseTarget,
+    ...(body.foldSystemIntoUser ? { foldSystemIntoUser: true } : {}),
+    maxTokens: useStealthConfirmation ? 1024 : preferCot ? 512 : 128,
+  };
+
+  if (plan.length < 2) {
+    const emptyReport = evaluateConfirmationBimodality({
+      mainSamples: body.mainSamples,
+      confirmSamples: [],
+      claimedModel: body.claimedModel,
+      library,
+      thresholds,
+      selectedPlan: plan,
+      preferCot,
+    });
+    return {
+      report: emptyReport,
+      usage: measureRound("confirmation", 0, [], 0),
+      packMode: "fallback_stub",
+      epochId: null,
+    };
+  }
+
+  const send = getActiveProbeFetch();
+  let requests = 0;
+  body.onProgress?.(0, plan.reduce((total, cell) => total + cell.reps, 0));
+  const collected = await collectBlindConfirmationProbes({
+    target,
+    plan,
+    confirmEndpoint: "/api/confirm-probe",
+    concurrency: body.concurrency ?? 3,
+    jitterMs: 120,
+    customFetch: (input, init) => {
+      requests++;
+      return send(input, init);
+    },
+    signal,
+    onProgress: body.onProgress,
+  });
+
+  const report = evaluateConfirmationBimodality({
+    mainSamples: body.mainSamples,
+    confirmSamples: collected.samples,
+    claimedModel: body.claimedModel,
+    library,
+    thresholds,
+    selectedPlan: plan,
+    preferCot,
+  });
+
+  return {
+    report,
+    usage: measureRound("confirmation", collected.totalPlanned, collected.samples, requests, signal?.aborted),
+    packMode: collected.packMode,
+    epochId: collected.epochId,
+  };
 }

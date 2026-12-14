@@ -12,3 +12,12 @@ coverage/
 docs/superpowers/
 docs/.vitepress/cache/
 docs/.vitepress/dist/
+# Local promotional videos, icon drafts, and ad-hoc audit exports
+videos/
+modelprism-icon*.jpg
+*-no-bg.png
+pareto-competitor-zh.*
+modelprism-self-audit.json
+# Private anti-evasion confirmation prompt packs (never commit!)
+.private/
+*.private-pack.json

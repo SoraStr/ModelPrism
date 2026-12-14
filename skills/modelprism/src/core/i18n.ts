@@ -41,8 +41,8 @@ function formatCrossProviderLowBudgetSuffix(
 ): string {
   if (mode !== "cross_provider" || !lowBudget) return "";
   return locale === "zh-CN"
-    ? " 注：本次跨供应商对照仅覆盖不超过 12 组共同题目（低预算初筛），误判风险较高；建议改用标准（60 次/侧起）或深度模式（120 次/侧）复核后再下明确结论。"
-    : " Note: this cross-provider run covered <=12 shared prompts (low-budget screening) with higher error rates; re-run Standard (60+/side) or Deep (120/side) before drawing a definitive conclusion.";
+    ? " 本次跨供应商对照仅供初筛。请用深度模式复核（中英 20 组，每侧每组 6 次），并核对有效回答数。"
+    : " Cross-provider screening only. Recheck with Deep (20 English and Chinese groups × 6 per side) and verify response coverage.";
 }
 
 export interface I18nDictionary {
@@ -53,6 +53,7 @@ export interface I18nDictionary {
   verdictHeadlines: {
     match: (claimed: string, score: number) => string;
     matchWithSurfaceDrift: (claimed: string, score: number) => string;
+    stealthTentativeMatch: (claimed: string) => string;
     suspicious: (claimed: string, top: string) => string;
     suspiciousLowNeighbors: (claimed: string) => string;
     suspiciousSubagentWrapperDrift: (claimed: string) => string;
@@ -74,6 +75,22 @@ export interface I18nDictionary {
   verdictSummaries: {
     match: (claimed: string, energy: number, tau: number, pVal: number | null) => string;
     matchWithSurfaceDrift: (claimed: string, energy: number, tau: number, hexJsd: number) => string;
+    stealthTentativeMatch: (
+      claimed: string,
+      energy: number,
+      tau: number,
+      refMedianN: number,
+      stage2Plan?: Stage2Recommendation
+    ) => string;
+    dualBaselineHiddenCotHint: (
+      label: string,
+      stdDist: number,
+      stdScore: number,
+      cotDist: number,
+      cotScore: number,
+      chosenProfile: "standard" | "cot_low"
+    ) => string;
+    dualBaselineHiddenCotNoRefHint: (label: string) => string;
     suspicious: (claimed: string, energy: number, tau: number, top: string, recommendStage2: boolean, stage2Plan?: Stage2Recommendation) => string;
     suspiciousLowNeighbors: (claimed: string, energy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult, stage2Plan?: Stage2Recommendation) => string;
     suspiciousSubagentWrapperDrift: (
@@ -142,7 +159,10 @@ export interface I18nDictionary {
   };
   anomalies: {
     unrequested_reasoning_traces: { title: string; detail: (count: number, pct: string) => string };
-    hidden_token_overhead: { title: string; detail: (count: number, pct: string, minTokens?: number) => string };
+    hidden_token_overhead: {
+      title: string;
+      detail: (count: number, pct: string, minTokens?: number, medOut?: number, medEst?: number) => string;
+    };
     injected_system_prompt: {
       title: string;
       detail: (count: number, pct: string, medTokens: number, medCached: number | null) => string;
@@ -220,9 +240,11 @@ const EN_US: I18nDictionary = {
     match: (claimed, score) => `Matches ${claimed} (${score}/100)`,
     matchWithSurfaceDrift: (claimed, score) =>
       `Matches ${claimed} — output format differs slightly (${score}/100)`,
+    stealthTentativeMatch: (claimed) =>
+      `Tentative match for ${claimed} — sparse Stealth reference (explicit confirmation required)`,
     suspicious: (claimed) => `Borderline match for ${claimed}`,
     suspiciousLowNeighbors: (claimed) =>
-      `Borderline match for ${claimed} — No close model in library / gateway uses mixed routing`,
+      `Borderline match for ${claimed} — Attribution inconclusive, cause unknown`,
     suspiciousSubagentWrapperDrift: (claimed) =>
       `Aligned with ${claimed} under host wrapper shift (borderline vs bare-API baseline)`,
     sameModelVariant: (_claimed, top) => `Same model (suspected variant): closer to ${top}`,
@@ -235,7 +257,7 @@ const EN_US: I18nDictionary = {
     mismatchTentative: (claimed) => `Does not match ${claimed}`,
     mismatchUnknown: (claimed) => `Does not match ${claimed}`,
     mismatchLowNeighbors: (claimed) =>
-      `Does not match ${claimed} — No close model in library / gateway uses mixed routing`,
+      `Does not match ${claimed} — Attribution inconclusive, cause unknown`,
     suspiciousTightUnlisted: (claimed) =>
       `Borderline match for ${claimed} — No close baseline in library (single-model distribution)`,
     unknownModel: (claimed, top) =>
@@ -252,8 +274,8 @@ const EN_US: I18nDictionary = {
           : "Blind self-audit — No high-confidence library match (unlisted model or host harness shift)";
       }
       return clean
-        ? `Unlisted model: ${clean} — No close model in library / gateway uses mixed routing`
-        : "Blind check — No close model in library / gateway uses mixed routing";
+        ? `Unlisted model: ${clean} — Attribution inconclusive, cause unknown`
+        : "Blind check — Attribution inconclusive, cause unknown";
     },
     unknownStealthMissing: (claimed) => `No Stealth baseline for ${claimed}`,
     insufficientReference: (claimed) => `Reference baseline has too few samples: ${claimed}`,
@@ -264,6 +286,12 @@ const EN_US: I18nDictionary = {
       `Color distribution aligns with ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}${pVal != null ? `, p=${pVal.toFixed(3)}` : ""}).`,
     matchWithSurfaceDrift: (claimed, energy, tau, hexJsd) =>
       `Core colors match ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}), with minor gateway formatting drift (Hex JSD ${hexJsd.toFixed(3)}).`,
+    stealthTentativeMatch: (claimed, energy, tau, refMedianN, stage2Plan) =>
+      `Single-round Stealth colors sit within threshold τ for ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}), but its Stealth reference has only ~${Math.round(refMedianN)} samples/prompt (<=2), which is too sparse for a definitive green-light match. Supplement explicit probes (${stage2Plan?.preset === "standard" ? `+${stage2Plan.calls} Standard` : "Standard or Recommended mode"}) to confirm.`,
+    dualBaselineHiddenCotHint: (label, stdDist, stdScore, cotDist, cotScore, chosenProfile) =>
+      ` Dual-baseline check (suspected stripped thinking): ${label} standard ${stdDist.toFixed(4)} (${stdScore}/100) vs cot_low ${cotDist.toFixed(4)} (${cotScore}/100); scored against the closer ${chosenProfile} baseline.`,
+    dualBaselineHiddenCotNoRefHint: (label) =>
+      ` Dual-baseline note (suspected stripped thinking): no cot_low baseline on file for ${label}; scored against standard only, and hidden reasoning may shift colors slightly.`,
     suspicious: (claimed, energy, tau, top, recS2, stage2Plan) =>
       `Distance to ${claimed} (${energy.toFixed(4)}) sits near threshold τ (${tau.toFixed(4)}); closest match is ${top}.${formatStage2Suffix("en-US", recS2, stage2Plan)}`,
     suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate, stage2Plan) =>
@@ -370,7 +398,7 @@ const EN_US: I18nDictionary = {
       formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
     different_model: (dist, tau, pVal, mode, lowBudget) =>
       (mode === "cross_provider"
-        ? `Cross-provider hybrid distance exceeds the cross-host band (${dist.toFixed(4)} vs ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), pointing to different underlying weights or checkpoints.`
+        ? `Cross-provider hybrid distance exceeds the cross-host band (${dist.toFixed(4)} vs ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), which may reflect serving, model or version differences.`
         : `Color distributions differ (energy ${dist.toFixed(4)} > ${tau.toFixed(4)}${pVal != null ? `, permutation p=${pVal.toFixed(3)}` : ""}), indicating different model weights or checkpoint changes.`) +
       formatCrossProviderLowBudgetSuffix("en-US", mode, lowBudget),
     insufficient_data: (shared, stats) =>
@@ -384,9 +412,11 @@ const EN_US: I18nDictionary = {
       detail: (count, pct) => `${count} response(s) (${pct}) included thinking traces.`,
     },
     hidden_token_overhead: {
-      title: "Extra output tokens detected",
-      detail: (count, pct, minTokens = 35) =>
-        `${count} response(s) (${pct}) billed over ${minTokens} output tokens for a short color reply.`,
+      title: "Suspected stripped / hidden thinking tokens",
+      detail: (count, pct, minTokens = 35, medOut, medEst) =>
+        medOut != null && medEst != null
+          ? `${count} response(s) (${pct}) exposed no reasoning field yet billed far more output tokens than visible text (median ${medOut} billed vs ~${medEst} estimated visible tokens, exceeding 2.2×+25), suggesting upstream thinking with stripped reasoning blocks.`
+          : `${count} response(s) (${pct}) billed over ${minTokens} output tokens for a short color reply, suggesting hidden or stripped reasoning.`,
     },
     injected_system_prompt: {
       title: "Hidden system prompt added",
@@ -503,9 +533,10 @@ const ZH_CN: I18nDictionary = {
     match: (claimed, score) => `与 ${claimed} 一致（${score}/100）`,
     matchWithSurfaceDrift: (claimed, score) =>
       `与 ${claimed} 一致，仅输出格式略有差异（${score}/100）`,
+    stealthTentativeMatch: (claimed) => `暂定吻合 ${claimed}（伪装参考样本过少，须补显式题复核）`,
     suspicious: (claimed) => `与 ${claimed} 差异临界`,
     suspiciousLowNeighbors: (claimed) =>
-      `与 ${claimed} 差异临界，指纹库无相近模型/该网关采用混合路由`,
+      `与 ${claimed} 差异临界，未能可靠归因，原因待核实`,
     suspiciousSubagentWrapperDrift: (claimed) =>
       `核心特征贴合 ${claimed}，存在宿主封装偏移（对照裸 API 临界）`,
     sameModelVariant: (_claimed, top) => `同模型（疑似变体）：更接近 ${top}`,
@@ -518,7 +549,7 @@ const ZH_CN: I18nDictionary = {
     mismatchTentative: (claimed) => `与 ${claimed} 不符`,
     mismatchUnknown: (claimed) => `与 ${claimed} 不符`,
     mismatchLowNeighbors: (claimed) =>
-      `与 ${claimed} 不符，指纹库无相近模型/该网关采用混合路由`,
+      `与 ${claimed} 不符，未能可靠归因，原因待核实`,
     suspiciousTightUnlisted: (claimed) =>
       `与 ${claimed} 差异临界，指纹库无匹配基线（单模型收敛分布）`,
     unknownModel: (claimed, top) =>
@@ -535,8 +566,8 @@ const ZH_CN: I18nDictionary = {
           : "全库盲测自检：指纹库无高置信匹配（未收录模型或受宿主提示词/参数偏移影响）";
       }
       return clean
-        ? `未收录模型：${clean}，指纹库无相近模型/该网关采用混合路由`
-        : "全库盲测：指纹库无相近模型/该网关采用混合路由";
+        ? `未收录模型：${clean}，未能可靠归因，原因待核实`
+        : "全库盲测：未能可靠归因，原因待核实";
     },
     unknownStealthMissing: (claimed) => `${claimed} 缺少隐蔽探针基线`,
     insufficientReference: (claimed) => `参考样本不足，无法核验：${claimed}`,
@@ -547,6 +578,12 @@ const ZH_CN: I18nDictionary = {
       `色彩分布与 ${claimed} 参考样本吻合（能量距离 ${energy.toFixed(4)} <= 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}）。`,
     matchWithSurfaceDrift: (claimed, energy, tau, hexJsd) =>
       `核心色彩与 ${claimed} 一致（能量距离 ${energy.toFixed(4)} <= ${tau.toFixed(4)}），仅输出格式略有差异（Hex JSD ${hexJsd.toFixed(3)}）。`,
+    stealthTentativeMatch: (claimed, energy, tau, refMedianN, stage2Plan) =>
+      `单轮伪装探针结果落在 ${claimed} 阈值 τ 内（能量距离 ${energy.toFixed(4)} <= ${tau.toFixed(4)}），但该模型伪装参考库每题仅约 ${Math.round(refMedianN)} 个样本（≤2），单轮伪装不足以直接出具绿灯一致结论；必须补跑显式探针（${stage2Plan?.preset === "standard" ? `追加 ${stage2Plan.calls} 题标准显式复核` : "标准或推荐模式"}）确认。`,
+    dualBaselineHiddenCotHint: (label, stdDist, stdScore, cotDist, cotScore, chosenProfile) =>
+      ` 双基线对照（疑似剥离思考块）：${label} standard 距离 ${stdDist.toFixed(4)}（${stdScore}/100）vs cot_low 距离 ${cotDist.toFixed(4)}（${cotScore}/100），当前已按更贴合的 ${chosenProfile} 基线计分。`,
+    dualBaselineHiddenCotNoRefHint: (label) =>
+      ` 双基线提示（疑似剥离思考块）：库中暂无 ${label} 的 cot_low 基线，当前仅按 standard 基线比对，隐形思考可能导致色彩轻微偏移。`,
     suspicious: (claimed, energy, tau, top, recS2, stage2Plan) =>
       `与 ${claimed} 的能量距离（${energy.toFixed(4)}）接近阈值 τ（${tau.toFixed(4)}），目前最接近 ${top}。${formatStage2Suffix("zh-CN", recS2, stage2Plan)}`,
     suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate, stage2Plan) =>
@@ -625,7 +662,7 @@ const ZH_CN: I18nDictionary = {
   compareHeadlines: {
     same_model: (score, lowBudget) =>
       lowBudget
-        ? `初筛结果接近同一模型，低预算待复核（${score}/100）`
+        ? `初筛行为接近，低预算待复核（${score}/100）`
         : `两个接口行为一致，为同一模型（${score}/100）`,
     drifted: (score, lowBudget) =>
       lowBudget
@@ -650,7 +687,7 @@ const ZH_CN: I18nDictionary = {
       formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
     different_model: (dist, tau, pVal, mode, lowBudget) =>
       (mode === "cross_provider"
-        ? `跨供应商混合距离超出跨机房容差区间（${dist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），底层大概率不是同一个模型或版本不同。`
+        ? `跨供应商混合距离超出跨机房容差区间（${dist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），可能与推理环境、模型或版本差异有关。`
         : `两端色彩分布差异明显（能量距离 ${dist.toFixed(4)} > 阈值 ${tau.toFixed(4)}${pVal != null ? `，p=${pVal.toFixed(3)}` : ""}），底层不是同一个模型或版本不同。`) +
       formatCrossProviderLowBudgetSuffix("zh-CN", mode, lowBudget),
     insufficient_data: (shared, stats) =>
@@ -664,9 +701,11 @@ const ZH_CN: I18nDictionary = {
       detail: (count, pct) => `共 ${count} 条回答（${pct}）包含思考过程。`,
     },
     hidden_token_overhead: {
-      title: "输出 Token 偏高",
-      detail: (count, pct, minTokens = 35) =>
-        `共 ${count} 条简短色彩回答（${pct}）消耗了超过 ${minTokens} 个输出 Token。`,
+      title: "疑似剥离思考块（输出 Token 异常偏高）",
+      detail: (count, pct, minTokens = 35, medOut, medEst) =>
+        medOut != null && medEst != null
+          ? `共 ${count} 条回答（${pct}）未返回思考字段，但账单输出 Token 显著高于可见文本估算（中位账单 ${medOut} vs 可见估算约 ${medEst} tokens，超过 2.2×+25 阈值），疑似上游开启思考但剥离了思考块。`
+          : `共 ${count} 条简短色彩回答（${pct}）消耗了超过 ${minTokens} 个输出 Token，疑似存在隐藏或被剥离的思考开销。`,
     },
     injected_system_prompt: {
       title: "接口悄悄加了系统提示词",
@@ -827,7 +866,7 @@ export const LOW_NEIGHBOR_SCORE_CUTOFF = 82;
 export const ABG_CORE_MODE_CUTOFFS: Record<AttributionMode, number> = {
   quick: 74,
   stealth: 78,
-  standard: 81,
+  standard: 82,
   deep: 84,
 };
 export const ABG_CORE_SMALL_N_MAX_REF_REPS = 3;
@@ -843,8 +882,8 @@ export const ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 = 9;
 export const ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U = 12;
 export const ABG_CORE_MAX_EXCESS_DISPERSION = 0.08;
 
-export const LOW_NEIGHBOR_COPY_ZH = "指纹库无相近模型/该网关采用混合路由";
-export const LOW_NEIGHBOR_COPY_EN = "No close model in library / gateway uses mixed routing";
+export const LOW_NEIGHBOR_COPY_ZH = "未能可靠归因，原因待核实";
+export const LOW_NEIGHBOR_COPY_EN = "Attribution inconclusive, cause unknown";
 
 function formatLowNeighborReason(locale: Locale, gate?: AttributionGateResult): string {
   if (gate && !gate.passed && gate.reason === "excess_dispersion" && gate.excessDispersion !== null) {

@@ -1462,7 +1462,8 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
   const defaultTimeoutMs = (options.transport ?? "direct") === "relay" ? 50000 : 45000;
   const timeoutMs = Math.max(500, options.timeoutMs ?? defaultTimeoutMs);
   const maxRetries = Math.min(10, Math.max(1, Math.floor(options.maxRetries ?? 3)));
-  const maxTokensDefault = preset === "stealth" || preset === "stealth_stage2" ? 128 : 64;
+  const getJobMaxTokensDefault = (job: (typeof jobs)[number]): number =>
+    job.condition === "implicit_ui" || job.taskId.startsWith("imp_") ? 128 : 64;
   const targetSecrets = collectTargetSecrets(options.target);
   const transportConfig = {
     transport: options.transport ?? "direct",
@@ -1511,6 +1512,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
     let completed = false;
     let adaptedAttempts = 0;
     let callMaxTokensOverride: number | null = null;
+    const jobMaxTokensDefault = getJobMaxTokensDefault(job);
     const attemptLimit = mode.isAnthropicHandshake ? Math.min(maxRetries, 2) : maxRetries;
 
     for (let attempt = 1; attempt <= attemptLimit; attempt++) {
@@ -1538,7 +1540,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           job.systemPrompt,
           job.userPrompt,
           temp,
-          maxTokensDefault,
+          jobMaxTokensDefault,
           timeoutMs,
           options.signal,
           sentFlags,
@@ -1555,7 +1557,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           (res.usage.reasoning_tokens ?? 0) > 0 ||
           Boolean(res.anthropic_telemetry?.has_thinking_block);
 
-        const sentMaxTokens = sentFlags.maxTokensOverride ?? maxTokensDefault;
+        const sentMaxTokens = sentFlags.maxTokensOverride ?? jobMaxTokensDefault;
         const explicitTruncFinish =
           res.finish_reason === "length" ||
           res.finish_reason === "max_tokens" ||
@@ -1606,7 +1608,7 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
         if (
           hasDetectedThinking &&
           options.target.maxTokens == null &&
-          (adaptive.maxTokensOverride ?? maxTokensDefault) < 512
+          (adaptive.maxTokensOverride ?? jobMaxTokensDefault) < 512
         ) {
           adaptive.maxTokensOverride = 512;
         }
@@ -1844,6 +1846,9 @@ async function sendAnthropicMessagesRaw(
   const targetUrlObj = assertSafeEndpointUrl(url);
   const addrSpace = classifyUrlAddressSpace(targetUrlObj);
   const cleanApiKey = target.apiKey ? target.apiKey.trim() : "";
+  if (cleanApiKey && /[\r\n\0]/.test(cleanApiKey)) {
+    throw new Error("Invalid control characters in API key");
+  }
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -2128,13 +2133,36 @@ async function fetchOneThinkingBlock(
  * thinking blocks, but cannot rule out a relay verifying its own self-issued signatures; use
  * `crossVerifyThinkingSignature` against a trusted reference endpoint to verify shared official keys.
  */
+export function supportsAnthropicThinkingSignature(
+  protocol: ApiProtocol | string | undefined,
+  baseUrl = "",
+  model = ""
+): boolean {
+  const proto = normalizeProtocol(protocol, baseUrl, model);
+  if (proto !== "anthropic-messages") return false;
+  const basePathLower = (() => {
+    try {
+      return new URL(baseUrl.trim()).pathname.replace(/\/+$/, "").toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const pinsNonAnthropicPath =
+    basePathLower.endsWith("/chat/completions") ||
+    basePathLower.endsWith("/responses") ||
+    basePathLower.includes("/ai/run") ||
+    basePathLower.includes("/ai/v1") ||
+    basePathLower.includes("/compatible-mode") ||
+    basePathLower.endsWith("/openai");
+  return !pinsNonAnthropicPath;
+}
+
 export async function verifyEndpointThinkingSignature(
   target: CollectorTarget,
   options: SignatureVerifyOptions = {}
 ): Promise<ThinkingSignatureCheckResult> {
   const tStart = performance.now();
-  const proto = normalizeProtocol(target.protocol, target.baseUrl, target.model);
-  if (proto !== "anthropic-messages" && !target.model.toLowerCase().includes("claude")) {
+  if (!supportsAnthropicThinkingSignature(target.protocol, target.baseUrl, target.model)) {
     return {
       status: "unsupported_protocol",
       responseId: null,
@@ -2290,6 +2318,29 @@ export async function crossVerifyThinkingSignature(
   options: SignatureVerifyOptions = {}
 ): Promise<CrossSignatureCheckResult> {
   const tStart = performance.now();
+  if (
+    !supportsAnthropicThinkingSignature(
+      sourceTarget.protocol,
+      sourceTarget.baseUrl,
+      sourceTarget.model
+    ) ||
+    !supportsAnthropicThinkingSignature(
+      verifierTarget.protocol,
+      verifierTarget.baseUrl,
+      verifierTarget.model
+    )
+  ) {
+    return {
+      status: "error",
+      sourceResponseId: null,
+      sourceSignatureKind: "none",
+      sourceSignatureLen: 0,
+      originalHttpStatus: null,
+      tamperedHttpStatus: null,
+      detail: "Cross-endpoint thinking signature verification requires Anthropic Messages endpoints on both sides.",
+      elapsedMs: Math.round(performance.now() - tStart),
+    };
+  }
   try {
     const first = await fetchOneThinkingBlock(sourceTarget, options);
     if (!first.signature) {

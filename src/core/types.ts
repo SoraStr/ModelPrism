@@ -2,6 +2,12 @@ export type Locale = "en-US" | "zh-CN";
 export type ProbeLang = "en" | "zh" | "ru" | "ar";
 export type ProbeFormat = "hex" | "rgb_triplet" | "single_word";
 export type ProbeCondition = "random" | "favorite" | "semantic_anchor" | "implicit_ui";
+export type CamouflageMode = "none" | "paraphrase" | "code_todo" | "multiturn" | "mixed";
+
+export interface ProbeMessage {
+  role: "user" | "assistant";
+  content: string;
+}
 
 export type ApiProtocol =
   | "auto"
@@ -136,6 +142,8 @@ export interface ProbeSample {
   explicit_reasoning?: string;
   /** Mandatory per-sample provenance tag for subagent-enrolled baselines (model, agent, subscription). */
   agent_enrollment?: AgentEnrollmentMeta;
+  /** Optional camouflage variant tag (e.g. "canonical", "paraphrase:p1", "code_todo:css", "multiturn:ts"). */
+  camouflage_variant?: string;
   parsed: ParsedColorResponse;
 }
 
@@ -200,6 +208,8 @@ export interface ReferenceModel {
   cotImplicitCells?: Record<string, ReferenceCell>;
   /** Provenance metadata when this reference cluster was enrolled via Skill subagent mode. */
   agentEnrollment?: AgentEnrollmentMeta;
+  /** Optional ISO-8601 release timestamp used for automatic "New Models" discovery in LibraryView. */
+  releasedAt?: string;
   isCustom?: boolean;
 }
 
@@ -301,6 +311,8 @@ export interface DemoScenariosData {
 }
 
 export type ProbePreset =
+  | "recommended"
+  | "recommended_stage2"
   | "quick"
   | "stage2"
   | "stage2_confirm"
@@ -397,6 +409,10 @@ export interface CollectOptions {
   timeoutMs?: number;
   maxRetries?: number;
   seed?: number;
+  /** Anti-evasion prompt camouflage mode (defaults to "none" for canonical prompts.json). */
+  camouflage?: CamouflageMode;
+  /** Optional random per-request pacing jitter in milliseconds to break burst-pattern detectors. */
+  jitterMs?: number;
   signal?: AbortSignal;
   onSample?: (sample: ProbeSample, progress: CollectorProgress) => void;
   onError?: (error: Error, trialKey: string) => void;
@@ -575,6 +591,8 @@ export interface VerificationReport {
   insufficientData?: boolean;
   /** True when the claimed baseline exists in the library but lacks enough repeated overlapping cells to score reliably. */
   insufficientReference?: boolean;
+  /** True when a single-round Stealth match was capped at tentative (`suspicious`) because the implicit reference is too sparse (refMedianN <= 2). */
+  tentativeMatch?: boolean;
   /** True when the closest confirmed substitute belongs to the same model family (direction-neutral). */
   sameFamilySubstitution?: boolean;
   /** @deprecated Legacy alias of `sameFamilySubstitution` (does not imply tier direction). */
@@ -645,7 +663,7 @@ export interface CompareReport {
   locale: Locale;
   compareMode?: CompareMode;
   verdict: CompareVerdictLevel;
-  /** True when cross-provider comparison ran on <=12 shared prompts (low-budget screening only; re-run Standard/Deep before concluding). */
+  /** Cross-provider screening outside the bilingual S2 20×6 reference design. */
   lowBudgetScreening?: boolean;
   similarityScore: number; // 0-100
   /** Legacy pure single-metric similarity score (distanceToMatchScore, tau -> 68) preserved for auditability. */

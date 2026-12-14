@@ -200,6 +200,8 @@ export interface ReferenceModel {
   cotImplicitCells?: Record<string, ReferenceCell>;
   /** Provenance metadata when this reference cluster was enrolled via Skill subagent mode. */
   agentEnrollment?: AgentEnrollmentMeta;
+  /** Optional ISO-8601 release timestamp used for automatic "New Models" discovery in LibraryView. */
+  releasedAt?: string;
   isCustom?: boolean;
 }
 
@@ -301,6 +303,8 @@ export interface DemoScenariosData {
 }
 
 export type ProbePreset =
+  | "recommended"
+  | "recommended_stage2"
   | "quick"
   | "stage2"
   | "stage2_confirm"
@@ -575,6 +579,8 @@ export interface VerificationReport {
   insufficientData?: boolean;
   /** True when the claimed baseline exists in the library but lacks enough repeated overlapping cells to score reliably. */
   insufficientReference?: boolean;
+  /** True when a single-round Stealth match was capped at tentative (`suspicious`) because the implicit reference is too sparse (refMedianN <= 2). */
+  tentativeMatch?: boolean;
   /** True when the closest confirmed substitute belongs to the same model family (direction-neutral). */
   sameFamilySubstitution?: boolean;
   /** @deprecated Legacy alias of `sameFamilySubstitution` (does not imply tier direction). */
@@ -645,7 +651,7 @@ export interface CompareReport {
   locale: Locale;
   compareMode?: CompareMode;
   verdict: CompareVerdictLevel;
-  /** True when cross-provider comparison ran on <=12 shared prompts (low-budget screening only; re-run Standard/Deep before concluding). */
+  /** Cross-provider screening outside the bilingual S2 20×6 reference design. */
   lowBudgetScreening?: boolean;
   similarityScore: number; // 0-100
   /** Legacy pure single-metric similarity score (distanceToMatchScore, tau -> 68) preserved for auditability. */

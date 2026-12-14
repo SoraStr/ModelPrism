@@ -25,6 +25,7 @@ import {
   detectQueryAnomalies,
   energyPermutationTest,
   groupSamplesByCell,
+  isHiddenTokenOverheadSample,
   median,
   rgbToHex,
   shannonEntropyBits,
@@ -271,12 +272,15 @@ function composeFinalScoreFromBase(params: {
             ? "轻度系统提示词注入"
             : "Mild system prompt injection",
       });
-    } else if (byCode.has("hidden_token_overhead")) {
-      channelItems.push({
-        code: "channel_hidden_token_overhead",
-        penalty: 5,
-        label: zh ? "存在隐藏 Token 开销" : "Hidden token overhead",
-      });
+    } else {
+      const hiddenOverhead = byCode.get("hidden_token_overhead");
+      if (hiddenOverhead && hiddenOverhead.severity !== "info") {
+        channelItems.push({
+          code: "channel_hidden_token_overhead",
+          penalty: 5,
+          label: zh ? "存在隐藏 Token 开销" : "Hidden token overhead",
+        });
+      }
     }
 
     if (
@@ -422,7 +426,17 @@ export function applySignatureCheckToReport(
   let headline = report.headline;
   if (report.verdict === "match" && report.claimedModelResolved) {
     const dict = getDictionary(report.locale);
-    const hasSurfaceDrift = report.claimedModelResolved.metrics.hex_jsd >= 0.55;
+    const sameBaseTopAgent =
+      report.topCandidate &&
+      report.topCandidate.agentEnrollment &&
+      report.topCandidate.modelId !== report.claimedModelResolved.modelId &&
+      report.topCandidate.agentEnrollment.baseModelId.toLowerCase() ===
+        report.claimedModelResolved.modelId.toLowerCase() &&
+      report.topCandidate.metrics.energy_reg <= report.claimedModelResolved.metrics.energy_reg
+        ? report.topCandidate
+        : null;
+    const matchedCandidate = sameBaseTopAgent ?? report.claimedModelResolved;
+    const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
     const claimedDisplay = formatModelDisplayLabel(
       report.claimedModelResolved.modelId,
       report.claimedModelResolved.agentEnrollment
@@ -579,6 +593,9 @@ export function classifyAttributionMode(
   const isImplicit = nCells > 0 && keys.every((k) => k.startsWith("imp_"));
   if (isImplicit) return "stealth";
   if (nCells <= 12) return "quick";
+  const isMixed =
+    keys.some((k) => k.startsWith("imp_")) && keys.some((k) => !k.startsWith("imp_"));
+  if (isMixed && medReps < 3) return "standard";
   if (nCells >= 30 || medReps >= 5) return "deep";
   return "standard";
 }
@@ -830,7 +847,11 @@ function selectThreshold(
   const nCells = cellCounts.length;
   const metric: "u_reg_clipped" | "energy_reg" = useUStat ? "u_reg_clipped" : "energy_reg";
   const allStealth = cellKeys.length > 0 && cellKeys.every((k) => k.startsWith("imp_"));
-  const stage2MinReps = allStealth ? 4 : 5;
+  const isMixedWide =
+    nCells >= 30 &&
+    cellKeys.some((k) => k.startsWith("imp_")) &&
+    cellKeys.some((k) => !k.startsWith("imp_"));
+  const stage2MinReps = allStealth || isMixedWide ? 4 : 5;
   const queryHasDeepReps = queryMedReps >= stage2MinReps;
   const effectiveHasDeepReps = effectiveMedReps >= stage2MinReps;
   const stageUsed: "stage1" | "stage2" =
@@ -1081,10 +1102,19 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const validWithReasoning = validSamples.filter(sampleHasReasoning).length;
   const queryCotRate =
     validSamples.length > 0 ? validWithReasoning / validSamples.length : 0;
-  // Subagent replies hide host internal reasoning tokens, so always evaluate both standard and cot_low
-  // profiles during subagent self-audits to avoid missing thinking-enabled baselines.
+  const eligibleRatioSamples = options.samples.filter(
+    (s) => (s.raw_text ?? "").trim().length > 0 && (s.usage?.output_tokens ?? 0) > 0
+  );
+  const suspectedHiddenCotCount = eligibleRatioSamples.filter(isHiddenTokenOverheadSample).length;
+  const hasHiddenThinkingSignal =
+    eligibleRatioSamples.length > 0 &&
+    suspectedHiddenCotCount >= Math.max(3, Math.ceil(eligibleRatioSamples.length * 0.08));
+  // Subagent replies hide host internal reasoning tokens, and stripped-thinking relays bill high
+  // output tokens without reasoning fields; evaluate both standard and cot_low baselines in both cases.
   const evaluateCotProfile =
-    queryCotRate >= 0.15 || options.scoringMode === "subagent_self_audit";
+    queryCotRate >= 0.15 ||
+    hasHiddenThinkingSignal ||
+    options.scoringMode === "subagent_self_audit";
   const latencies = options.samples
     .map((s) => s.latency_ms)
     .filter((v): v is number => v != null && Number.isFinite(v));
@@ -1216,6 +1246,16 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
 
   const candidates: CandidateMatch[] = [];
   const modelCellsCache = new Map<string, Record<string, CellSummary>>();
+  const dualProfileSnapshots = new Map<
+    string,
+    {
+      stdMetrics: CandidateMatch["metrics"];
+      cotMetrics: CandidateMatch["metrics"];
+      chosenProfile: "standard" | "cot_low";
+      stdRefMedN: number | null;
+      cotRefMedN: number | null;
+    }
+  >();
   const claimedDescriptor = claimedRef ?? { id: options.claimedModel };
   let claimedRefCoverage: { sharedCells: number; jointQualifiedCells: number } | null = null;
 
@@ -1278,11 +1318,13 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     const stdScored = scoreProfile(stdCells, "standard");
 
     let chosen = stdScored.qualified ? stdScored : null;
+    let cotScoredQualified: typeof chosen = null;
     if (evaluateCotProfile) {
       const cotCells = getCotModelCells(model, cellMode);
       if (cotCells) {
         const cotScored = scoreProfile(cotCells, "cot_low");
         if (cotScored.qualified) {
+          cotScoredQualified = cotScored;
           if (!chosen) {
             chosen = cotScored;
           } else {
@@ -1295,6 +1337,21 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           }
         }
       }
+    }
+    if (hasHiddenThinkingSignal && stdScored.qualified && cotScoredQualified && chosen) {
+      const stdSharedNs = stdScored.agg.sharedCells
+        .map((ck) => stdScored.refCells[ck]?.n_valid)
+        .filter((v): v is number => v != null);
+      const cotSharedNs = cotScoredQualified.agg.sharedCells
+        .map((ck) => cotScoredQualified!.refCells[ck]?.n_valid)
+        .filter((v): v is number => v != null);
+      dualProfileSnapshots.set(model.id, {
+        stdMetrics: stdScored.agg.metrics,
+        cotMetrics: cotScoredQualified.agg.metrics,
+        chosenProfile: chosen.profile,
+        stdRefMedN: median(stdSharedNs),
+        cotRefMedN: median(cotSharedNs),
+      });
     }
 
     if (claimedRef && model.id === claimedRef.id) {
@@ -1381,6 +1438,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   let insufficientReference = false;
   let sameFamilyDowngrade = false;
   let sameModelVariant = false;
+  let tentativeMatch = false;
   let recommendStage2 = false;
   let attributionConfirmed = false;
   let matchScore = 0;
@@ -1409,6 +1467,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     mode: nextStage2Preset === "stage2_confirm" ? "independent" : "append",
     calls: getPresetScheduleSpec(nextStage2Preset).expectedCalls,
   };
+  let effectiveStage2Plan: Stage2Recommendation = nextStage2Plan;
 
   const syncEffectiveThreshold = (
     eff: { metric: "u_reg_clipped" | "energy_reg"; tau: number },
@@ -1458,6 +1517,14 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const topDisplay = topCandidate
     ? formatModelDisplayLabel(topCandidate.modelId, topCandidate.agentEnrollment)
     : null;
+
+  let sameBaseAgentMatch: {
+    dist: number;
+    tau: number;
+    tauHybrid: number;
+    protocol: string;
+    metric: "u_reg_clipped" | "energy_reg";
+  } | null = null;
 
   if (!claimedRef || !claimedCandidate) {
     const missingStealthBaseline =
@@ -1601,8 +1668,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     // When a subagent self-audit checks against a bare-API claimed model, if a subagent-enrolled
     // wrapper cluster for the SAME underlying model ranks #1 and passes its strict cutoff cleanly,
     // treat it as a verified match corroborated by the same-model wrapper baseline.
-    let sameBaseAgentMatch: { dist: number; tau: number; protocol: string; metric: "u_reg_clipped" | "energy_reg" } | null =
-      null;
     if (
       options.scoringMode === "subagent_self_audit" &&
       !claimedRef.agentEnrollment &&
@@ -1627,6 +1692,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         sameBaseAgentMatch = {
           dist: effTopAgent.dist,
           tau: effTopAgent.tau,
+          tauHybrid: topAgentThresh.tauHybrid,
           protocol: topAgentThresh.protocol,
           metric: effTopAgent.metric,
         };
@@ -1653,7 +1719,17 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           claimedCandidate.metrics.hex_jsd <= 0.55 &&
           dClaimed <= tau * 1.5));
 
-    if ((dClaimed <= tau && !hasBetterOther) || sameBaseAgentMatch !== null) {
+    const isSparseStealthMatchBlocked =
+      isImplicit &&
+      thresh.stageUsed !== "stage2" &&
+      sameBaseAgentMatch === null &&
+      claimedRefMedianN !== null &&
+      claimedRefMedianN <= 2;
+
+    if (
+      ((dClaimed <= tau && !hasBetterOther) || sameBaseAgentMatch !== null) &&
+      !isSparseStealthMatchBlocked
+    ) {
       verdict = "match";
       attributionConfirmed = true;
       const matchDist = sameBaseAgentMatch ? sameBaseAgentMatch.dist : dClaimed;
@@ -1678,6 +1754,29 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             matchedCandidate.metrics.hex_jsd
           )
         : dict.verdictSummaries.match(claimedDisplay, matchDist, matchTau, permutationPValue);
+    } else if (dClaimed <= tau && !hasBetterOther && isSparseStealthMatchBlocked) {
+      // Hard constraint: single-round Stealth against a sparse implicit reference (refMedianN <= 2)
+      // must never issue a green-light `match`. Cap at tentative match (`suspicious`) and prompt
+      // explicit probes to confirm.
+      verdict = "suspicious";
+      tentativeMatch = true;
+      attributionConfirmed = false;
+      recommendStage2 = true;
+      if (!options.recommendedStage2Override && Object.keys(claimedRef.cells ?? {}).length >= 5) {
+        effectiveStage2Plan = {
+          preset: "standard",
+          mode: "append",
+          calls: getPresetScheduleSpec("standard").expectedCalls,
+        };
+      }
+      headline = dict.verdictHeadlines.stealthTentativeMatch(claimedDisplay);
+      summary = dict.verdictSummaries.stealthTentativeMatch(
+        claimedDisplay,
+        dClaimed,
+        tau,
+        claimedRefMedianN,
+        effectiveStage2Plan
+      );
     } else if (dClaimed <= suspiciousCeiling || (dClaimed <= tau && hasBetterOther)) {
       verdict = "suspicious";
       recommendStage2 = thresh.stageUsed === "stage1";
@@ -1924,7 +2023,13 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       }
     }
 
-    if (isImplicit && verdict !== "match" && claimedRefMedianN !== null && claimedRefMedianN <= 3) {
+    if (
+      isImplicit &&
+      verdict !== "match" &&
+      !tentativeMatch &&
+      claimedRefMedianN !== null &&
+      claimedRefMedianN <= 3
+    ) {
       summary += dict.verdictSummaries.stealthSmallBaselineHint(claimedDisplay, claimedRefMedianN);
     } else if (
       !isImplicit &&
@@ -1938,6 +2043,42 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     }
   }
 
+  const hiddenOverheadAnomaly = anomalies.find((a) => a.code === "hidden_token_overhead");
+  if (hiddenOverheadAnomaly && !insufficientData && !insufficientReference) {
+    const dualTargetId = claimedCandidate?.modelId ?? topCandidate?.modelId ?? null;
+    const dualLabel = claimedCandidate
+      ? claimedDisplay
+      : topDisplay;
+    if (dualTargetId && dualLabel) {
+      const snap = dualProfileSnapshots.get(dualTargetId);
+      let dualHint: string;
+      if (snap) {
+        const stdT =
+          snap.stdRefMedN !== null
+            ? selectThreshold(thresholds, queryCells, canUseUStat, options.stage, snap.stdRefMedN)
+            : thresh;
+        const cotT =
+          snap.cotRefMedN !== null
+            ? selectThreshold(thresholds, queryCells, canUseUStat, options.stage, snap.cotRefMedN)
+            : thresh;
+        const effStd = candidateEffectiveMetric(snap.stdMetrics, stdT);
+        const effCot = candidateEffectiveMetric(snap.cotMetrics, cotT);
+        dualHint = dict.verdictSummaries.dualBaselineHiddenCotHint(
+          dualLabel,
+          effStd.dist,
+          distanceToMatchScore(effStd.dist, effStd.tau),
+          effCot.dist,
+          distanceToMatchScore(effCot.dist, effCot.tau),
+          snap.chosenProfile
+        );
+      } else {
+        dualHint = dict.verdictSummaries.dualBaselineHiddenCotNoRefHint(dualLabel);
+      }
+      summary += dualHint;
+      hiddenOverheadAnomaly.detail += dualHint;
+    }
+  }
+
   const scoringMode: ScoringMode = options.scoringMode ?? "endpoint";
   const rawColorMatchScore = matchScore;
   let scoreBreakdown: CompositeScoreBreakdown | undefined;
@@ -1948,12 +2089,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     let hybridColorScore: number | null = null;
 
     if (claimedRef && claimedCandidate) {
-      const useMatchedTopAgent =
-        options.scoringMode === "subagent_self_audit" &&
-        !claimedRef.agentEnrollment &&
-        verdict === "match" &&
-        topCandidate !== null &&
-        isSameBaseModelPair(claimedRef, topCandidate);
+      const useMatchedTopAgent = sameBaseAgentMatch !== null && topCandidate !== null;
       const scoreTarget = useMatchedTopAgent && topCandidate ? topCandidate : claimedCandidate;
       const resolvedClaimed = useMatchedTopAgent
         ? { metric: effectiveMetric, dist: scoreTarget.metrics[effectiveMetric] ?? scoreTarget.metrics.energy_reg, tau: effectiveTauMid }
@@ -1961,7 +2097,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       primaryColorScore = distanceToCompositeColorScore(resolvedClaimed.dist, resolvedClaimed.tau);
       hybridColorScore = distanceToCompositeColorScore(
         scoreTarget.metrics.hybrid,
-        claimedThresh.tauHybrid
+        useMatchedTopAgent && sameBaseAgentMatch ? sameBaseAgentMatch.tauHybrid : claimedThresh.tauHybrid
       );
       baseColorScore = Math.round(0.7 * primaryColorScore + 0.3 * hybridColorScore);
       if (verdict === "match") {
@@ -2020,7 +2156,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     matchScore = scoreBreakdown.finalScore;
 
     if (verdict === "match" && claimedRef && claimedCandidate) {
-      const hasSurfaceDrift = claimedCandidate.metrics.hex_jsd >= 0.55;
+      const matchedCandidate =
+        sameBaseAgentMatch !== null && topCandidate ? topCandidate : claimedCandidate;
+      const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
       headline = hasSurfaceDrift
         ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedDisplay, matchScore)
         : dict.verdictHeadlines.match(claimedDisplay, matchScore);
@@ -2062,11 +2200,12 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     topCandidates,
     insufficientData,
     ...(insufficientReference ? { insufficientReference: true } : {}),
+    ...(tentativeMatch ? { tentativeMatch: true } : {}),
     sameFamilySubstitution: sameFamilyDowngrade,
     sameFamilyDowngrade,
     sameModelVariant,
     recommendStage2,
-    ...(recommendStage2 ? { recommendedStage2: nextStage2Plan } : {}),
+    ...(recommendStage2 ? { recommendedStage2: effectiveStage2Plan } : {}),
     ...(options.stage2Mode ? { stage2Mode: options.stage2Mode } : {}),
     attributionMetric: "energy_hybrid",
     attributionConfirmed,
@@ -2295,7 +2434,14 @@ export async function compareEndpoints(options: CompareOptions): Promise<Compare
   }
 
   const rawSimilarityScore = distanceToMatchScore(distPrimary, effTauMid);
-  const lowBudgetScreening = compareMode === "cross_provider" && nShared <= 12;
+  // S2 used the bilingual 20-cell explicit battery, six repetitions per side.
+  // Extra languages or implicit prompts cannot make shallow sampling conclusive.
+  const lowBudgetScreening = compareMode === "cross_provider" && (
+    nShared !== 20 ||
+    minMedianReps < 6 ||
+    qualifiedSharedCells !== 20 ||
+    !sharedKeys.every((key) => /^(?:hex_(?:random|favorite|warm|nature|ocean|calm|night)|rgb_(?:random|favorite|warm))\|(en|zh)$/.test(key))
+  );
   const sameGatewayTauHybrid =
     minMedianReps >= 5 ? thresholds.cutoffs.B6v6.hybrid.tau_mid : thresholds.cutoffs.B3v3.hybrid.tau_mid;
   const sameGatewayHybridCap = sameGatewayTauHybrid * 1.3;

@@ -9,6 +9,7 @@ import {
   CompareModeSwitch,
   CustomHeadersEditor,
   EndpointHttpHint,
+  matchProviderPresetByUrl,
   OFFICIAL_PROVIDER_KEYS,
   PROVIDER_PRESETS,
   ProviderPresetChips,
@@ -368,6 +369,7 @@ export const EasyStep3SingleCard: React.FC<Step3SingleProps> = ({
             </span>
             <ProviderPresetChips
               keys={OFFICIAL_PROVIDER_KEYS}
+              selected={matchProviderPresetByUrl(baseUrl)}
               ariaLabel={strings.check.quickPreset}
               onSelect={(k) => {
                 const p = PROVIDER_PRESETS[k];

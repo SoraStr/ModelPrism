@@ -1,4 +1,5 @@
 import {
+  applySignatureCheckToReport,
   computeAggregateDistance,
   computeExcessDispersion,
   groupSamplesByCell,
@@ -185,19 +186,39 @@ export async function analyzeAuditForensics(options: {
     const refModel = resolveReferenceModel(library, ep.claimedModel);
     resolvedRefs.set(ep.label, refModel);
 
-    const verdict = await verifyEndpoint({
-      claimedModel: ep.claimedModel,
-      samples: ep.samples,
-      plannedCalls: ep.plannedCalls,
-      failedCalls: ep.failedCalls,
-      locale,
-      library,
-      thresholds,
-      permutations: 200,
-      scoringMode,
-      signatureCheck:
-        scoringMode === "endpoint" ? options.sigChecks?.[ep.label] ?? null : null,
-    });
+    const epSigCheck =
+      scoringMode === "endpoint" ? options.sigChecks?.[ep.label] ?? null : null;
+    const canReuseExisting = Boolean(
+      sourceMode === "live_probe" &&
+        ep.existingReport &&
+        ep.existingReport.locale === locale &&
+        ep.existingReport.queryStats.totalResponses === ep.samples.length &&
+        (ep.plannedCalls == null ||
+          ep.existingReport.queryStats.plannedCalls === ep.plannedCalls) &&
+        (ep.failedCalls == null ||
+          ep.existingReport.queryStats.failedCalls === ep.failedCalls) &&
+        Boolean(ep.existingReport.scoreBreakdown?.channelSignalsExcluded) ===
+          (scoringMode === "subagent_self_audit")
+    );
+
+    const verdict = canReuseExisting
+      ? epSigCheck
+        ? applySignatureCheckToReport(ep.existingReport!, epSigCheck)
+        : ep.existingReport!
+      : await verifyEndpoint({
+          claimedModel: ep.claimedModel,
+          ...(ep.modelBinding ? { modelBinding: ep.modelBinding } : {}),
+          samples: ep.samples,
+          plannedCalls: ep.plannedCalls,
+          failedCalls: ep.failedCalls,
+          ...(ep.stage ? { stage: ep.stage } : {}),
+          ...(ep.stage2Mode ? { stage2Mode: ep.stage2Mode } : {}),
+          locale,
+          library,
+          thresholds,
+          scoringMode,
+          signatureCheck: epSigCheck,
+        });
 
     const pureColor = rankPureColorAgainstLibrary(ep, library, refModel);
     const leakedFindings = scanLeakedTagsAndRawAnomalies(ep);

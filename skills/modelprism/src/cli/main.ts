@@ -397,6 +397,9 @@ async function executeCheckCore(options: {
   return {
     model: options.model,
     claimedModel: effectiveClaimed,
+    modelBinding: binding,
+    stage: (stage1Report || isResumeStage2 ? "stage2" : "auto") as "stage2" | "auto",
+    stage2Mode: stage1Report || isResumeStage2 ? options.stage2Mode : undefined,
     protocolUsed: collectRes.protocolUsed,
     protocolFallbackFrom: collectRes.protocolFallbackFrom,
     samples: activeSamples,
@@ -537,13 +540,10 @@ async function runCli(argv: readonly string[]): Promise<number> {
       });
 
       let sigCheck: ThinkingSignatureCheckResult | undefined;
-      if (
-        getBoolFlag(args, "with-sig") &&
-        (res.protocolUsed === "anthropic-messages" || isClaudeFamilyModel(model))
-      ) {
+      if (getBoolFlag(args, "with-sig") && res.protocolUsed === "anthropic-messages") {
         logProgress(quiet, `Running Claude 1-bit signature verification on ${model}...`);
         sigCheck = await verifyEndpointThinkingSignature(
-          { baseUrl, apiKey, model, protocol: "anthropic-messages", extraHeaders },
+          { baseUrl, apiKey, model, protocol: res.protocolUsed, extraHeaders },
           { transport: "direct", timeoutMs, signal: controller.signal }
         );
         res.report = applySignatureCheckToReport(res.report, sigCheck);
@@ -554,6 +554,9 @@ async function runCli(argv: readonly string[]): Promise<number> {
           {
             label: model,
             claimedModel: res.claimedModel,
+            modelBinding: res.modelBinding,
+            stage: res.stage,
+            stage2Mode: res.stage2Mode,
             samples: res.samples,
             plannedCalls: res.plannedCalls,
             failedCalls: res.failedCalls,
@@ -695,8 +698,15 @@ async function runCli(argv: readonly string[]): Promise<number> {
         let combinedSamples = res.samples;
         let combinedPlanned = res.plannedCalls;
         let combinedFailed = res.failedCalls;
+        const didCombineStealth = Boolean(
+          includeStealth &&
+            preset !== "stealth" &&
+            preset !== "stealth_stage2" &&
+            preset !== "recommended" &&
+            preset !== "recommended_stage2"
+        );
 
-        if (includeStealth && preset !== "stealth" && preset !== "stealth_stage2") {
+        if (didCombineStealth) {
           logProgress(quiet, `  ${m}: running Stealth implicit CSS supplement...`);
           const stealthRes = await executeCheckCore({
             baseUrl,
@@ -721,6 +731,15 @@ async function runCli(argv: readonly string[]): Promise<number> {
           combinedFailed += stealthRes.failedCalls;
         }
 
+        if (withSig && res.protocolUsed === "anthropic-messages") {
+          logProgress(quiet, `  ${m}: running Claude 1-bit thinking signature check...`);
+          sigChecks[m] = await verifyEndpointThinkingSignature(
+            { baseUrl, apiKey, model: m, protocol: res.protocolUsed, extraHeaders },
+            { transport: "direct", timeoutMs, signal: controller.signal }
+          );
+          res.report = applySignatureCheckToReport(res.report, sigChecks[m]);
+        }
+
         protocolNotes[m] = {
           used: res.protocolUsed,
           fallbackFrom: res.protocolFallbackFrom,
@@ -728,20 +747,14 @@ async function runCli(argv: readonly string[]): Promise<number> {
         endpointSets.push({
           label: m,
           claimedModel: res.claimedModel,
+          modelBinding: res.modelBinding,
+          stage: res.stage,
+          stage2Mode: res.stage2Mode,
           samples: combinedSamples,
           plannedCalls: combinedPlanned,
           failedCalls: combinedFailed,
-          existingReport: res.report,
+          existingReport: didCombineStealth ? undefined : res.report,
         });
-
-        if (withSig && (res.protocolUsed === "anthropic-messages" || isClaudeFamilyModel(m))) {
-          logProgress(quiet, `  ${m}: running Claude 1-bit thinking signature check...`);
-          sigChecks[m] = await verifyEndpointThinkingSignature(
-            { baseUrl, apiKey, model: m, protocol: "anthropic-messages", extraHeaders },
-            { transport: "direct", timeoutMs, signal: controller.signal }
-          );
-          res.report = applySignatureCheckToReport(res.report, sigChecks[m]);
-        }
 
         endpointsArchive.push({
           requestModelId: m,
@@ -779,7 +792,9 @@ async function runCli(argv: readonly string[]): Promise<number> {
           if (
             pair.suspectedSharedBackend &&
             isClaudeFamilyModel(pair.modelA) &&
-            isClaudeFamilyModel(pair.modelB)
+            isClaudeFamilyModel(pair.modelB) &&
+            protocolNotes[pair.modelA]?.used === "anthropic-messages" &&
+            protocolNotes[pair.modelB]?.used === "anthropic-messages"
           ) {
             logProgress(
               quiet,
@@ -939,8 +954,8 @@ async function runCli(argv: readonly string[]): Promise<number> {
       if (getBoolFlag(args, "with-cross-sig")) {
         logProgress(quiet, `Running Claude cross-endpoint signature verification...`);
         crossSig = await crossVerifyThinkingSignature(
-          { baseUrl: baseUrlA, apiKey: apiKeyA, model: modelA, protocol: "anthropic-messages", extraHeaders: headersA },
-          { baseUrl: baseUrlB, apiKey: apiKeyB, model: modelB, protocol: "anthropic-messages", extraHeaders: headersB },
+          { baseUrl: baseUrlA, apiKey: apiKeyA, model: modelA, protocol: resA.protocolUsed, extraHeaders: headersA },
+          { baseUrl: baseUrlB, apiKey: apiKeyB, model: modelB, protocol: resB.protocolUsed, extraHeaders: headersB },
           { transport: "direct", timeoutMs, signal: controller.signal }
         );
       }

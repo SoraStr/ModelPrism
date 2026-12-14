@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.8.0";
+export const APP_VERSION = "1.8.1";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -25,11 +25,99 @@ export interface ReleaseNoteEntry {
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
   {
+    version: "1.8.1",
+    date: "2026-12-14",
+    headline: {
+      "zh-CN": "盲复核可按需开启，报告可追溯每轮用量，跨供应商对比明确标注初筛结果。",
+      "en-US": "Opt in to blind checks, review usage by round, and see which cross-provider results need further testing.",
+    },
+    items: [
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "专业模式新增可选盲复核",
+          "en-US": "Optional blind checks in Expert Mode",
+        },
+        detail: {
+          "zh-CN":
+            "使用中转请求时，可手动追加最多 15 题，检查换一种提问方式后回答是否一致。自动盲复核默认关闭。关闭“拿不准时自动加测”也会一并关闭自动盲复核。",
+          "en-US":
+            "With Edge Relay, run up to 15 extra probes to check whether responses stay consistent when prompts change. Automatic blind checks are off by default. Turning off automatic rechecks also disables automatic blind checks.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "盲复核使用最终判定的样本",
+          "en-US": "Blind checks use the final sample batch",
+        },
+        detail: {
+          "zh-CN":
+            "快速初筛后，若完成了独立复核，盲复核会使用新采集的 60 条样本。独立复核失败或取消时，自动盲复核也会停止。报告按实际响应数和有效回答数显示进度与结果。",
+          "en-US":
+            "After a Quick screen and an independent recheck, the blind check uses the 60 fresh samples. If the recheck fails or is cancelled, the automatic blind check stops too. Reports show how many responses arrived and how many were valid.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "可逐轮核对请求数和 Token 用量",
+          "en-US": "Request counts and token estimates by round",
+        },
+        detail: {
+          "zh-CN":
+            "专业模式单端报告显示累计请求数，包含客户端重试。导出的 JSON 列出各轮用量、合计和盲复核使用的主测样本编号。Token 估算只覆盖已返回的样本。",
+          "en-US":
+            "Single-endpoint reports in Expert Mode count client retries in the request total. JSON exports include usage by round, totals, and the main sample IDs used for the blind check. Token estimates cover returned samples only.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "跨供应商对比区分初筛与深度复核",
+          "en-US": "Clearer guidance for cross-provider comparisons",
+        },
+        detail: {
+          "zh-CN":
+            "快速、标准、混合实验和伪装档的跨供应商结果均标为初筛。无论两端表现接近还是差异明显，建议用深度档复核（中英 20 组，每侧每组 6 题）。有效样本不足时仍会提示待复核。",
+          "en-US":
+            "Cross-provider results from Quick, Standard, Mixed beta and Stealth are preliminary. Recheck both close matches and large differences with Deep (20 English and Chinese groups, 6 probes per group on each side). Limited coverage still triggers a warning.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "新增 72 题混合实验档",
+          "en-US": "New 72-probe Mixed beta preset",
+        },
+        detail: {
+          "zh-CN":
+            "一次检测包含 32 道隐式题和 40 道显式题。这套组合尚未独立校准。专业模式单端检测默认选择标准档（60 题），库外盲测也建议使用标准档。",
+          "en-US":
+            "Mixed beta combines 32 implicit and 40 explicit probes in one run. This combination awaits separate calibration. Standard (60 probes) is the default for single-endpoint checks in Expert Mode and the recommended choice for unlisted models.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "参考库更新至 226 套基准",
+          "en-US": "Reference library updated to 226 baselines",
+        },
+        detail: {
+          "zh-CN":
+            "模型库首页新增“新上线模型”入口。DeepSeek V4.1 Flash 现可分别选择原版、1017 和 1214 快照，请按接口实际版本选择对照。Web 与 Skill 已同步更新。",
+          "en-US":
+            "Find recent releases under New Models in the Library. For DeepSeek V4.1 Flash, choose the original, 1017 or 1214 snapshot to match your endpoint. The web app and Skill share the updated library.",
+        },
+      },
+    ],
+  },
+  {
     version: "1.8.0",
     date: "2026-12-08",
     headline: {
-      "zh-CN": "异构库 1:N 排序升级（D4a 无偏 U 根均值）与榜单逐格贴合数、模型库同模型合并与变体切换、ChatGPT Dot 基准入库（225 套基准）及 DeepSeek V4 别名豁免",
-      "en-US": "D4a concave U-stat 1:N ranking with per-cell concordance, merged Library model rows with variant switcher, ChatGPT Dot baseline (225 baselines), and DeepSeek V4 alias exemption",
+      "zh-CN": "异构库 1:N 排序升级（D4a 无偏 U 根均值）与榜单逐格贴合数、模型库同模型合并与变体切换、新增 GPT-6.3 Astra 与 ChatGPT Dot 基准（225 套基准）及 DeepSeek V4 日期后缀豁免",
+      "en-US": "D4a concave U-stat 1:N ranking with per-cell concordance, merged Library model rows with variant switcher, GPT-6.3 Astra & ChatGPT Dot baselines (225 baselines), and DeepSeek V4 dated-suffix exemption",
     },
     items: [
       {
@@ -40,22 +128,22 @@ export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
         },
         detail: {
           "zh-CN":
-            "全库 1:N 归因排序由有偏 V 能量均值升级为融合正则化 V 能量、无偏 u_reg_clipped 的 p=0.5 根均值与多尺度 hybrid 的复合指标（单次采样无 u 时自动回退），有效消除 225 模型库因参考深度不一（n=3 至 n=10）带来的小样本偏差，并抑制单格离群拉低真身或让全盘平庸对手借算术均值伪接近的现象。在 S6a 71 模型 142 窗口生产回测中，Quick 未见误报由 18/142（12.7%）降至 14/142（9.86%），Standard 保持 4/142（2.82%）零跨系误报红线，留出认身率从 64.8% 提升至 71.8%，Stealth ROC-AUC 提升 +0.10。WebUI 候选榜每行与 Skill Markdown 报告同步新增逐格贴合数（如 12/16 格贴合），一眼即可分辨多数格精准命中与全盘平庸凑分。",
+            "全库 1:N 归因排序由有偏 V 能量均值升级为融合正则化 V 能量、无偏 u_reg_clipped 的 p=0.5 根均值与多尺度 hybrid 的复合指标（单次采样无 u 时自动回退），有效消除 225 模型库因参考深度不一（n=3 至 n=10）带来的小样本偏差，并抑制单格离群拉低真身或让全盘平庸对手借算术均值伪接近的现象。在 S6a 71 模型 142 窗口生产回测中，Quick 未见误报由 18/142（12.7%）降至 14/142（9.86%），Standard 保持 3/142（2.11%）零跨系误报红线，留出认身率从 64.8% 提升至 71.8%，Stealth ROC-AUC 提升 +0.10。WebUI 候选榜每行与 Skill Markdown 报告同步新增逐格贴合数（如 12/16 格贴合），一眼即可分辨多数格精准命中与全盘平庸凑分。",
           "en-US":
-            "Upgraded 1:N gallery attribution ranking from biased V-energy arithmetic mean to D4a — blending regularized V-energy, the concave p=0.5 power mean of unbiased u_reg_clipped, and multi-scale hybrid divergence (with automatic fallback when single-rep queries lack U-statistics). This removes heterogeneous reference-depth V-bias (n=3 vs n=7 to 10) and prevents single-cell thin-baseline outliers from compressing genuine leads against mediocre-everywhere rivals. On S6a 71-model 142-window production replays, Quick unseen false passes drop from 18/142 (12.7%) to 14/142 (9.86%), Standard holds at 4/142 (2.82%) with zero cross-family false passes, held-out Top-1 identification rises from 64.8% to 71.8%, and Stealth ROC-AUC jumps by +0.10. WebUI ranking rows and Skill Markdown reports now also surface per-cell concordance (e.g. 12/16 cells) alongside each match score.",
+            "Upgraded 1:N gallery attribution ranking from biased V-energy arithmetic mean to D4a — blending regularized V-energy, the concave p=0.5 power mean of unbiased u_reg_clipped, and multi-scale hybrid divergence (with automatic fallback when single-rep queries lack U-statistics). This removes heterogeneous reference-depth V-bias (n=3 vs n=7 to 10) and prevents single-cell thin-baseline outliers from compressing genuine leads against mediocre-everywhere rivals. On S6a 71-model 142-window production replays, Quick unseen false passes drop from 18/142 (12.7%) to 14/142 (9.86%), Standard holds at 3/142 (2.11%) with zero cross-family false passes, held-out Top-1 identification rises from 64.8% to 71.8%, and Stealth ROC-AUC jumps by +0.10. WebUI ranking rows and Skill Markdown reports now also surface per-cell concordance (e.g. 12/16 cells) alongside each match score.",
         },
       },
       {
         kind: "new",
         title: {
-          "zh-CN": "官方参考库扩至 225 模型：新增 ChatGPT Dot 下的 GPT-6.2 Sol 封装基准",
-          "en-US": "225-model reference library: added ChatGPT Dot GPT-6.2 Sol wrapper baseline",
+          "zh-CN": "官方参考库更新至 225 模型：新增 GPT-6.3 Astra 双档基准与 ChatGPT Dot 封装基准，移除流动别名 gpt-chat-latest",
+          "en-US": "225-model reference library: added GPT-6.3 Astra dual-profile & ChatGPT Dot baselines, removed rolling alias gpt-chat-latest",
         },
         detail: {
           "zh-CN":
-            "合入 ChatGPT Dot（ChatGPT Plus / cot_adaptive）环境下的 openai/gpt-6.2-sol 完整 280 样本子代理封装基准（40 格标准 + 16 格隐式），官方指纹库扩充至 225 个模型并同步更新 Skill 压缩参考库。",
+            "合入 OpenAI 最新 openai/gpt-6.3-astra 完整 540 样本双档基准（Standard 40 格 + Stealth 16 格，覆盖 minimal/low 双档）以及 ChatGPT Dot（ChatGPT Plus / cot_adaptive）环境下的 openai/gpt-6.2-sol 完整 280 样本子代理封装基准，同时移除流动指针别名 openai/gpt-chat-latest，官方指纹库更新至 225 个静态模型基准并同步更新 Skill 压缩参考库。",
           "en-US":
-            "Enrolled the full 280-sample subagent wrapper baseline (40 Standard + 16 Stealth cells) for openai/gpt-6.2-sol under ChatGPT Dot (ChatGPT Plus / cot_adaptive), expanding the official reference library to 225 models and syncing the gzipped Skill bundle.",
+            "Enrolled the full 540-sample dual-profile baseline (40 Standard + 16 Stealth cells across minimal/low reasoning) for OpenAI openai/gpt-6.3-astra and the 280-sample subagent wrapper baseline for openai/gpt-6.2-sol under ChatGPT Dot (ChatGPT Plus / cot_adaptive), while removing the rolling alias openai/gpt-chat-latest — updating the official library to 225 pinned models and syncing the gzipped Skill bundle.",
         },
       },
       {

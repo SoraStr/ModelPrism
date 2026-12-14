@@ -314,6 +314,9 @@ function main() {
       if (Array.isArray(primaryTarget.aliases) && primaryTarget.aliases.length > 0) {
         m.aliases = Array.from(new Set([...(m.aliases || []), ...primaryTarget.aliases]));
       }
+      if (typeof primaryTarget.releasedAt === "string" && primaryTarget.releasedAt.trim()) {
+        m.releasedAt = primaryTarget.releasedAt.trim();
+      }
 
       if (cotOffSamples.length > 0) {
         const builtOff = buildCellMapFromSamples(cotOffSamples);
@@ -420,6 +423,10 @@ function main() {
         signatureSwatches: extractSwatches(primaryCells),
         cellCount: Object.keys(primaryCells).length,
         cells: primaryCells,
+        releasedAt:
+          typeof primaryTarget.releasedAt === "string" && primaryTarget.releasedAt.trim()
+            ? primaryTarget.releasedAt.trim()
+            : new Date().toISOString(),
       };
       if (Object.keys(primaryImp).length > 0) {
         newModel.implicitCells = primaryImp;

@@ -61,6 +61,18 @@ export const ALL_PROVIDER_KEYS: readonly ProviderKey[] = [
   "custom",
 ];
 
+/** Match a base URL against official provider presets; falls back to `"custom"` on any edit/mismatch. */
+export function matchProviderPresetByUrl(rawUrl: string): ProviderKey {
+  const norm = rawUrl.trim().replace(/\/+$/, "").toLowerCase();
+  if (!norm) return "custom";
+  for (const key of OFFICIAL_PROVIDER_KEYS) {
+    if (PROVIDER_PRESETS[key].baseUrl.replace(/\/+$/, "").toLowerCase() === norm) {
+      return key;
+    }
+  }
+  return "custom";
+}
+
 /** Unified 1.5px stroke close icon (replaces misaligned Unicode "×"). */
 export const CloseIcon: React.FC = () => (
   <svg
@@ -252,37 +264,51 @@ export const PresetModeGrid: React.FC<PresetModeGridProps> = ({
   compareMode,
 }) => {
   const isCrossProvider = compareMode === "cross_provider";
-  const options = [
+  const options: Array<{
+    key: ProbePreset;
+    title: string;
+    n: number;
+    sub: string;
+    featured?: boolean;
+  }> = [
     {
-      key: "quick" as const,
+      key: "recommended",
+      title: locale === "zh-CN" ? "混合实验" : "Mixed (beta)",
+      n: 72,
+      sub: locale === "zh-CN" ? "隐式 32 + 显式 40" : "32 Stealth + 40 Explicit",
+    },
+    {
+      key: "quick",
       title: locale === "zh-CN" ? "快速" : "Quick",
       n: 30,
-      sub: locale === "zh-CN" ? "基础" : "Fast",
+      sub: locale === "zh-CN" ? "显式 · 基础" : "Explicit · Fast",
     },
     {
-      key: "standard" as const,
+      key: "standard",
+      featured: !isCrossProvider,
       title: locale === "zh-CN" ? "标准" : "Standard",
       n: 60,
-      sub: locale === "zh-CN" ? "均衡" : "Balanced",
+      sub: locale === "zh-CN" ? "显式 · 均衡" : "Explicit · Balanced",
     },
     {
-      key: "deep" as const,
+      key: "deep",
+      featured: isCrossProvider,
       title: locale === "zh-CN" ? "深度" : "Deep",
       n: 120,
-      sub: isCrossProvider ? "20×6" : locale === "zh-CN" ? "全面" : "Full",
+      sub: isCrossProvider ? "20×6" : locale === "zh-CN" ? "显式 · 全面" : "Explicit · Full",
     },
     {
-      key: "stealth" as const,
+      key: "stealth",
       title: locale === "zh-CN" ? "伪装" : "Stealth",
       n: 32,
-      sub: locale === "zh-CN" ? "防识别" : "Implicit",
+      sub: locale === "zh-CN" ? "隐式 · 防识别" : "Implicit · Stealth",
     },
   ];
 
   return (
     <div className="modes" role="radiogroup" aria-label={strings.check.modeLabel}>
       {options.map((m) => (
-        <label key={m.key} className="mode">
+        <label key={m.key} className={m.featured ? "mode is-featured" : "mode"}>
           <input
             type="radio"
             name={name}
@@ -295,6 +321,13 @@ export const PresetModeGrid: React.FC<PresetModeGridProps> = ({
           <small>{m.sub}</small>
         </label>
       ))}
+      {value === "recommended" && (
+        <small style={{ gridColumn: "1 / -1" }}>
+          {locale === "zh-CN"
+            ? "混合档尚未独立校准。库外盲测建议用标准档，跨供应商复核请用深度档。"
+            : "Mixed probes lack separate calibration. Use Standard for blind checks and Deep across providers."}
+        </small>
+      )}
     </div>
   );
 };

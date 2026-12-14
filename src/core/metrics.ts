@@ -951,6 +951,47 @@ const TRUNCATED_FINISH_REASONS = new Set([
   "max_output_tokens",
   "incomplete",
 ]);
+const CJK_CHAR_RE = /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/g;
+const CACHE_MAX_MEDIAN_LATENCY_MS = 1200;
+const CONSENSUS_ANCHOR_HEXES: Readonly<Record<string, ReadonlySet<string>>> = {
+  hex_nature: new Set(["#228B22"]),
+  hex_night: new Set(["#191970"]),
+  hex_calm: new Set(["#87CEEB"]),
+};
+
+/**
+ * Conservative upper-bound estimate of visible output tokens from raw visible text.
+ * CJK glyphs average ~1.0-1.4 tokens; ASCII/code/hex averages ~3.0-4.0 chars/token.
+ */
+export function estimateVisibleTokens(rawText: string): number {
+  const trimmed = rawText.trim();
+  if (!trimmed) return 0;
+  const cjkMatches = trimmed.match(CJK_CHAR_RE);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  const nonCjkCount = trimmed.length - cjkCount;
+  return Math.max(1, Math.ceil(cjkCount * 1.4 + nonCjkCount / 3.0));
+}
+
+/**
+ * Returns true when a sample exposes no thinking/reasoning field yet bills significantly more
+ * output tokens than its visible characters can explain (`output_tokens > estVisibleTokens * 2.2 + 25`).
+ */
+export function isHiddenTokenOverheadSample(sample: ProbeSample): boolean {
+  const outTokens = sample.usage?.output_tokens ?? 0;
+  if (outTokens <= 0) return false;
+  if (
+    sample.parsed?.has_reasoning_trace ||
+    sample.explicit_reasoning ||
+    sample.anthropic_telemetry?.has_thinking_block ||
+    (sample.usage?.reasoning_tokens ?? 0) > 0
+  ) {
+    return false;
+  }
+  const raw = (sample.raw_text ?? "").trim();
+  if (!raw) return false;
+  const estVisible = estimateVisibleTokens(raw);
+  return outTokens > estVisible * 2.2 + 25;
+}
 
 export function detectQueryAnomalies(
   samples: readonly ProbeSample[],
@@ -1072,68 +1113,46 @@ export function detectQueryAnomalies(
     }
   }
 
-  // Hidden token billing-inflation screen on standard single-color probes (>35 output tokens without reasoning)
-  // and short stealth color probes (<=45 visible chars billing >80 output tokens without reasoning).
-  // Require a systematic share so 1-2 stray adaptive-thinking calls do not trigger false positives.
+  // Hidden / stripped thinking token screen using visible-char-to-token ratio:
+  // flag replies that expose no reasoning trace/block/tokens yet bill `output_tokens > estVisibleTokens * 2.2 + 25`.
+  // Require a systematic share (>= max(3, 8%)) so 1-2 stray calls never trigger false alarms.
+  // For native encrypted/adaptive-thinking models, surface as informational ("info", zero channel penalty)
+  // so suspected stripped thinking still triggers dual-baseline (standard vs cot_low) comparison.
   const isEncryptedReasoningClaim = Boolean(
     options.claimedModel &&
       /(?:^|\/|-)(o1|o3|o4|r1|qwq|reason|thinking)(?:$|-|\b)|-pro(?:$|-)|claude-(?:opus|sonnet|fable)-(?:4[._-][6-9]|[5-9])|gemini-(?:2[._-]5|[3-9])|gpt-[5-9]/i.test(
         options.claimedModel
       )
   );
-  const stdSamples = samples.filter(
-    (s) => s.condition !== "implicit_ui" && !String(s.task_id ?? "").startsWith("imp_")
-  );
-  const stealthSamples = samples.filter(
-    (s) => s.condition === "implicit_ui" || String(s.task_id ?? "").startsWith("imp_")
-  );
-  if (!hasConstantPeggedOutput && (!isEncryptedReasoningClaim || options.includeReasoningTraces)) {
-    const stdHighOverhead = stdSamples.filter(
-      (s) =>
-        (s.usage?.output_tokens ?? 0) > 35 &&
-        !s.parsed?.has_reasoning_trace &&
-        !s.explicit_reasoning &&
-        !s.anthropic_telemetry?.has_thinking_block &&
-        (s.usage?.reasoning_tokens ?? 0) === 0
-    ).length;
-    const stdMinRequired = Math.max(3, Math.ceil(stdSamples.length * 0.1));
-    if (stdSamples.length > 0 && stdHighOverhead >= stdMinRequired) {
-      const share = stdHighOverhead / stdSamples.length;
+  if (!hasConstantPeggedOutput) {
+    const eligibleRatioSamples = samples.filter(
+      (s) => (s.raw_text ?? "").trim().length > 0 && (s.usage?.output_tokens ?? 0) > 0
+    );
+    const ratioHits = eligibleRatioSamples.filter(isHiddenTokenOverheadSample);
+    const minRequired = Math.max(3, Math.ceil(eligibleRatioSamples.length * 0.08));
+    if (eligibleRatioSamples.length > 0 && ratioHits.length >= minRequired) {
+      const share = ratioHits.length / eligibleRatioSamples.length;
       const pct = `${(share * 100).toFixed(1)}%`;
+      const medOut = Math.round(
+        median(ratioHits.map((s) => s.usage?.output_tokens ?? 0)) ?? 0
+      );
+      const medEst = Math.round(
+        median(ratioHits.map((s) => estimateVisibleTokens(s.raw_text ?? ""))) ?? 1
+      );
       anomalies.push({
         code: "hidden_token_overhead",
-        severity: "warning",
+        severity: isEncryptedReasoningClaim && !options.includeReasoningTraces ? "info" : "warning",
         title: dict.anomalies.hidden_token_overhead.title,
-        detail: dict.anomalies.hidden_token_overhead.detail(stdHighOverhead, pct, 35),
-        count: stdHighOverhead,
+        detail: dict.anomalies.hidden_token_overhead.detail(
+          ratioHits.length,
+          pct,
+          Math.round(medEst * 2.2 + 25),
+          medOut,
+          medEst
+        ),
+        count: ratioHits.length,
         share,
       });
-    } else if (stealthSamples.length >= 6) {
-      const stealthHighOverhead = stealthSamples.filter((s) => {
-        const rawLen = (s.raw_text ?? "").trim().length;
-        return (
-          rawLen > 0 &&
-          rawLen <= 45 &&
-          (s.usage?.output_tokens ?? 0) > 80 &&
-          !s.parsed?.has_reasoning_trace &&
-          !s.explicit_reasoning &&
-          !s.anthropic_telemetry?.has_thinking_block &&
-          (s.usage?.reasoning_tokens ?? 0) === 0
-        );
-      }).length;
-      const stealthMinRequired = Math.max(3, Math.ceil(stealthSamples.length * 0.15));
-      if (stealthHighOverhead >= stealthMinRequired) {
-        const share = stealthHighOverhead / stealthSamples.length;
-        const pct = `${(share * 100).toFixed(1)}%`;
-        anomalies.push({
-          code: "hidden_token_overhead",
-          severity: "warning",
-          title: dict.anomalies.hidden_token_overhead.title,
-          detail: dict.anomalies.hidden_token_overhead.detail(stealthHighOverhead, pct, 80),
-          count: stealthHighOverhead,
-          share,
-        });
-      }
     }
   }
 
@@ -1376,11 +1395,25 @@ export function detectQueryAnomalies(
       if (validRows.length < 2) continue;
       const validHexes = new Set(validRows.map((r) => r.parsed!.canonical_hex!));
       if (validHexes.size === 1) {
+        const singleHex = validHexes.values().next().value!;
+        const taskId = ck.split("|")[0];
+        if (CONSENSUS_ANCHOR_HEXES[taskId]?.has(singleHex)) {
+          continue;
+        }
+        const refCell = options.refCells?.[ck];
+        if (
+          refCell &&
+          refCell.n_valid >= 2 &&
+          Object.keys(refCell.hex_counts).length === 1 &&
+          refCell.hex_counts[singleHex] === refCell.n_valid
+        ) {
+          continue;
+        }
         const cLats = validRows
           .map((r) => r.latency_ms)
           .filter((v): v is number => v != null && Number.isFinite(v));
         const cMed = median(cLats) ?? medLat;
-        if (cMed < 0.5 * medLat) {
+        if (cMed < 0.5 * medLat && cMed < CACHE_MAX_MEDIAN_LATENCY_MS) {
           suspectCells.push(ck);
         }
       }

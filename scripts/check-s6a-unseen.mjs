@@ -82,6 +82,9 @@ async function main() {
     path.resolve(ROOT, "..", "pi", "HuePrint", "extensions", "scale_validation_20261130", "data");
   const maxStandardFalsePass = Number(args["max-standard-false-pass"] ?? 4);
 
+  if (!Number.isSafeInteger(maxStandardFalsePass) || maxStandardFalsePass < 0) {
+    throw new Error("--max-standard-false-pass must be a nonnegative integer.");
+  }
   const shardNames = ["s6a_or_shard_a.jsonl", "s6a_or_shard_b.jsonl", "s6a_or_shard_c.jsonl"];
   const shardPaths = shardNames.map((n) => path.join(dataDir, n));
   const missing = shardPaths.filter((p) => !fs.existsSync(p));
@@ -105,24 +108,38 @@ async function main() {
   const byModel = new Map();
   for (const sp of shardPaths) {
     const lines = fs.readFileSync(sp, "utf8").split("\n");
+    let usable = 0;
     for (const line of lines) {
       if (!line.trim()) continue;
       const row = JSON.parse(line);
-      if (row.parsed?.status !== "valid") continue;
+      if (row.parsed?.status !== "valid" || !row.claimed_model ||
+          !Number.isInteger(row.rep) || row.rep < 1 || row.rep > 6 ||
+          !Array.isArray(row.parsed.rgb) || row.parsed.rgb.length !== 3 ||
+          !row.parsed.rgb.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) continue;
       const ck = `${row.task_id}|${row.lang}`;
       if (!cellSet.has(ck)) continue;
       const mid = row.claimed_model;
       if (!byModel.has(mid)) byModel.set(mid, new Map());
       const cmap = byModel.get(mid);
       if (!cmap.has(ck)) cmap.set(ck, []);
-      cmap.get(ck).push(row);
+      const cell = cmap.get(ck);
+      if (cell.some((r) => r.rep === row.rep)) {
+        throw new Error(`Duplicate S6a repetition: ${mid} ${ck} #${row.rep}`);
+      }
+      cell.push(row);
+      usable++;
     }
+    if (!usable) throw new Error(`No usable S6a rows in ${path.basename(sp)}`);
   }
 
   const eligibleModels = [...byModel.keys()]
     .filter((m) => cells20.every((ck) => (byModel.get(m).get(ck)?.length ?? 0) >= 6))
     .sort();
 
+  // The absolute false-pass ceiling only applies to this fixed release cohort.
+  if (cells20.length !== 20 || eligibleModels.length !== 71) {
+    throw new Error(`S6a expected 71 models × 20 cells × 6 repeats, got ${eligibleModels.length} models × ${cells20.length} cells.`);
+  }
   const { verifyEndpoint } = await loadCoreVerdict();
 
   const libTokens = new Map(library.models.map((m) => [m.id, tokenSetForModel(m)]));
@@ -219,6 +236,9 @@ async function main() {
     }
   }
 
+  if (results.quick.total !== 142 || results.standard.total !== 142) {
+    throw new Error("Incomplete S6a replay: expected 142 windows per mode.");
+  }
   console.log(
     JSON.stringify(
       {

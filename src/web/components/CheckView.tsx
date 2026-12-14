@@ -4,6 +4,7 @@ import {
   rowsToExtraHeaders,
   type CustomHeaderRow,
 } from "../../core/customHeaders.js";
+import { supportsAnthropicThinkingSignature } from "../../core/collector.js";
 import {
   SELECTABLE_PROTOCOLS,
   formatModelDisplayLabel,
@@ -16,6 +17,9 @@ import {
   resolveModelBinding,
   type ModelBinding,
 } from "../../core/modelBinding.js";
+import type { ConfirmationReport } from "../../core/confirmation.js";
+import { finishAudit } from "../auditFlow.js";
+import { getPresetScheduleSpec } from "../../core/prompts.js";
 import { applySignatureCheckToReport } from "../../core/verdict.js";
 import type {
   ApiProtocol,
@@ -31,9 +35,11 @@ import {
   getLibraryDetail,
   reanalyzeVerify,
   runAuditStream,
+  runBlindConfirmationAudit,
   runDemoStream,
   runThinkingSignatureCheck,
   saveBaseline,
+  summarizeAuditRounds,
 } from "../api.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import { Select } from "./Select.js";
@@ -46,7 +52,7 @@ import type {
   ThemePreference,
 } from "../types.js";
 import { rgb255ToHex, safeCssHex } from "../utils/color.js";
-import { downloadJson } from "../utils/download.js";
+import { buildTimestampUuidFilename, downloadJson } from "../utils/download.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
 import { MatchRanking } from "./MatchRanking.js";
 import { ProofSheet, type FactEntry } from "./ProofSheet.js";
@@ -60,6 +66,7 @@ import {
   CloseIcon,
   CustomHeadersEditor,
   EndpointHttpHint,
+  matchProviderPresetByUrl,
   PROVIDER_PRESETS,
   PresetModeGrid,
   ProviderPresetChips,
@@ -106,7 +113,10 @@ function estimateStage2Calls(
   mode: "independent" | "append" = "independent"
 ): number {
   if (samples.length === 0) return mode === "independent" ? 60 : 30;
-  if (samples.every((s) => String(s.task_id || "").startsWith("imp_"))) return 32;
+  const hasImp = samples.some((s) => String(s.task_id || "").startsWith("imp_"));
+  const hasStd = samples.some((s) => !String(s.task_id || "").startsWith("imp_"));
+  if (hasImp && hasStd) return 72;
+  if (hasImp) return 32;
   const langs = new Set(samples.map((s) => String(s.lang || "").toLowerCase()));
   if (langs.has("ru") || langs.has("ar")) return 120;
   if (langs.has("zh")) return 60;
@@ -115,22 +125,26 @@ function estimateStage2Calls(
 
 function isQuick10CellSamples(samples: readonly ProbeSample[]): boolean {
   if (samples.length === 0) return true;
-  if (samples.every((s) => String(s.task_id || "").startsWith("imp_"))) return false;
+  if (samples.some((s) => String(s.task_id || "").startsWith("imp_"))) return false;
   const langs = new Set(samples.map((s) => String(s.lang || "").toLowerCase()));
   return !langs.has("zh") && !langs.has("ru") && !langs.has("ar");
 }
 
 function modelCellsToPointCloud(
   refModel: ReferenceModel | null,
-  preferImplicit: boolean
+  mode: "standard" | "implicit" | "both"
 ): PointCloudMap {
   if (!refModel) return {};
+  const hasImp = Boolean(refModel.implicitCells && Object.keys(refModel.implicitCells).length > 0);
+  const hasStd = Object.keys(refModel.cells).length > 0;
   const source =
-    preferImplicit && refModel.implicitCells && Object.keys(refModel.implicitCells).length > 0
-      ? refModel.implicitCells
-      : Object.keys(refModel.cells).length > 0
-        ? refModel.cells
-        : refModel.implicitCells ?? {};
+    mode === "both"
+      ? { ...refModel.cells, ...(refModel.implicitCells ?? {}) }
+      : mode === "implicit" && hasImp
+        ? refModel.implicitCells!
+        : hasStd
+          ? refModel.cells
+          : refModel.implicitCells ?? {};
   const scale = 100 / 255;
   const out: PointCloudMap = {};
   for (const [ck, cell] of Object.entries(source)) {
@@ -141,6 +155,16 @@ function modelCellsToPointCloud(
 
 function shortModelId(id: string): string {
   return id.includes("/") ? id.split("/").pop()! : id;
+}
+
+function describeConfirmation(report: ConfirmationReport): string {
+  if (report.verdict === "insufficient_data") return "Insufficient samples for a decision.";
+  const outcome = {
+    confirmed_unimodal: "No significant split detected.",
+    inconclusive_drift: "Drift observed. Further review needed.",
+    bimodal_evasion_detected: "Inconsistent behavior detected. Check the evidence before attributing a cause.",
+  }[report.verdict];
+  return `${outcome} Main score ${report.claimedMainScore ?? "n/a"}, blind score ${report.claimedConfirmScore ?? "n/a"}.`;
 }
 
 export const CheckView: React.FC<CheckViewProps> = ({
@@ -170,8 +194,9 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [claimedId, setClaimedId] = useState("anthropic/claude-sonnet-5");
   const [claimedManual, setClaimedManual] = useState(false);
   const [protocol, setProtocol] = useState<ApiProtocol>("auto");
-  const [preset, setPreset] = useState<ProbePreset>("quick");
+  const [preset, setPreset] = useState<ProbePreset>("standard");
   const [autoStage2, setAutoStage2] = useState(true);
+  const [autoBlind, setAutoBlind] = useState(false);
   const [accountId, setAccountId] = useState("");
   const [customHeaders, setCustomHeaders] = useState<CustomHeaderRow[]>([]);
 
@@ -183,7 +208,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [activeDemoId, setActiveDemoId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [samples, setSamples] = useState<ProbeSample[]>([]);
-  const [totalCalls, setTotalCalls] = useState(30);
+  const [totalCalls, setTotalCalls] = useState(72);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [estTokens, setEstTokens] = useState(0);
   const [result, setResult] = useState<AuditResultPayload | null>(null);
@@ -196,10 +221,15 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [foldSystemIntoUser, setFoldSystemIntoUser] = useState(false);
   const [sigCheckRunning, setSigCheckRunning] = useState(false);
   const [sigCheckResult, setSigCheckResult] = useState<ThinkingSignatureCheckResult | null>(null);
+  const [confirmRunning, setConfirmRunning] = useState(false);
+  const [confirmProgress, setConfirmProgress] = useState<{ done: number; total: number } | null>(null);
+  const [confirmResult, setConfirmResult] = useState<ConfirmationReport | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const sigCheckAbortRef = useRef<AbortController | null>(null);
   const sigCheckSeqRef = useRef(0);
+  const confirmAbortRef = useRef<AbortController | null>(null);
+  const confirmSeqRef = useRef(0);
   const runSeqRef = useRef(0);
   const railFormRef = useRef<HTMLFormElement | null>(null);
   const modelInputRef = useRef<HTMLInputElement | null>(null);
@@ -211,6 +241,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     return () => {
       abortRef.current?.abort();
       sigCheckAbortRef.current?.abort();
+      confirmAbortRef.current?.abort();
     };
   }, []);
 
@@ -221,28 +252,34 @@ export const CheckView: React.FC<CheckViewProps> = ({
   // The stop button carries an "ESC" hint, so Escape must actually stop the run.
   // A modal dialog on top owns Escape (it closes the dialog instead).
   useEffect(() => {
-    if (!running) return;
+    if (!running && !confirmRunning) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector("dialog[open]")) return;
       e.preventDefault();
-      abortRef.current?.abort();
+      if (confirmRunning) confirmAbortRef.current?.abort();
+      else abortRef.current?.abort();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [running]);
+  }, [running, confirmRunning]);
 
   useEffect(() => {
     if (!injectedAudit || lastInjectedTokenRef.current === injectedAudit.token) return;
     lastInjectedTokenRef.current = injectedAudit.token;
     runSeqRef.current += 1;
     sigCheckSeqRef.current += 1;
+    confirmSeqRef.current += 1;
     abortRef.current?.abort();
     sigCheckAbortRef.current?.abort();
+    confirmAbortRef.current?.abort();
     const ctx = injectedAudit.endpointContext;
     setRunning(false);
     setSigCheckRunning(false);
     setSigCheckResult(null);
+    setConfirmRunning(false);
+    setConfirmProgress(null);
+    setConfirmResult(null);
     setActiveDemoId(ctx.demoId ?? null);
     if (!ctx.demoId) {
       setProvider("custom");
@@ -414,6 +451,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
     sigCheckAbortRef.current?.abort();
     setSigCheckRunning(false);
     setSigCheckResult(null);
+    confirmSeqRef.current += 1;
+    confirmAbortRef.current?.abort();
+    setConfirmRunning(false);
+    setConfirmProgress(null);
+    setConfirmResult(null);
     setAborted(false);
     setSamples([]);
     setTotalCalls(nextTotal);
@@ -522,17 +564,29 @@ export const CheckView: React.FC<CheckViewProps> = ({
   };
 
   const runLiveStage2Internal = async (
-    stage1Samples: ProbeSample[],
+    previous: AuditResultPayload,
     controller: AbortController,
     seq: number,
-    stage2Mode: "independent" | "append" = "independent",
-    prevStats?: { plannedCalls?: number; failedCalls?: number }
-  ) => {
+    stage2Mode: "independent" | "append" = "independent"
+  ): Promise<AuditResultPayload | null> => {
+    const stage1Samples = previous.samples;
+    const prevStats = previous.report.queryStats;
+    const recPlan = previous.report.recommendedStage2;
+    let completed: AuditResultPayload | null = null;
+    const isExplicitUpgradeFromSparseStealth =
+      recPlan?.preset === "standard" &&
+      stage1Samples.length > 0 &&
+      stage1Samples.every((s) => String(s.task_id || "").startsWith("imp_"));
     const isQuick10 = isQuick10CellSamples(stage1Samples);
-    const effectiveMode: "independent" | "append" =
-      stage2Mode === "independent" && isQuick10 ? "independent" : "append";
+    const effectiveMode: "independent" | "append" = isExplicitUpgradeFromSparseStealth
+      ? recPlan.mode
+      : stage2Mode === "independent" && isQuick10
+        ? "independent"
+        : "append";
     const baseCount = effectiveMode === "independent" ? 0 : stage1Samples.length;
-    const extra = estimateStage2Calls(stage1Samples, effectiveMode);
+    const extra = isExplicitUpgradeFromSparseStealth
+      ? recPlan.calls
+      : estimateStage2Calls(stage1Samples, effectiveMode);
     if (effectiveMode === "independent") {
       setSamples([]);
     }
@@ -545,15 +599,20 @@ export const CheckView: React.FC<CheckViewProps> = ({
         model: model.trim(),
         protocol,
         accountId: accountId.trim() || undefined,
-        preset: effectiveMode === "independent" ? "stage2_confirm" : "stage2",
+        preset: isExplicitUpgradeFromSparseStealth
+          ? recPlan.preset
+          : effectiveMode === "independent"
+            ? "stage2_confirm"
+            : "stage2",
         stage2Mode: effectiveMode,
         refModelId: effectiveClaimedId || undefined,
         claimedBinding: claimedManual ? "manual" : "auto",
         locale,
         concurrency,
         previousSamples: stage1Samples,
-        previousPlannedCalls: prevStats?.plannedCalls,
-        previousFailedCalls: prevStats?.failedCalls,
+        previousRounds: previous.rounds,
+        previousPlannedCalls: prevStats.plannedCalls,
+        previousFailedCalls: prevStats.failedCalls,
         transport,
         foldSystemIntoUser,
         extraHeaders: rowsToExtraHeaders(customHeaders),
@@ -580,7 +639,8 @@ export const CheckView: React.FC<CheckViewProps> = ({
           }
         },
         onResult: (payload) => {
-          if (runSeqRef.current !== seq) return;
+          if (runSeqRef.current !== seq || controller.signal.aborted) return;
+          completed = payload;
           setResult(payload);
           setSamples(payload.samples);
           onAnnounce(payload.report.headline);
@@ -592,6 +652,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
       },
       controller.signal
     );
+    if (!completed && runSeqRef.current === seq) {
+      setSamples(previous.samples);
+      setTotalCalls(previous.report.queryStats.plannedCalls ?? previous.samples.length);
+    }
+    return completed;
   };
 
   const handleAuditSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -618,9 +683,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     const seq = ++runSeqRef.current;
 
     setActiveDemoId(null);
-    setSigCheckResult(null);
-    const expectedTotal =
-      preset === "quick" ? 30 : preset === "standard" ? 60 : preset === "deep" ? 120 : 32;
+    const expectedTotal = getPresetScheduleSpec(preset).expectedCalls;
     resetRunState(expectedTotal);
     setRunning(true);
     onAnnounce(strings.probing.running);
@@ -677,22 +740,24 @@ export const CheckView: React.FC<CheckViewProps> = ({
       );
       noteAbort(controller, seq);
 
-      // Automatic Stage-2 confirmation when borderline or Stage-1 mismatch & autoStage2 enabled
-      const s1 = stage1Payload as AuditResultPayload | null;
-      if (
-        autoStage2 &&
-        s1 &&
-        runSeqRef.current === seq &&
-        !controller.signal.aborted &&
-        !s1.report.insufficientData &&
-        s1.report.recommendStage2 &&
-        s1.report.stageUsed === "stage1"
-      ) {
-        await runLiveStage2Internal(s1.samples, controller, seq, "independent", {
-          plannedCalls: s1.report.queryStats.plannedCalls,
-          failedCalls: s1.report.queryStats.failedCalls,
+      const initial = stage1Payload as AuditResultPayload | null;
+      if (initial) {
+        await finishAudit({
+          initial,
+          autoStage2,
+          autoBlind,
+          relay: transport === "relay",
+          isCurrent: () => runSeqRef.current === seq && !controller.signal.aborted,
+          runStage2: async () => {
+            const next = await runLiveStage2Internal(initial, controller, seq);
+            noteAbort(controller, seq);
+            return next;
+          },
+          confirm: async (final) => {
+            setRunning(false);
+            await triggerBlindConfirmation(final, seq);
+          },
         });
-        noteAbort(controller, seq);
       }
     } catch (err) {
       if (runSeqRef.current !== seq) return;
@@ -727,10 +792,12 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setAborted(false);
     setErrorMsg(null);
     try {
-      await runLiveStage2Internal(result.samples, controller, seq, stage2Mode, {
-        plannedCalls: result.report.queryStats.plannedCalls,
-        failedCalls: result.report.queryStats.failedCalls,
-      });
+      confirmSeqRef.current++;
+      confirmAbortRef.current?.abort();
+      setConfirmRunning(false);
+      setConfirmResult(null);
+      setConfirmProgress(null);
+      await runLiveStage2Internal(result, controller, seq, stage2Mode);
       noteAbort(controller, seq);
     } catch (err) {
       if (runSeqRef.current !== seq) return;
@@ -801,12 +868,25 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const dnaPhase: "idle" | "running" | "done" =
     running || (!result && samples.length > 0) ? "running" : phase;
 
-  const presetCallCount =
-    preset === "quick" ? 30 : preset === "standard" ? 60 : preset === "deep" ? 120 : 32;
-  const expectedSlotsPerCell = preset === "stealth" ? 2 : 3;
+  const presetCallCount = getPresetScheduleSpec(preset).expectedCalls;
+  const expectedSlotsPerCell =
+    preset === "stealth" ||
+    preset === "stealth_stage2" ||
+    preset === "recommended" ||
+    preset === "recommended_stage2"
+      ? 2
+      : 3;
 
   const previewPointsByCell = useMemo(
-    () => modelCellsToPointCloud(previewRefModel, preset === "stealth"),
+    () =>
+      modelCellsToPointCloud(
+        previewRefModel,
+        preset === "recommended" || preset === "recommended_stage2"
+          ? "both"
+          : preset === "stealth" || preset === "stealth_stage2"
+            ? "implicit"
+            : "standard"
+      ),
     [previewRefModel, preset]
   );
 
@@ -838,21 +918,25 @@ export const CheckView: React.FC<CheckViewProps> = ({
       }
     }
     const modeWord =
-      preset === "quick"
+      preset === "recommended"
         ? locale === "zh-CN"
-          ? "快速 30"
-          : "Quick 30"
-        : preset === "standard"
+          ? "混合实验 72（隐式32+显式40）"
+          : "Mixed 72 (beta)"
+        : preset === "quick"
           ? locale === "zh-CN"
-            ? "标准 60"
-            : "Standard 60"
-          : preset === "deep"
+            ? "快速 30"
+            : "Quick 30"
+          : preset === "standard"
             ? locale === "zh-CN"
-              ? "深度 120"
-              : "Deep 120"
-            : locale === "zh-CN"
-              ? "伪装 32"
-              : "Stealth 32";
+              ? "标准 60"
+              : "Standard 60"
+            : preset === "deep"
+              ? locale === "zh-CN"
+                ? "深度 120"
+                : "Deep 120"
+              : locale === "zh-CN"
+                ? "伪装 32"
+                : "Stealth 32";
     const list: FactEntry[] = [
       { label: locale === "zh-CN" ? "接口" : "Endpoint", value: epText },
       {
@@ -932,10 +1016,10 @@ export const CheckView: React.FC<CheckViewProps> = ({
           ? cand.metrics.u_reg_clipped
           : cand.metrics.energy_reg
         : null;
-    const totalTok = result.usageSummary
-      ? result.usageSummary.inputTokens +
-        result.usageSummary.outputTokens +
-        result.usageSummary.reasoningTokens
+    const totals = result.rounds?.length ? summarizeAuditRounds(result.rounds) : undefined;
+    const usage = totals ?? result.usageSummary;
+    const totalTok = usage
+      ? usage.inputTokens + usage.outputTokens
       : result.samples.reduce(
           (acc, s) =>
             acc +
@@ -1023,8 +1107,14 @@ export const CheckView: React.FC<CheckViewProps> = ({
         value: `${(rep.queryStats.medianLatencyMs / 1000).toFixed(1)} s`,
       });
     }
+    if (totals) {
+      items.push({
+        label: locale === "zh-CN" ? "累计请求（含重试）" : "Requests incl. retries",
+        value: String(totals.requests),
+      });
+    }
     if (totalTok > 0) {
-      items.push({ label: "Token", value: totalTok.toLocaleString() });
+      items.push({ label: locale === "zh-CN" ? "累计 Token（估算）" : "Est. tokens", value: totalTok.toLocaleString() });
     }
     return items;
   }, [result, locale]);
@@ -1051,7 +1141,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
       : "Receiving replies and comparing color distributions in real time.";
 
   const canStage2 = Boolean(
-    result &&
+    !confirmRunning && result &&
       !result.report.insufficientData &&
       result.report.stageUsed === "stage1" &&
       (result.report.recommendStage2 ||
@@ -1080,12 +1170,83 @@ export const CheckView: React.FC<CheckViewProps> = ({
     isDeepSeekV41FlashVariant(currentBinding.claimedModelId) ||
     (!claimedManual && !currentBinding.claimedModelId && isDeepSeekV41FlashVariant(model));
 
+  const canRunBlindConfirm = Boolean(
+    result &&
+      !running &&
+      !activeDemoId &&
+      !result.report.insufficientData &&
+      transport === "relay" &&
+      baseUrl.trim() !== "" &&
+      Boolean(result.report.claimedModelResolved)
+  );
+
+  const triggerBlindConfirmation = async (
+    targetPayload: AuditResultPayload,
+    activeRunSeq = runSeqRef.current
+  ) => {
+    const claimedTarget =
+      targetPayload.targetModelId ??
+      targetPayload.report.claimedModelResolved?.modelId ??
+      targetPayload.report.claimedModelInput;
+    if (!claimedTarget || transport !== "relay") return;
+    confirmAbortRef.current?.abort();
+    const controller = new AbortController();
+    confirmAbortRef.current = controller;
+    const cSeq = ++confirmSeqRef.current;
+    setConfirmRunning(true);
+    setConfirmResult(null);
+    setConfirmProgress(null);
+    try {
+      const res = await runBlindConfirmationAudit(
+        {
+          baseUrl: baseUrl.trim(),
+          apiKey: apiKey.trim() || undefined,
+          model: model.trim(),
+          claimedModel: claimedTarget,
+          protocol: targetPayload.protocolUsed ?? protocol,
+          accountId: accountId.trim() || undefined,
+          extraHeaders: rowsToExtraHeaders(customHeaders),
+          foldSystemIntoUser,
+          reasoningProfileUsed: targetPayload.report.reasoningProfileUsed,
+          mainSamples: targetPayload.samples,
+          concurrency: Math.min(3, concurrency),
+          onProgress: (done, total) => {
+            if (confirmSeqRef.current === cSeq && runSeqRef.current === activeRunSeq) {
+              setConfirmProgress({ done, total });
+            }
+          },
+        },
+        controller.signal
+      );
+      if (confirmSeqRef.current !== cSeq || runSeqRef.current !== activeRunSeq) return;
+      setResult((prev) => prev && prev.samples === targetPayload.samples
+        ? { ...prev, rounds: [...(prev.rounds ?? []), res.usage] }
+        : prev);
+      if (controller.signal.aborted) {
+        onAnnounce(strings.common.aborted);
+      } else {
+        setConfirmResult(res.report);
+      }
+    } catch (err) {
+      if (confirmSeqRef.current !== cSeq || runSeqRef.current !== activeRunSeq) return;
+      if ((err as Error).name !== "AbortError") {
+        setErrorMsg((err as Error).message);
+      }
+    } finally {
+      if (confirmSeqRef.current === cSeq) {
+        setConfirmRunning(false);
+        setConfirmProgress(null);
+      }
+    }
+  };
+
   const canRunSigCheck = Boolean(
     result &&
       !running &&
       !activeDemoId &&
       baseUrl.trim() !== "" &&
-      (protocol === "anthropic-messages" || model.toLowerCase().includes("claude"))
+      supportsAnthropicThinkingSignature(protocol, baseUrl, model) &&
+      (!result.protocolUsed || result.protocolUsed === "anthropic-messages")
   );
 
   const handleRunSigCheck = async () => {
@@ -1102,7 +1263,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           baseUrl: baseUrl.trim(),
           apiKey: apiKey.trim() || undefined,
           model: model.trim(),
-          protocol: "anthropic-messages",
+          protocol: result?.protocolUsed ?? protocol,
           accountId: accountId.trim() || undefined,
           extraHeaders: rowsToExtraHeaders(customHeaders),
           transport,
@@ -1127,6 +1288,18 @@ export const CheckView: React.FC<CheckViewProps> = ({
     () => (result?.report ? applySignatureCheckToReport(result.report, sigCheckResult) : undefined),
     [result?.report, sigCheckResult]
   );
+
+  const confirmationCancelled = result?.rounds?.at(-1)?.cancelled && !confirmRunning;
+  const exportReport = () => {
+    if (!result) return;
+    downloadJson(buildTimestampUuidFilename("hueprint-report"), {
+      ...result,
+      report: effectiveReport ?? result.report,
+      ...(result.rounds ? { auditTotals: summarizeAuditRounds(result.rounds) } : {}),
+      ...(confirmResult ? { confirmation: confirmResult } : {}),
+      ...(confirmRunning ? { confirmationPending: true, confirmProgress } : {}),
+    });
+  };
 
   const sigCheckNotice =
     canRunSigCheck && sigCheckResult ? (
@@ -1201,7 +1374,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
                 setUrlError(strings.check.validationUrl);
               }}
               onInput={(e) => {
-                setBaseUrl(e.currentTarget.value);
+                const nextUrl = e.currentTarget.value;
+                setBaseUrl(nextUrl);
+                const nextProvider = matchProviderPresetByUrl(nextUrl);
+                if (nextProvider !== provider) {
+                  setProvider(nextProvider);
+                  setProtocol(PROVIDER_PRESETS[nextProvider].protocol);
+                }
                 if (e.currentTarget.validity.valid) {
                   setUrlInvalid(false);
                   setUrlError(null);
@@ -1389,9 +1568,29 @@ export const CheckView: React.FC<CheckViewProps> = ({
                 type="checkbox"
                 className="switch"
                 checked={autoStage2}
-                onChange={(e) => setAutoStage2(e.target.checked)}
+                disabled={running || confirmRunning}
+                onChange={(e) => {
+                  setAutoStage2(e.target.checked);
+                  if (!e.target.checked) setAutoBlind(false);
+                }}
               />
             </div>
+
+            {transport === "relay" && (
+              <div className="switch-row">
+                <label htmlFor="check-auto-blind">
+                  {locale === "zh-CN" ? "自动盲复核（最多另加 15 题）" : "Auto blind check (up to 15 extra probes)"}
+                </label>
+                <input
+                  id="check-auto-blind"
+                  type="checkbox"
+                  className="switch"
+                  checked={autoStage2 && autoBlind}
+                  disabled={!autoStage2 || running || confirmRunning}
+                  onChange={(e) => setAutoBlind(e.target.checked)}
+                />
+              </div>
+            )}
 
             <details className="adv">
               <summary>{strings.check.moreOptions}</summary>
@@ -1517,7 +1716,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           )}
 
           <RunActionButton
-            running={running}
+            running={running || confirmRunning}
             disabled={!baseUrl.trim() || !model.trim()}
             formId="check-run-form"
             startLabel={strings.check.startBtn}
@@ -1528,7 +1727,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
                 {strings.check.callsUnit}
               </>
             }
-            onStop={() => abortRef.current?.abort()}
+            onStop={() => (confirmRunning ? confirmAbortRef : abortRef).current?.abort()}
           />
         </div>
       </aside>
@@ -1617,7 +1816,8 @@ export const CheckView: React.FC<CheckViewProps> = ({
             activeDemoId
               ? result?.report.recommendedStage2?.calls ??
                 estimateStage2Calls(result?.samples ?? samples, "append")
-              : estimateStage2Calls(result?.samples ?? samples, "independent")
+              : result?.report.recommendedStage2?.calls ??
+                estimateStage2Calls(result?.samples ?? samples, "independent")
           }
           stage2Label={
             activeDemoId
@@ -1642,30 +1842,78 @@ export const CheckView: React.FC<CheckViewProps> = ({
               ? () => void handleStage2("append")
               : undefined
           }
-          onExportJson={
-            result
-              ? () =>
-                  downloadJson(
-                    `hueprint-report-${shortModelId((effectiveReport ?? result.report).claimedModelInput)}.json`,
-                    effectiveReport ? { ...result, report: effectiveReport } : result
-                  )
-              : undefined
-          }
+          onExportJson={result ? exportReport : undefined}
           canSaveBaseline={Boolean(result && !activeDemoId)}
           baselineSaved={baselineSaved}
           onSaveBaseline={() => void handleSaveAsBaseline()}
-          extraNotice={sigCheckNotice}
+          extraNotice={
+            sigCheckNotice || confirmRunning || confirmResult || confirmationCancelled ? (
+              <>
+                {sigCheckNotice}
+                {confirmationCancelled && (
+                  <div className="notice-bar is-info" role="status">
+                    {locale === "zh-CN" ? "盲复核已停止，保留主测结果。" : "Blind check stopped. Main results retained."}
+                  </div>
+                )}
+                {confirmRunning && (
+                  <div className="notice-bar is-info" role="status">
+                    <span>
+                      {locale === "zh-CN" ? "正在盲复核" : "Running blind check"}
+                      {confirmProgress && ` (${confirmProgress.done}/${confirmProgress.total})`}
+                    </span>
+                  </div>
+                )}
+                {!confirmRunning && confirmResult && (
+                  <div
+                    className={`notice-bar ${
+                      confirmResult.verdict === "bimodal_evasion_detected"
+                        ? "is-error"
+                        : confirmResult.verdict === "inconclusive_drift"
+                          ? "is-warn"
+                          : "is-info"
+                    }`}
+                    role="status"
+                  >
+                    <span>
+                      <strong>
+                        {locale === "zh-CN"
+                          ? `盲复核有效 ${confirmResult.confirmValidCount}/${confirmResult.confirmSampleCount} 条。`
+                          : `Blind check · ${confirmResult.confirmValidCount}/${confirmResult.confirmSampleCount} valid. `}
+                      </strong>
+                      {locale === "zh-CN" ? confirmResult.summary : describeConfirmation(confirmResult)}
+                    </span>
+                  </div>
+                )}
+              </>
+            ) : undefined
+          }
           extraActions={
-            canRunSigCheck ? (
-              <button
-                type="button"
-                className="btn"
-                disabled={sigCheckRunning}
-                title={strings.check.sigPrompt}
-                onClick={() => void handleRunSigCheck()}
-              >
-                {sigCheckRunning ? strings.check.sigChecking : strings.check.sigBtn}
-              </button>
+            canRunSigCheck || canRunBlindConfirm ? (
+              <>
+                {canRunBlindConfirm && result && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={confirmRunning}
+                    onClick={() => void triggerBlindConfirmation(result)}
+                  >
+                    {confirmRunning
+                      ? locale === "zh-CN" ? "盲复核中…" : "Checking…"
+                      : locale === "zh-CN" ? "盲复核（最多 15 题）" : "Blind check (up to 15 probes)"}
+                  </button>
+                )}
+                {canRunSigCheck && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={sigCheckRunning}
+                    title={strings.check.sigPrompt}
+                    onClick={() => void handleRunSigCheck()}
+                  >
+                    {sigCheckRunning ? strings.check.sigChecking : strings.check.sigBtn}
+                  </button>
+                )}
+              </>
             ) : undefined
           }
         />
@@ -1759,12 +2007,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
               locale={locale}
               theme={theme}
               strings={strings}
-              onExportJson={() =>
-                downloadJson(
-                  `hueprint-report-${shortModelId(result.report.claimedModelInput)}.json`,
-                  effectiveReport ? { ...result, report: effectiveReport } : result
-                )
-              }
+              onExportJson={exportReport}
             />
           </div>
         )}

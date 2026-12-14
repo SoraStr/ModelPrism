@@ -332,15 +332,31 @@ export function isReportedModelConsistent(
   const repTrim = reportedModel.trim();
   if (!claimTrim || !repTrim) return true;
 
-  // Exempt DeepSeek V4 / V4.1 endpoints from reported_model_mismatch prompts and penalties:
-  // providers routinely return rolling names (e.g. deepseek-v4.1-flash, deepseek-v4-flash,
-  // deepseek-v4-pro, deepseek-chat) for dated variants (e.g. deepseek/deepseek-v4.1-flash-1017).
+  // Exempt dated DeepSeek V4 / V4.1 snapshots (e.g. -0731, -0813, -1017) ONLY when
+  // both sides belong to the exact same DeepSeek series (V4 <-> V4 or V4.1 <-> V4.1),
+  // at least one side carries a date suffix, and neither tier nor explicit date suffixes conflict.
+  const claimDs = resolveDeepSeekV4SeriesInfo(options?.claimedRefId, claimTrim);
+  const repDs = parseDeepSeekV4SeriesInfo(repTrim);
   if (
-    isDeepSeekV4FamilyModel(claimTrim) ||
-    isDeepSeekV4FamilyModel(options?.claimedRefId) ||
-    ((claimTrim.toLowerCase().includes("deepseek") ||
-      (options?.claimedRefId ?? "").toLowerCase().includes("deepseek")) &&
-      isDeepSeekV4FamilyModel(repTrim))
+    claimDs &&
+    repDs &&
+    claimDs.series === repDs.series &&
+    (claimDs.dateSuffix !== null || repDs.dateSuffix !== null) &&
+    areDeepSeekDateSuffixesCompatible(claimDs.dateSuffix, repDs.dateSuffix) &&
+    (claimDs.tier === null || repDs.tier === null || claimDs.tier === repDs.tier)
+  ) {
+    return true;
+  }
+
+  // Official DeepSeek API & relays commonly return the rolling unversioned alias `deepseek-flash`
+  // for DeepSeek V4 / V4.1 Flash endpoints (including dated snapshots like `-1017` / `-0731`).
+  // Exempt `deepseek-flash` ONLY when paired with a DeepSeek Flash model (never non-DeepSeek or Pro).
+  const isBareDeepSeekFlash = (raw: string | null | undefined): boolean =>
+    Boolean(raw && canonicalizeModelSlug(raw) === "deepseek-flash");
+  if (
+    (claimDs?.tier === "flash" && isBareDeepSeekFlash(repTrim)) ||
+    (repDs?.tier === "flash" &&
+      (isBareDeepSeekFlash(claimTrim) || isBareDeepSeekFlash(options?.claimedRefId)))
   ) {
     return true;
   }
@@ -398,20 +414,89 @@ export function resolveModelBinding(options: {
   return autoBindClaimedModel(options.models, requestModelId);
 }
 
+interface DeepSeekV4SeriesInfo {
+  series: "v4" | "v4.1";
+  tier: string | null;
+  dateSuffix: string | null;
+}
+
+const DEEPSEEK_V4_DATE_SUFFIX_RE =
+  /[-_]((?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))$/;
+
+function areDeepSeekDateSuffixesCompatible(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return true;
+  if (a === b) return true;
+  if (a.length === 4 && b.length === 8 && b.endsWith(a)) return true;
+  if (b.length === 4 && a.length === 8 && a.endsWith(b)) return true;
+  return false;
+}
+
+function parseDeepSeekV4SeriesInfo(
+  modelId: string | null | undefined
+): DeepSeekV4SeriesInfo | null {
+  if (!modelId) return null;
+  const raw = modelId.trim().toLowerCase();
+  if (!raw || !raw.includes("deepseek")) return null;
+  let slug = raw.replace(/^@cf\/[^/]+\//, "");
+  if (slug.includes("/")) {
+    slug = slug.split("/").pop()!;
+  }
+  slug = slug.replace(/^(?:gw|or|s3|cf)-/, "");
+
+  let series: "v4" | "v4.1";
+  if (/(?:^|[/._ -])v4[._-]1(?=$|[/._ -])/.test(slug)) {
+    series = "v4.1";
+  } else if (/(?:^|[/._ -])v4(?=$|[/ _-])/.test(slug)) {
+    series = "v4";
+  } else {
+    return null;
+  }
+
+  const dateMatch = DEEPSEEK_V4_DATE_SUFFIX_RE.exec(slug);
+  const dateSuffix = dateMatch ? dateMatch[1] : null;
+  const base = dateMatch ? slug.slice(0, dateMatch.index) : slug;
+
+  const tierMatch = /(?:^|[-_.])(flash|pro|lite|mini|max|coder|distill)(?=$|[-_.])/.exec(base);
+  const tier = tierMatch ? tierMatch[1] : null;
+
+  return { series, tier, dateSuffix };
+}
+
+function resolveDeepSeekV4SeriesInfo(
+  claimedRefId: string | null | undefined,
+  claimedModel: string
+): DeepSeekV4SeriesInfo | null {
+  const hasRefId = Boolean(claimedRefId && claimedRefId.trim());
+  const refInfo = parseDeepSeekV4SeriesInfo(claimedRefId);
+  const rawInfo = parseDeepSeekV4SeriesInfo(claimedModel);
+  if (hasRefId) {
+    if (!refInfo) return null;
+    if (refInfo.dateSuffix) return refInfo;
+    if (
+      rawInfo &&
+      rawInfo.series === refInfo.series &&
+      rawInfo.dateSuffix &&
+      (rawInfo.tier === null || refInfo.tier === null || rawInfo.tier === refInfo.tier)
+    ) {
+      return rawInfo;
+    }
+    return refInfo;
+  }
+  return rawInfo;
+}
+
 /** True when the model ID belongs to the DeepSeek V4 or V4.1 series (rolling or dated snapshots). */
 export function isDeepSeekV4FamilyModel(modelId: string | null | undefined): boolean {
-  if (!modelId) return false;
-  const s = modelId.trim().toLowerCase();
-  if (!s || !s.includes("deepseek")) return false;
-  return /(?:^|[/._ -])v4(?:(?:[._-]1)(?=$|[/._ -])|(?=$|[/ _-]))/.test(s);
+  return parseDeepSeekV4SeriesInfo(modelId) !== null;
 }
 
 const DEEPSEEK_V41_FLASH_SLUGS = new Set([
   "deepseek-v4.1-flash",
   "deepseek-v4.1-flash-1017",
+  "deepseek-v4.1-flash-1214",
 ]);
 
-/** True when the bound model is one of the two DeepSeek V4.1 Flash post-training variants. */
+/** True when the bound model is one of the DeepSeek V4.1 Flash post-training variants. */
 export function isDeepSeekV41FlashVariant(modelId: string | null | undefined): boolean {
   if (!modelId) return false;
   const trimmed = modelId.trim().toLowerCase();

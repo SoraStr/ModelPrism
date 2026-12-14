@@ -3,6 +3,7 @@ import type {
   ApiProtocol,
   CompareReport,
   Locale,
+  NormalizedProtocol,
   ProbePreset,
   ProbeSample,
   ReferenceModel,
@@ -33,6 +34,7 @@ export interface LibraryModelSummary {
   cotCellCount?: number;
   totalPoints?: number;
   agentEnrollment?: AgentEnrollmentMeta;
+  releasedAt?: string;
   isCustom?: boolean;
 }
 
@@ -56,7 +58,18 @@ export interface UsageSummary {
 
 export type PointCloudMap = Record<string, [number, number, number][]>;
 
+/** Counts client requests including retries. Token estimates only cover returned samples. */
+export interface AuditRoundUsage extends UsageSummary {
+  phase: "stage1" | "stage2" | "confirmation";
+  planned: number;
+  requests: number;
+  responses: number;
+  valid: number;
+  cancelled: boolean;
+}
+
 export interface AuditResultPayload {
+  rounds?: AuditRoundUsage[];
   report: VerificationReport;
   samples: ProbeSample[];
   /** Preserved Stage-1 samples when Stage 2 ran as an independent confirmation batch. */
@@ -68,6 +81,7 @@ export interface AuditResultPayload {
   topCandidateCellDistancesByCell?: Record<string, number>;
   targetModelId?: string | null;
   usageSummary?: UsageSummary;
+  protocolUsed?: NormalizedProtocol;
 }
 
 export interface CompareResultPayload {
@@ -79,6 +93,8 @@ export interface CompareResultPayload {
   cellDistancesByCell?: Record<string, number>;
   usageA?: UsageSummary;
   usageB?: UsageSummary;
+  protocolUsedA?: NormalizedProtocol;
+  protocolUsedB?: NormalizedProtocol;
 }
 
 export interface EnrollResultPayload {

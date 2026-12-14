@@ -38,6 +38,9 @@ export const COMMON_FALLBACK_MODELS: readonly string[] = [
 
 export function estimatePresetCalls(preset: ProbePreset): number {
   switch (preset) {
+    case "recommended":
+    case "recommended_stage2":
+      return 72;
     case "quick":
     case "stage2":
       return 30;
@@ -442,6 +445,9 @@ export function evaluateSuspicionChecklist(params: {
   const checklist: SuspicionCheckItem[] = [];
 
   if (scenario === "compare_two") {
+    const screeningNote = zh
+      ? "仅供初筛，请在专业模式选择跨供应商深度对照（每侧 120 题）复核。"
+      : "Screening only. Recheck with cross-provider Deep in Expert mode (120 probes per side).";
     const cmpStd = compareOutcome?.standardResult?.report;
     const cmpStl = compareOutcome?.stealthResult?.report;
     const allCmpAnom = [
@@ -470,10 +476,7 @@ export function evaluateSuspicionChecklist(params: {
               : "confirmed"
             : active.verdict === "drifted"
               ? "signal"
-              : "clear";
-        const lowBudgetNote = zh
-          ? "注：本次跨供应商对照仅覆盖不超过 12 组共同题目（低预算初筛），误判风险较高，请改用标准或深度模式复核后再下结论。"
-          : "Note: this cross-provider run covered <=12 shared prompts (low-budget screening); re-run Standard (60+/side) or Deep (120/side) before concluding.";
+              : isLowBudgetCross ? "inconclusive" : "clear";
         checklist.push({
           id,
           title: zh ? "底层模型一致性" : "Underlying Model Match",
@@ -484,7 +487,7 @@ export function evaluateSuspicionChecklist(params: {
               ? "尚未取得有效对比结果。"
               : "Comparison result unavailable.",
           note: isLowBudgetCross
-            ? lowBudgetNote
+            ? screeningNote
             : status === "clear"
               ? zh
                 ? "注：已自动区分思考与普通模式，但无法精确分辨同一模型调低思考预算档位的差异。"
@@ -516,7 +519,7 @@ export function evaluateSuspicionChecklist(params: {
               : "confirmed"
             : drifted
               ? "signal"
-              : "clear";
+              : isLowBudgetCross ? "inconclusive" : "clear";
         checklist.push({
           id,
           title: zh ? "版本变化或线路偏差" : "Version or Route Shift",
@@ -526,11 +529,7 @@ export function evaluateSuspicionChecklist(params: {
             : zh
               ? "尚未取得有效对比结果。"
               : "Comparison result unavailable.",
-          note: isLowBudgetCross
-            ? zh
-              ? "注：跨供应商低预算初筛误判风险较高，建议升级至标准或深度模式确认。"
-              : "Note: low-budget cross-provider screening carries higher error rates; confirm with Standard or Deep mode."
-            : undefined,
+          note: isLowBudgetCross ? screeningNote : undefined,
           affectedModels: [],
         });
       } else if (id === "stealth_evasion") {
@@ -545,7 +544,9 @@ export function evaluateSuspicionChecklist(params: {
             ? "clear"
             : "inconclusive"
           : divergent
-            ? "confirmed"
+            ? cmpStd?.lowBudgetScreening || cmpStl?.lowBudgetScreening
+              ? "signal"
+              : "confirmed"
             : hasInj || hasTokenMutation
               ? "signal"
               : "clear";

@@ -4,7 +4,9 @@ import {
   rowsToExtraHeaders,
   type CustomHeaderRow,
 } from "../../core/customHeaders.js";
+import { supportsAnthropicThinkingSignature } from "../../core/collector.js";
 import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
+import { getPresetScheduleSpec } from "../../core/prompts.js";
 import type {
   ApiProtocol,
   CompareMode,
@@ -24,7 +26,7 @@ import type {
   ThemePreference,
 } from "../types.js";
 import { rgb255ToHex, safeCssHex } from "../utils/color.js";
-import { downloadJson } from "../utils/download.js";
+import { buildTimestampUuidFilename, downloadJson } from "../utils/download.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
 import { AcqLegend, ProofSheet, type FactEntry } from "./ProofSheet.js";
 import { Select } from "./Select.js";
@@ -40,6 +42,7 @@ import {
   CompareModeSwitch,
   CustomHeadersEditor,
   EndpointHttpHint,
+  matchProviderPresetByUrl,
   PROVIDER_PRESETS,
   PresetModeGrid,
   ProviderPresetChips,
@@ -307,8 +310,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     abortRef.current = controller;
     const seq = ++runSeqRef.current;
 
-    const perSide =
-      preset === "quick" ? 30 : preset === "standard" ? 60 : preset === "deep" ? 120 : 32;
+    const perSide = getPresetScheduleSpec(preset).expectedCalls;
     setTotalPerSide(perSide);
     setComparedLabels({ a: sideA.model.trim(), b: sideB.model.trim() });
     setSamplesA([]);
@@ -445,9 +447,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
           onInput={(e) => {
             const v = e.currentTarget.value;
             const ok = e.currentTarget.validity.valid;
+            const nextProvider = matchProviderPresetByUrl(v);
             setState((s) => ({
               ...s,
               baseUrl: v,
+              provider: nextProvider,
+              protocol: nextProvider !== s.provider ? PROVIDER_PRESETS[nextProvider].protocol : s.protocol,
               urlInvalid: ok ? false : s.urlInvalid,
             }));
           }}
@@ -558,9 +563,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const displayLabelA = comparedLabels?.a || sideA.model.trim() || "A";
   const displayLabelB = comparedLabels?.b || sideB.model.trim() || "B";
-  const perSideCalls =
-    preset === "quick" ? 30 : preset === "standard" ? 60 : preset === "deep" ? 120 : 32;
-  const expectedSlotsPerCell = preset === "stealth" ? 2 : 3;
+  const perSideCalls = getPresetScheduleSpec(preset).expectedCalls;
+  const expectedSlotsPerCell =
+    preset === "stealth" ||
+    preset === "stealth_stage2" ||
+    preset === "recommended" ||
+    preset === "recommended_stage2"
+      ? 2
+      : 3;
 
   const combinedSamples = useMemo(
     () => [...samplesA, ...samplesB],
@@ -641,10 +651,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const handleExportCompareJson = () => {
     if (!result) return;
-    downloadJson(
-      `hueprint-compare-${shortModelId(displayLabelA)}-vs-${shortModelId(displayLabelB)}.json`,
-      result
-    );
+    downloadJson(buildTimestampUuidFilename("hueprint-compare"), result);
   };
 
   const handleSelectDnaCell = (cellKey: string | null) => {
@@ -659,8 +666,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const canCrossSig = Boolean(
     result &&
       !running &&
-      (sideA.protocol === "anthropic-messages" || sideA.model.toLowerCase().includes("claude")) &&
-      (sideB.protocol === "anthropic-messages" || sideB.model.toLowerCase().includes("claude"))
+      sideA.baseUrl.trim() !== "" &&
+      sideB.baseUrl.trim() !== "" &&
+      supportsAnthropicThinkingSignature(sideA.protocol, sideA.baseUrl, sideA.model) &&
+      supportsAnthropicThinkingSignature(sideB.protocol, sideB.baseUrl, sideB.model) &&
+      (!result.protocolUsedA || result.protocolUsedA === "anthropic-messages") &&
+      (!result.protocolUsedB || result.protocolUsedB === "anthropic-messages")
   );
 
   const handleRunCrossSig = async () => {
@@ -676,7 +687,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         baseUrl: sideA.baseUrl.trim(),
         apiKey: sideA.apiKey.trim() || undefined,
         model: sideA.model.trim(),
-        protocol: "anthropic-messages" as const,
+        protocol: result?.protocolUsedA ?? sideA.protocol,
         accountId: sideA.accountId.trim() || undefined,
         extraHeaders: rowsToExtraHeaders(sideA.customHeaders),
       };
@@ -684,7 +695,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         baseUrl: sideB.baseUrl.trim(),
         apiKey: sideB.apiKey.trim() || undefined,
         model: sideB.model.trim(),
-        protocol: "anthropic-messages" as const,
+        protocol: result?.protocolUsedB ?? sideB.protocol,
         accountId: sideB.accountId.trim() || undefined,
         extraHeaders: rowsToExtraHeaders(sideB.customHeaders),
       };

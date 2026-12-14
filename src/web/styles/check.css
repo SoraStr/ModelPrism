@@ -124,6 +124,7 @@
 .libhit.miss { color: var(--ink-3); }
 
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mode.is-featured { grid-column: 1 / -1; }
 .mode {
   position: relative; display: grid; grid-template-columns: 1fr auto; row-gap: 2px;
   padding: 10px 12px; border-radius: var(--r-lg); border: 1px solid transparent;

@@ -285,6 +285,11 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
           ? { text: "样本不足", cls: "stamped" }
           : { text: "INSUFFICIENT", cls: "stamped" };
       }
+      if (verifyReport.tentativeMatch) {
+        return locale === "zh-CN"
+          ? { text: "暂定吻合", cls: "warn stamped" }
+          : { text: "TENTATIVE MATCH", cls: "warn stamped" };
+      }
       const map: Record<VerificationReport["verdict"], { text: string; cls: string }> =
         locale === "zh-CN"
           ? {
@@ -302,6 +307,9 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
       return map[verifyReport.verdict];
     }
     if (mode === "compare" && compareReport) {
+      if (compareReport.lowBudgetScreening && compareReport.verdict !== "insufficient_data") {
+        return { text: locale === "zh-CN" ? "初筛待复核" : "PRELIMINARY", cls: "warn stamped" };
+      }
       const map: Record<CompareReport["verdict"], { text: string; cls: string }> =
         locale === "zh-CN"
           ? {
@@ -353,7 +361,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
             : compareReport.metrics.energy_reg;
       const tau = compareReport.thresholdTauMid;
       const driftMax = compareReport.thresholdDriftMax ?? tau * 1.5;
-      const colorVar =
+      const colorVar = compareReport.lowBudgetScreening ? "warn" :
         compareReport.verdict === "same_model"
           ? "ok"
           : compareReport.verdict === "drifted"

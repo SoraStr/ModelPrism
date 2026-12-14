@@ -11,9 +11,11 @@ import { ProofSheet } from "../src/web/components/ProofSheet.js";
 import {
   findSiblingLibraryVariants,
   formatGroupAgentSummary,
+  formatReleaseShortDate,
   formatVariantTabLabel,
   groupLibraryModelsByBase,
   pickGroupClickTarget,
+  selectRecentModelGroups,
 } from "../src/web/utils/libraryGroups.js";
 import {
   buildModelsCandidateUrls,
@@ -163,13 +165,13 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(zhStrings.settings.aboutAuthor).toBe("工具及论文作者: 琦拉铃 (kirarin@kirarin.dev)");
     expect(zhStrings.settings.aboutDoi).toBe("影色舞 HuePrint 预印本 DOI: 10.5281/zenodo.24340930");
     expect(zhStrings.settings.aboutLicense).toBe("本工具采用 MIT 协议。");
-    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.8.0");
+    expect(zhStrings.settings.aboutVersion).toBe("当前版本: v1.8.1");
 
     expect(enStrings.settings.aboutTitle).toBe("About HuePrint");
     expect(enStrings.settings.aboutAuthor).toBe("Tool & Paper Author: Kirarin (kirarin@kirarin.dev)");
     expect(enStrings.settings.aboutDoi).toBe("HuePrint Preprint DOI: 10.5281/zenodo.24340930");
     expect(enStrings.settings.aboutLicense).toBe("Licensed under the MIT License.");
-    expect(enStrings.settings.aboutVersion).toBe("Version: v1.8.0");
+    expect(enStrings.settings.aboutVersion).toBe("Version: v1.8.1");
 
     // Required Easy Mode user promises
     expect(zhStrings.easy.demoEntryLabel).toContain("演示");
@@ -1132,6 +1134,23 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(cmpEval.checklist.find((i) => i.id === "different_weights")?.status).toBe("signal");
     expect(cmpEval.checklist.find((i) => i.id === "silent_drift")?.status).toBe("signal");
 
+    const preliminary = evaluateSuspicionChecklist({
+      scenario: "compare_two",
+      suspicions: ["different_weights", "silent_drift"],
+      modelOutcomes: [],
+      compareOutcome: {
+        plan: { rounds: ["standard"], callsPerSide: 60, totalEstimatedCalls: 120 },
+        compareMode: "cross_provider",
+        standardResult: {
+          ...lowBudgetCmpPayload,
+          report: { ...lowBudgetCmpPayload.report, verdict: "same_model", sharedCells: 20 },
+        },
+      },
+      locale: "zh-CN",
+    });
+    expect(preliminary.checklist.map((item) => item.status)).toEqual(["inconclusive", "inconclusive"]);
+    expect(preliminary.checklist[0].note).toContain("120");
+
     // 4. ProofSheet renders display-only rare signature color corroboration in the bottom-left .anomaly-list info card
     const rareReport: VerificationReport = {
       ...makeFakeAuditPayload({
@@ -1299,6 +1318,8 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
   it("merges bare-API and Agent-enrolled baselines by baseModelId in LibraryView while keeping dated checkpoints separate and supporting variant switching", () => {
     const groups = groupLibraryModelsByBase(libraryModels);
     expect(libraryModels.length).toBeGreaterThanOrEqual(225);
+    expect(libraryModels.some((m) => m.id === "openai/gpt-6.3-astra")).toBe(true);
+    expect(libraryModels.some((m) => m.id === "openai/gpt-chat-latest")).toBe(false);
     expect(groups.length).toBeLessThan(libraryModels.length);
 
     // 1. Bare + Agent baselines collapse into one group with bare API as primary
@@ -1313,6 +1334,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     // 2. Distinct dated checkpoints stay separate
     expect(groups.some((g) => g.baseKey === "deepseek/deepseek-v4.1-flash")).toBe(true);
     expect(groups.some((g) => g.baseKey === "deepseek/deepseek-v4.1-flash-1017")).toBe(true);
+    expect(groups.some((g) => g.baseKey === "deepseek/deepseek-v4.1-flash-1214")).toBe(true);
 
     // 3. Smart search jump opens matched Agent variant directly
     expect(pickGroupClickTarget(solGroup!, "", "all", "openai")).toBe("openai/gpt-6.2-sol");
@@ -1372,7 +1394,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       "Antigravity (High)"
     );
 
-    // 5. SSR render check: merged row renders once per baseModelId, vendor pills stay unchanged, zero middle-dot
+    // 5. SSR render check: merged row renders once per baseModelId, New Models capsules sit inline beside legend, zero middle-dot
     const zhHtml = renderToStaticMarkup(
       React.createElement(LibraryView, {
         models: libraryModels,
@@ -1384,6 +1406,60 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     );
     expect(zhHtml.match(/gpt-6\.2-sol<\/span>/g)?.length).toBe(1);
     expect(zhHtml).toContain("ChatGPT Dot");
+    expect(zhHtml).toContain('class="lib-subbar"');
+    expect(zhHtml).toContain('class="lib-recent"');
+    expect(zhHtml).toContain("新上线模型");
+    expect(zhHtml.match(/class="lib-recent-pill"/g)?.length).toBe(3);
+    expect(zhHtml.indexOf("lib-recent")).toBeGreaterThan(zhHtml.indexOf("lib-legend"));
+    expect(zhHtml.indexOf("lib-recent")).toBeLessThan(zhHtml.indexOf("<span>OpenAI</span>"));
     expect(zhHtml).not.toContain("·");
+
+    const enHtml = renderToStaticMarkup(
+      React.createElement(LibraryView, {
+        models: libraryModels,
+        locale: "en-US",
+        strings: getWebStrings("en-US"),
+        onSelectModel: () => {},
+        onOpenEnroll: () => {},
+      })
+    );
+    expect(enHtml).toContain('class="lib-recent"');
+    expect(enHtml).toContain("New Models");
+    expect(enHtml.match(/class="lib-recent-pill"/g)?.length).toBe(3);
+
+    // 6. Automatic "New Models" selection picks the 3 newest built-in models and rotates automatically
+    const recent3 = selectRecentModelGroups(groups);
+    expect(recent3.map((g) => g.baseModelId)).toEqual([
+      "deepseek/deepseek-v4.1-flash-1214",
+      "openai/gpt-6.3-astra",
+      "qwen/qwen4-35b-a3b",
+    ]);
+    expect(formatReleaseShortDate(recent3[0].releasedAt)).toBe("12-14");
+
+    const withFutureAndCustom: LibraryModelSummary[] = [
+      ...libraryModels,
+      {
+        ...solGroup!.primary,
+        id: "anthropic/claude-future-6",
+        displayName: "Claude Future 6",
+        vendor: "anthropic",
+        releasedAt: "2026-12-20T00:00:00.000Z",
+        isCustom: false,
+      },
+      {
+        ...solGroup!.primary,
+        id: "custom/my-local-model",
+        displayName: "My Local Model",
+        vendor: "custom",
+        releasedAt: "2026-12-30T00:00:00.000Z",
+        isCustom: true,
+      },
+    ];
+    const rotated = selectRecentModelGroups(groupLibraryModelsByBase(withFutureAndCustom));
+    expect(rotated.map((g) => g.baseModelId)).toEqual([
+      "anthropic/claude-future-6",
+      "deepseek/deepseek-v4.1-flash-1214",
+      "openai/gpt-6.3-astra",
+    ]);
   });
 });

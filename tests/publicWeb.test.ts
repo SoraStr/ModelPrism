@@ -35,6 +35,8 @@ import {
   runEnrollStream,
   saveBaseline,
   setCustomProbeFetch,
+  summarizeAuditRounds,
+  runBlindConfirmationAudit,
 } from "../src/web/api.js";
 import type { AuditResultPayload, CompareResultPayload } from "../src/web/types.js";
 import { discoverEndpointModels } from "../src/web/easy/modelDiscovery.js";
@@ -185,7 +187,7 @@ describe("Cloudflare Worker Edge Relay & Security Hardening", () => {
         url: "https://gateway.example.com/v1/chat/completions",
         method: "POST",
         headers: { Authorization: "Bearer sk-secret-1234567890" },
-        body: "{}",
+        body: '{"model":"gpt-4o"}',
       }),
       {},
       {
@@ -249,7 +251,7 @@ describe("Cloudflare Worker Edge Relay & Security Hardening", () => {
     const paidBlocked = await handleWorkerApiRequest(
       makeRelayPost({
         url: "https://api.openai.com/v1/chat/completions",
-        body: "{}",
+        body: '{"model":"gpt-4o"}',
       }),
       {
         PROBE_RATE_LIMITER: {
@@ -263,17 +265,17 @@ describe("Cloudflare Worker Edge Relay & Security Hardening", () => {
     // Isolate fallback limiter (cap = 2/min)
     const mockOk = async () => new Response('{"ok":true}', { status: 200 });
     const r1 = await handleWorkerApiRequest(
-      makeRelayPost({ url: "https://api.openai.com/v1/chat/completions", body: "{}" }),
+      makeRelayPost({ url: "https://api.openai.com/v1/chat/completions", body: '{"model":"gpt-4o"}' }),
       {},
       { rateLimitPerMin: 2, upstreamFetch: mockOk }
     );
     const r2 = await handleWorkerApiRequest(
-      makeRelayPost({ url: "https://api.openai.com/v1/chat/completions", body: "{}" }),
+      makeRelayPost({ url: "https://api.openai.com/v1/chat/completions", body: '{"model":"gpt-4o"}' }),
       {},
       { rateLimitPerMin: 2, upstreamFetch: mockOk }
     );
     const r3 = await handleWorkerApiRequest(
-      makeRelayPost({ url: "https://api.openai.com/v1/chat/completions", body: "{}" }),
+      makeRelayPost({ url: "https://api.openai.com/v1/chat/completions", body: '{"model":"gpt-4o"}' }),
       {},
       { rateLimitPerMin: 2, upstreamFetch: mockOk }
     );
@@ -888,7 +890,15 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     });
     expect(stealthRes.report.claimedModelResolved?.metrics.side_jsd ?? 1).toBeLessThan(0.35);
     expect(stealthRes.report.verdict).not.toBe("match");
-    expect(stealthRes.report.summary).toContain("伪装参考样本较少");
+    // Sparse stealth hint still fires for models whose implicitCells median N <= 3 (e.g. google/gemini-4-neon)
+    const sparseStealthRes = await reanalyzeVerify({
+      kind: "verify",
+      claimedModel: "google/gemini-4-neon",
+      samples: nonReasonStealth,
+      locale: "zh-CN",
+    });
+    expect(sparseStealthRes.report.verdict).not.toBe("match");
+    expect(sparseStealthRes.report.summary).toContain("伪装参考样本较少");
 
     // 4. Joint 36-cell evaluation (confirms >30 shared cells) + strong near-neighbor clue (below hard gate yet big gap12)
     const fable51JointClean = makeSamplesFromCells(
@@ -1041,7 +1051,8 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(autoAlias.claimedModelId).toBe("deepseek/deepseek-v4.1-flash-1017");
     expect(isDeepSeekV41FlashVariant(autoAlias.claimedModelId)).toBe(true);
 
-    // DeepSeek V4 / V4.1 series are exempt from reported_model_mismatch prompts and channel penalties
+    // DeepSeek V4 / V4.1 dated snapshots (e.g. -0731, -0813, -1017) are exempt from reported_model_mismatch
+    // ONLY within the exact same DeepSeek series (V4 <-> V4 or V4.1 <-> V4.1) and compatible tier/date
     expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4-flash")).toBe(true);
     expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4-flash-0731")).toBe(true);
     expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4-pro-0813")).toBe(true);
@@ -1051,9 +1062,16 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(isDeepSeekV4FamilyModel("deepseek/deepseek-v4.2-flash")).toBe(false);
     expect(isDeepSeekV4FamilyModel("anthropic/claude-fable-5.2")).toBe(false);
 
+    // Same-series + dated suffix -> exempt (true)
     expect(
       isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", {
         claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash",
         libraryModels: lib.models,
       })
     ).toBe(true);
@@ -1069,6 +1087,92 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         libraryModels: lib.models,
       })
     ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-20261017", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    // Rolling unversioned `deepseek-flash` alias is exempt for DeepSeek Flash models (not Pro / other vendors)
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "deepseek-flash", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash", "deepseek/deepseek-flash", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash",
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4-flash-0731", "deepseek-flash", {
+        claimedRefId: "deepseek/deepseek-v4-flash-0731",
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek-flash", "deepseek/deepseek-v4.1-flash-1017", {
+        libraryModels: lib.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4-pro", "deepseek-flash", {
+        claimedRefId: "deepseek/deepseek-v4-pro",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "deepseek-flash", {
+        claimedRefId: "anthropic/claude-fable-5.2",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+
+    // Cross-vendor, cross-series, cross-tier, conflicting dates, and undated-to-undated -> NOT exempt (false)
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "gpt-4o-mini", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "deepseek-v4-flash", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4.1-flash-1017", "deepseek-v3.2", {
+        claimedRefId: "deepseek/deepseek-v4.1-flash-1017",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4-flash-0731", "deepseek-v4-pro", {
+        claimedRefId: "deepseek/deepseek-v4-flash-0731",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4-flash-0731", "deepseek-v4-flash-0813", {
+        claimedRefId: "deepseek/deepseek-v4-flash-0731",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4-flash", "deepseek-v4-pro", {
+        claimedRefId: "deepseek/deepseek-v4-flash",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v4-flash", "deepseek-v4", {
+        claimedRefId: "deepseek/deepseek-v4-flash",
+        libraryModels: lib.models,
+      })
+    ).toBe(false);
     expect(
       isReportedModelConsistent("anthropic/claude-fable-5.2", "deepseek-v4.1-flash", {
         claimedRefId: "anthropic/claude-fable-5.2",
@@ -1537,6 +1641,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         preset: "stage2_confirm",
         stage2Mode: "independent",
         previousSamples: stage1Res!.samples,
+        previousRounds: stage1Res!.rounds,
         locale: "en-US",
         concurrency: 6,
         transport: "direct",
@@ -1547,6 +1652,9 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(indepRes!.samples).toHaveLength(60);
     expect(indepRes!.samples.every((s) => s.rep >= 4 && s.rep <= 9)).toBe(true);
     expect(indepRes!.stage1Samples).toHaveLength(30);
+    expect(summarizeAuditRounds(indepRes!.rounds!)).toMatchObject({
+      planned: 90, responses: 90, requests: 90,
+    });
     expect(indepRes!.report.stageUsed).toBe("stage2");
     expect(indepRes!.report.stage2Mode).toBe("independent");
     expect(indepRes!.report.thresholdUsed.protocol).toBe("B10_stage2");
@@ -1561,6 +1669,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         preset: "stage2",
         stage2Mode: "append",
         previousSamples: stage1Res!.samples,
+        previousRounds: stage1Res!.rounds,
         previousPlannedCalls: 30,
         locale: "en-US",
         concurrency: 6,
@@ -1571,6 +1680,40 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(appendRes).not.toBeNull();
     expect(appendRes!.samples).toHaveLength(60);
     expect(appendRes!.stage1Samples).toBeUndefined();
+    expect(summarizeAuditRounds(appendRes!.rounds!)).toMatchObject({
+      planned: 60, responses: 60, requests: 60,
+    });
+
+    let requests = 0;
+    const progress: number[][] = [];
+    setCustomProbeFetch(async () => {
+      requests++;
+      if (requests === 1) return new Response("temporary", { status: 503 });
+      return Response.json({ ok: true, status: 200, body: JSON.stringify({
+        model: "gpt-4o",
+        choices: [{ message: { content: "#4872AB" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 60, completion_tokens: 10 },
+      }) });
+    });
+    const checked = await runBlindConfirmationAudit({
+      baseUrl: "https://example.invalid/v1",
+      model: "gpt-4o",
+      claimedModel: "openai/gpt-4o",
+      mainSamples: indepRes!.samples,
+      onProgress: (done, total) => progress.push([done, total]),
+    });
+    expect(progress[0]).toEqual([0, 12]);
+    expect(progress.at(-1)).toEqual([12, 12]);
+    expect(checked.report.mainTrialKeys).toEqual(indepRes!.samples.map((s) => s.trial_key));
+    expect(checked.report.summary).not.toContain("15 条");
+    expect(checked.usage).toMatchObject({
+      phase: "confirmation", requests: 13, planned: 12, valid: 12, responses: 12,
+      inputTokens: 720, outputTokens: 120,
+    });
+    expect(summarizeAuditRounds([...indepRes!.rounds!, checked.usage])).toMatchObject({
+      planned: 102, responses: 102, requests: 103,
+    });
+    setCustomProbeFetch(undefined);
     expect(appendRes!.report.stageUsed).toBe("stage2");
     expect(appendRes!.report.stage2Mode).toBe("append");
 
@@ -1631,6 +1774,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
           permutations: 0,
         });
         expect(rep.compareMode).toBe("cross_provider");
+        expect(rep.lowBudgetScreening).toBeUndefined();
         expect(rep.thresholdMetric).toBe("hybrid");
         if (sameCheckpoint) {
           if (rep.verdict === "same_model") genuineSame++;
@@ -1658,7 +1802,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(impostorSame).toBe(0);
     expect(impostorDiff).toBeGreaterThanOrEqual(115);
 
-    // 4. Low-budget 30-call quick cross-provider flags lowBudgetScreening; 60-call standard (20x3) clears it with 0% FAR
+    // Both Quick and Standard are cross-provider screens, even for 20 shared cells.
     let quickLowBudgetCount = 0;
     let standardImpostorSame = 0;
     for (let i = 0; i < targetIds.length; i++) {
@@ -1676,7 +1820,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         });
         if (qRep.lowBudgetScreening) quickLowBudgetCount++;
 
-        if (!sameCheckpoint) {
+        {
           const sAStd = samplesByTarget.get(tidA)!.filter((s) => s.rep <= 3);
           const sBStd = samplesByTarget.get(tidB)!.filter((s) => s.rep <= 3);
           const stdRep = await compareEndpoints({
@@ -1685,8 +1829,9 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
             compareMode: "cross_provider",
             permutations: 0,
           });
-          expect(stdRep.lowBudgetScreening).toBeUndefined();
-          if (stdRep.verdict === "same_model") standardImpostorSame++;
+          expect(stdRep.lowBudgetScreening).toBe(true);
+          expect(stdRep.summary).toContain("Deep");
+          if (!sameCheckpoint && stdRep.verdict === "same_model") standardImpostorSame++;
         }
       }
     }
@@ -1874,7 +2019,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         body: JSON.stringify({
           url: "https://relay-a.example.com/v1/chat/completions",
           headers: { Authorization: "Bearer sk-secret-token" },
-          body: "{}",
+          body: '{"model":"gpt-4o"}',
         }),
       }),
       {},
@@ -1901,7 +2046,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         body: JSON.stringify({
           url: "https://tenant-a.shared-cloud.co.uk/v1/chat/completions",
           headers: { Authorization: "Bearer sk-secret-subdomain", "X-Custom-Auth": "top-secret-123" },
-          body: "{}",
+          body: '{"model":"gpt-4o"}',
         }),
       }),
       {},
@@ -1940,7 +2085,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         body: JSON.stringify({
           url: "https://api.openai.com/v1/chat/completions",
           headers: {},
-          body: "{}",
+          body: '{"model":"gpt-4o"}',
         }),
       });
     const okFetch: typeof fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -2009,7 +2154,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         body: JSON.stringify({
           url: "https://api.openai.com/v1/chat/completions",
           headers: {},
-          body: "{}",
+          body: '{"model":"gpt-4o"}',
         }),
       }),
       envWithAllowed,
@@ -2029,7 +2174,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
         body: JSON.stringify({
           url: "https://api.openai.com/v1/chat/completions",
           headers: {},
-          body: "{}",
+          body: '{"model":"gpt-4o"}',
         }),
       }),
       envWithAllowed
@@ -2225,5 +2370,173 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(htmlHybrid).toContain("hybrid  tau 0.3150");
     expect(htmlHybrid).toContain("0.2500");
     expect(htmlHybrid).toContain('class="badge ok"');
+  });
+
+  it("hardens Worker CORS on errors, validates LLM probe payloads, avoids raw-IP fetch fallback, and preserves agentEnrollment in browserStore & discovery", async () => {
+    const {
+      clearBrowserCustomBaselines,
+      loadBrowserCustomBaselines,
+      saveBrowserCustomBaseline,
+      validateBaselineModelOrThrow,
+    } = await import("../src/web/browserStore.js");
+    const { classifyDiscoveredModels } = await import("../src/web/easy/modelDiscovery.js");
+
+    // 1. /api/health reports the current version
+    const healthRes = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/health`, { headers: { "Sec-Fetch-Site": "same-origin" } })
+    );
+    expect(healthRes.status).toBe(200);
+    const healthJson = (await healthRes.json()) as { version: string };
+    expect(healthJson.version).toBe("1.8.1");
+
+    // 2. /api/probe rejects non-LLM JSON bodies with 400 and preserves ALLOWED_ORIGINS CORS headers
+    const partnerOrigin = "https://preview.modelprism.example";
+    const envAllowed = {
+      ALLOWED_ORIGINS: partnerOrigin,
+      PROBE_RATE_LIMITER: { limit: async () => ({ success: false }) },
+    };
+    const nonLlmRes = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/probe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: partnerOrigin,
+          "Sec-Fetch-Site": "cross-site",
+        },
+        body: JSON.stringify({
+          url: "https://api.openai.com/v1/chat/completions",
+          body: '{"action":"delete_user"}',
+        }),
+      }),
+      { ALLOWED_ORIGINS: partnerOrigin }
+    );
+    expect(nonLlmRes.status).toBe(400);
+    expect(nonLlmRes.headers.get("Access-Control-Allow-Origin")).toBe(partnerOrigin);
+
+    // 3. 429 rate-limit and /api/models 400 errors both include ALLOWED_ORIGINS CORS headers
+    const rl429 = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/probe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: partnerOrigin,
+          "Sec-Fetch-Site": "cross-site",
+        },
+        body: JSON.stringify({
+          url: "https://api.openai.com/v1/chat/completions",
+          body: '{"model":"gpt-4o"}',
+        }),
+      }),
+      envAllowed
+    );
+    expect(rl429.status).toBe(429);
+    expect(rl429.headers.get("Access-Control-Allow-Origin")).toBe(partnerOrigin);
+
+    const models400 = await handleWorkerApiRequest(
+      new Request(`${ORIGIN}/api/models`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: partnerOrigin,
+          "Sec-Fetch-Site": "cross-site",
+        },
+        body: JSON.stringify({
+          url: "https://api.openai.com/v1/models",
+          body: "forbidden-body",
+        }),
+      }),
+      { ALLOWED_ORIGINS: partnerOrigin }
+    );
+    expect(models400.status).toBe(400);
+    expect(models400.headers.get("Access-Control-Allow-Origin")).toBe(partnerOrigin);
+
+    // 4. Raw-IP socket failure on standard port 80 does NOT fall back to fetch() (prevents Error 1003 masking)
+    let fallbackFetchCalled = false;
+    const rawIpFailRes = await handleWorkerApiRequest(
+      makeRelayPost({
+        url: "http://45.67.89.10/v1/chat/completions",
+        body: '{"model":"gpt-4o"}',
+      }),
+      {},
+      {
+        socketConnect: () => {
+          throw new Error("TCP ECONNREFUSED 45.67.89.10:80");
+        },
+        upstreamFetch: async () => {
+          fallbackFetchCalled = true;
+          return new Response("Cloudflare Error 1003", { status: 403 });
+        },
+      }
+    );
+    expect(rawIpFailRes.status).toBe(502);
+    expect(fallbackFetchCalled).toBe(false);
+    const rawIpErrJson = (await rawIpFailRes.json()) as { error: string };
+    expect(rawIpErrJson.error).toContain("ECONNREFUSED");
+
+    // 5. browserStore preserves agentEnrollment on validate + save/load round-trip and partial update merge
+    clearBrowserCustomBaselines();
+    const agentBaseline = validateBaselineModelOrThrow({
+      id: "openai/gpt-6.2-sol@agent:test-ide:pro",
+      displayName: "GPT-6.2 Sol @ Test IDE (Pro)",
+      cells: {
+        "hex_random|en": {
+          rgb: [[12, 34, 56], [78, 90, 123]],
+          syntaxCounts: {},
+          nTotal: 2,
+          nValid: 2,
+        },
+      },
+      agentEnrollment: {
+        sourceType: "subagent_enrollment",
+        baseModelId: "openai/gpt-6.2-sol",
+        agentName: "Test IDE",
+        subscriptionTier: "Pro",
+        reasoningEffort: "medium",
+      },
+    });
+    expect(agentBaseline.agentEnrollment?.baseModelId).toBe("openai/gpt-6.2-sol");
+    expect(agentBaseline.agentEnrollment?.agentName).toBe("Test IDE");
+    saveBrowserCustomBaseline(agentBaseline);
+    const reloaded = loadBrowserCustomBaselines();
+    expect(reloaded[0]?.agentEnrollment?.subscriptionTier).toBe("Pro");
+    clearBrowserCustomBaselines();
+
+    // 6. classifyDiscoveredModels passes agentEnrollment so raw-API baseline wins over @agent: entry
+    const discovered = classifyDiscoveredModels(["gpt-6.2-sol"], [
+      {
+        id: "openai/gpt-6.2-sol@agent:chatgpt-dot:chatgpt-plus:cot_adaptive",
+        displayName: "GPT-6.2 Sol @ ChatGPT Dot",
+        aliases: ["gpt-6.2-sol"],
+        vendor: "openai",
+        family: "gpt-6",
+        sublineage: "gpt-6.2",
+        isSingleton: false,
+        sources: ["subagent_enrollment"],
+        signatureSwatches: ["#112233"],
+        cellCount: 20,
+        hasImplicitCanary: true,
+        agentEnrollment: {
+          sourceType: "subagent_enrollment",
+          baseModelId: "openai/gpt-6.2-sol",
+          agentName: "ChatGPT Dot",
+          subscriptionTier: "ChatGPT Plus",
+          enrolledAt: "2026-10-01T00:00:00.000Z",
+        },
+      },
+      {
+        id: "openai/gpt-6.2-sol",
+        displayName: "GPT-6.2 Sol",
+        aliases: [],
+        vendor: "openai",
+        family: "gpt-6",
+        sublineage: "gpt-6.2",
+        isSingleton: false,
+        sources: ["openrouter"],
+        signatureSwatches: ["#445566"],
+        cellCount: 20,
+        hasImplicitCanary: true,
+      },
+    ]);
+    expect(discovered[0]?.claimedModelId).toBe("openai/gpt-6.2-sol");
   });
 });
