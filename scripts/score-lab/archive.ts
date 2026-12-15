@@ -2,6 +2,8 @@ import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   verifyEndpoint,
+  summarizeReferenceCell,
+  type ReferenceModel,
   isSameBaseModelPair,
   type ReferenceLibraryData,
   type ThresholdsData,
@@ -10,6 +12,7 @@ import {
 } from "../../src/core/index.js";
 import { cell, reparse, sha } from "./datasets.js";
 import { absolute } from "./features.js";
+import { normalize, spread, type Trend } from "./adaptive.js";
 import { score, type Policy } from "./scoring.js";
 
 interface Payload {
@@ -88,19 +91,43 @@ export function display(score: number | null, flag?: string, sameBatch = true) {
   return { shown: score, state: "experimental" };
 }
 
+// Archive-only sensitivity check. Use the chosen reference profile and query
+// task keys. No estimate from the query colors enters the reference profile.
+function corrected(
+  raw: number,
+  model: ReferenceModel,
+  report: VerificationReport,
+  keys: Set<string>,
+  trend: Trend,
+) {
+  const cot = report.claimedModelResolved?.reasoningProfile === "cot_low";
+  const cells = {
+    ...((cot && model.cotCells) || model.cells),
+    ...((cot && model.cotImplicitCells) || model.implicitCells),
+  };
+  const shared = Object.fromEntries(
+    Object.entries(cells)
+      .filter(([k]) => keys.has(k))
+      .map(([k, c]) => [k, summarizeReferenceCell(c)]),
+  );
+  return normalize(raw, spread(shared), trend);
+}
+
 // These are unlabelled diagnostics. Never pass records from this path into fitting.
 export async function replayArchive(
   root: string,
   library: ReferenceLibraryData,
   thresholds: ThresholdsData,
   policy: Policy,
+  trend?: Trend,
 ) {
   const { cases, inventory } = archives(root);
   const results = [];
   for (const { id, payload } of cases) {
     const r = payload.report!;
     const samples = payload.samples!.map(reparse);
-    const n = new Set(samples.map(cell)).size;
+    const keys = new Set(samples.map(cell));
+    const n = keys.size;
     const plannedCalls =
       r.queryStats.plannedCalls ??
       Math.max(samples.length, n * Math.max(...samples.map((s) => s.rep)));
@@ -121,7 +148,17 @@ export async function replayArchive(
     const claim = main.claimedModelResolved;
     const raw = absolute(main);
     let rival = 0;
+    let altRival = 0;
+    let adjusted: number | null = null;
     if (claim && raw !== null) {
+      if (trend)
+        adjusted = corrected(
+          raw,
+          library.models.find((m) => m.id === claim.modelId)!,
+          main,
+          keys,
+          trend,
+        );
       for (const m of library.models) {
         if (m.id === claim.modelId || isSameBaseModelPair(claim, m)) continue;
         // Isolate each reference. No gallery-dependent verdict bonus or query name penalty.
@@ -132,7 +169,10 @@ export async function replayArchive(
           library: { ...library, models: [m], modelCount: 1 },
         });
         const value = absolute(other);
-        if (value !== null) rival = Math.max(rival, value);
+        if (value !== null) {
+          rival = Math.max(rival, value);
+          if (trend) altRival = Math.max(altRival, corrected(value, m, other, keys, trend));
+        }
       }
     }
     const trial = raw === null ? null : score(raw, rival, policy);
@@ -146,6 +186,15 @@ export async function replayArchive(
       raw,
       rival,
       guarded: trial?.guarded ?? null,
+      ...(trend
+        ? {
+            adaptive: display(
+              adjusted == null ? null : score(adjusted, altRival, policy).limited,
+              confirmation?.verdict,
+              linked,
+            ).shown,
+          }
+        : {}),
       ...display(trial?.limited ?? null, confirmation?.verdict, linked),
     });
   }

@@ -16,6 +16,7 @@
     "docs:deploy": "npm run docs:build && wrangler deploy -c wrangler.docs.jsonc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "score:round3": "vite-node --config vitest.config.ts scripts/score-lab/round3.ts",
     "score:lab": "vite-node --config vitest.config.ts scripts/score-lab/run.ts",
     "check:s6a": "node scripts/check-s6a-unseen.mjs",
     "audit": "vite-node scripts/audit-channels.ts",
