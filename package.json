@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "score:round4": "vite-node --config vitest.config.ts scripts/score-lab/round4.ts",
+    "score:round6": "vite-node --config vitest.config.ts scripts/score-lab/round6/run.ts",
     "score:round5": "vite-node --config vitest.config.ts scripts/score-lab/round5/run.ts",
     "score:round3": "vite-node --config vitest.config.ts scripts/score-lab/round3.ts",
     "score:lab": "vite-node --config vitest.config.ts scripts/score-lab/run.ts",
