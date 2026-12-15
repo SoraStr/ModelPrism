@@ -6,6 +6,8 @@
 
 第四轮的[同家族选题与等预算对照](round4.md)用 `npm run score:round4` 复算，包含全部 252 种中文追加组合。
 
+第五轮的[四类数学方法与展示代价](round5.md)用 `npm run score:round5` 复算，检查样本独立性、条件混合、稳健聚合和条件似然比。
+
 ## 运行
 
 使用仓库的 Node 与 npm 开发依赖。研究数据来自 HuePrint 仓库，默认路径为用户主目录下的 pi/HuePrint。可设置 HUEPRINT_ROOT。测试与构建不要求本机有这些研究日志。

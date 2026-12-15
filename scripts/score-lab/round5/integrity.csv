@@ -1,0 +1,13 @@
+study,budget,mode,n,meanKish,defer
+S6a,30,original,1420,30,0
+S6a,30,replay,1420,12.5,1420
+S6a,30,rewritten,1420,30,0
+S6a,60,original,1420,60,0
+S6a,60,replay,1420,25,1420
+S6a,60,rewritten,1420,60,0
+S1,30,original,28,29.82143,0
+S1,30,replay,28,12.43018,28
+S1,30,rewritten,28,29.89286,0
+S1,60,original,28,59.67857,0
+S1,60,replay,28,24.83916,28
+S1,60,rewritten,28,59.64286,0
