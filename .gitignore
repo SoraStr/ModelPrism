@@ -21,3 +21,6 @@ modelprism-self-audit.json
 # Private anti-evasion confirmation prompt packs (never commit!)
 .private/
 *.private-pack.json
+
+# Offline scoring experiment matrices and local report summaries
+/outputs/score-lab/

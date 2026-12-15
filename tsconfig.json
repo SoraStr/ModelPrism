@@ -12,5 +12,5 @@
     "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*", "worker/**/*", "tests/**/*", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src/**/*", "worker/**/*", "tests/**/*", "scripts/score-lab/**/*.ts", "vite.config.ts", "vitest.config.ts"]
 }
