@@ -4,6 +4,8 @@
 
 第三轮已完成[按型号波动校准的实验](round3.md)。执行 `npm run score:round3` 可复算 20 种分组与跨网关压力测试。
 
+第四轮的[同家族选题与等预算对照](round4.md)用 `npm run score:round4` 复算，包含全部 252 种中文追加组合。
+
 ## 运行
 
 使用仓库的 Node 与 npm 开发依赖。研究数据来自 HuePrint 仓库，默认路径为用户主目录下的 pi/HuePrint。可设置 HUEPRINT_ROOT。测试与构建不要求本机有这些研究日志。

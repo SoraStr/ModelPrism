@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { groupSamplesByCell } from "../../src/core/index.js";
 import { loadCorpora, sha, windowOf, type Corpus } from "./datasets.js";
-import { labeled, type Pair } from "./features.js";
+import { previousPairs } from "./matrix.js";
 import { calibrate } from "./scoring.js";
 import { replayArchive } from "./archive.js";
 import { learnSpread, spread } from "./adaptive.js";
@@ -20,21 +20,7 @@ const thresholds = JSON.parse(thresholdBytes.toString());
 const hashes: Record<string, string> = { library: sha(library), thresholds: sha(thresholdBytes) };
 const { s3, s6, dev, test } = loadCorpora(root, hashes);
 
-// Support a fresh checkout and a fast path with the exact previous run's matrix.
-async function previousPairs(): Promise<Pair[]> {
-  if (!existsSync(join(out, "pairs.json"))) return labeled(root, hashes, thresholds);
-  const manifest = JSON.parse(readFileSync(join(out, "inputs.json"), "utf8"));
-  const bytes = readFileSync(join(out, "pairs.json"));
-  for (const [key, digest] of Object.entries({ ...hashes, pairs: sha(bytes) })) {
-    assert.equal(
-      manifest[key],
-      digest,
-      "Changed input " + key + ". Rebuild with npm run score:lab",
-    );
-  }
-  return JSON.parse(bytes.toString());
-}
-const pairs = await previousPairs();
+const pairs = await previousPairs(root, out, hashes, thresholds);
 hashes.pairs = sha(JSON.stringify(pairs));
 const policy = calibrate(pairs);
 const refs: Corpus = new Map(dev.map((m) => [m, windowOf(s3, m, 1, 30)]));
