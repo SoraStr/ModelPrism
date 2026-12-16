@@ -10,6 +10,8 @@
 
 第六轮的[分层贝叶斯与共形候选集](round6.md)用 `npm run score:round6` 复算，检验候选覆盖、库外错标和高分暂缓的代价。
 
+第七轮的[度量学习与等权对照](round7.md)用 `npm run score:round7` 复算，比较题型、颜色区域、输出格式和三元组排序。
+
 ## 运行
 
 使用仓库的 Node 与 npm 开发依赖。研究数据来自 HuePrint 仓库，默认路径为用户主目录下的 pi/HuePrint。可设置 HUEPRINT_ROOT。测试与构建不要求本机有这些研究日志。
