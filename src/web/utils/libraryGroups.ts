@@ -1,4 +1,5 @@
 import { formatAgentEnrollmentBadge, parseAgentDisplayParts } from "../../core/i18n.js";
+import { gptReferenceId } from "../../core/modelBinding.js";
 import type { AgentEnrollmentMeta, Locale } from "../../core/types.js";
 import type { LibraryModelSummary } from "../types.js";
 
@@ -29,6 +30,10 @@ export interface LibraryModelGroup {
 }
 
 export const RECENT_MODELS_LIMIT = 3;
+
+export function hasMergedGptTiers(m: Pick<LibraryModelSummary, "id" | "aliases">): boolean {
+  return Boolean(gptReferenceId(m.id) && m.aliases.includes(m.id + "-pro"));
+}
 
 function parseSourceTagRecencyMs(sources: readonly string[]): number | null {
   let latest: number | null = null;
@@ -95,7 +100,8 @@ function getBaseModelId(
   id: string,
   enrollment?: AgentEnrollmentMeta
 ): string {
-  return parseAgentDisplayParts(id, enrollment).baseModelId;
+  const base = parseAgentDisplayParts(id, enrollment).baseModelId;
+  return gptReferenceId(base) ?? base;
 }
 
 function variantSortOrder(a: LibraryModelSummary, b: LibraryModelSummary): number {

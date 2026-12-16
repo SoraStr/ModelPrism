@@ -546,7 +546,7 @@ export function analyzeDirectionalSteering(
 
 /**
  * Evaluate canonical vs camouflaged samples side-by-side:
- * - On an official endpoint, measures whether our camouflage preserves the 224-model
+ * - On an official endpoint, measures whether our camouflage preserves the built-in
  *   reference distribution ("invariant_pass" = zero re-collection needed!).
  * - On a suspected relay, detects prompt-dependent hijacking/steering ("significant_divergence").
  */

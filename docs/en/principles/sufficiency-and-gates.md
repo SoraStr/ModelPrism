@@ -15,7 +15,7 @@ Failed HTTP/network requests count directly in the validity denominator. Thin or
 
 When a 30-call Quick screen crosses threshold, ModelPrism defaults to an **independent 60-call Stage-2** schedule (`stage2_confirm`) that resamples the **same prompts** with fresh, non-overlapping repetition indices and scores only the new batch (`src/core/prompts.ts`), aligning statistical cutoffs (`B10_stage1`, `B10_stage2`, `B3v3`, `B6v6`) to the effective joint repetition depth `min(queryMedReps, refMedReps)` so sparse 2–3 rep baselines are never judged against tighter 6v6 cutoffs.
 
-For **unlisted / blind-test models**, Easy Mode defaults to **Standard (60 calls, 20 prompts × 3)**: across the S6a 71-model leave-one-out benchmark (142 unseen windows), Standard reduces false candidates passing the attribution gate from 14/142 (Quick) down to 3/142.
+For **unlisted / blind-test models**, Easy Mode defaults to **Standard (60 calls, 20 prompts × 3)**: across the S6a leave-one-identity-out benchmark with 71 request IDs and 70 model identities (142 unseen windows), Standard reduces false candidates passing the attribution gate from 11/142 (Quick) down to 2/142.
 
 ## 4. Decoupling Observations from Confirmed Causes
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   computeAggregateDistance,
   groupSamplesByCell,
+  gptReferenceId,
   parseColorResponse,
   samplesToReferenceModel,
   type ProbeSample,
@@ -33,6 +34,24 @@ export function masked(s: ProbeSample): ProbeSample {
 
 export type Corpus = Map<string, ProbeSample[]>;
 
+// Keep both original 3-vs-3 experiments reproducible without mixing API routes in one query.
+const requestedTier = process.env.SCORE_LAB_GPT_TIER ?? "base";
+assert(requestedTier === "base" || requestedTier === "pro", "SCORE_LAB_GPT_TIER must be base or pro");
+export const tier: "base" | "pro" = requestedTier;
+export const scoreLabOut = process.env.SCORE_LAB_OUT || join("outputs/score-lab", "gpt-" + tier);
+export const s6Identities = 70;
+
+export function identityPanel(raw: Corpus, ids: string[], preferred: "base" | "pro"): Corpus {
+  const panel: Corpus = new Map();
+  for (const id of ids) {
+    const identity = gptReferenceId(id) ?? id;
+    if (!panel.has(identity) || (preferred === "pro") === id.endsWith("-pro")) {
+      panel.set(identity, raw.get(id)!);
+    }
+  }
+  return panel;
+}
+
 function load(root: string, files: string[], hashes: Record<string, string>): Corpus {
   const rows: Corpus = new Map();
   for (const file of files) {
@@ -53,7 +72,7 @@ function load(root: string, files: string[], hashes: Record<string, string>): Co
 export function loadCorpora(root: string, hashes: Record<string, string>) {
   const s3 = load(root, ["live_validation_20261111/data/s3a_hueprint_locked64_n30"], hashes);
   const s5 = load(root, ["competitor_benchmark_20261120/data/s5c_hueprint_anchor"], hashes);
-  const s6 = load(
+  const rawS6 = load(
     root,
     ["a", "b", "c"].map((s) => "scale_validation_20261130/data/s6a_or_shard_" + s),
     hashes,
@@ -71,9 +90,9 @@ export function loadCorpora(root: string, hashes: Record<string, string>) {
     const calls = new Set(s3.get(id)!.map(trialId));
     assert(!s5.get(id)!.some((r) => calls.has(trialId(r))), "Calibration call reused");
   }
-  const test = [...s6.keys()]
+  const complete = [...rawS6.keys()]
     .filter((id) => {
-      const rows = s6.get(id)!;
+      const rows = rawS6.get(id)!;
       return (
         rows.length === 120 &&
         rows.every((s) => s.parsed.status === "valid") &&
@@ -81,7 +100,11 @@ export function loadCorpora(root: string, hashes: Record<string, string>) {
       );
     })
     .sort();
-  assert.equal(test.length, 71, "S6a complete cohort changed");
+  assert.equal(complete.length, 71, "S6a complete cohort changed");
+  const s6 = identityPanel(rawS6, complete, tier);
+  const test = [...s6.keys()].sort();
+  hashes.gptTier = tier;
+  assert.equal(test.length, s6Identities, "S6a identity count changed");
   assert(
     test.every((id) => !s3.has(id)),
     "Test ID in development set",

@@ -71,7 +71,7 @@ export function report(
           if (!comparisons.has(key)) comparisons.set(key, []);
           comparisons.get(key)!.push(r);
         }
-      assert.equal(comparisons.size, 116);
+      assert.equal(comparisons.size, 112);
       for (const [key, rows] of [...comparisons].sort(([a], [b]) => a.localeCompare(b))) {
         assert.equal(rows.length, 2 * folds.length);
         const [modelA, modelB] = key.split("|");

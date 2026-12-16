@@ -511,6 +511,17 @@ describe("Forensics Engine & Subagent Self-Audit Suite", () => {
     expect(pw.matrix[0].suspectedSharedBackend).toBe(false);
     expect(pw.findings).toHaveLength(0);
 
+    const gpt = await computePairwiseMatrix(
+      [
+        { label: "base", claimedModel: "openai/gpt-7-sol", samples: qwenSamples },
+        { label: "pro", claimedModel: "gpt-7-sol-pro", samples: qwenSamples },
+      ],
+      new Map(),
+      library,
+      thresholds
+    );
+    expect(gpt.matrix[0].suspectedSharedBackend).toBe(false);
+
     // 4. saveCustomBaseline refuses to overwrite corrupted baselines.json
     const tmpDir = mkdtempSync(join(tmpdir(), "mp-corrupt-baseline-"));
     try {

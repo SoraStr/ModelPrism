@@ -1,4 +1,5 @@
 import {
+  gptReferenceId,
   validateAgentEnrollmentMeta,
   type AgentEnrollmentMeta,
   type ReferenceCell,
@@ -383,7 +384,15 @@ export function deleteBrowserCustomBaseline(id: string): boolean {
   const target = id.trim().toLowerCase();
   if (!target) return false;
   const existing = loadBrowserCustomBaselines();
-  const filtered = existing.filter((m) => m.id.toLowerCase() !== target);
+  // A merged library entry can refer to a custom model saved under its original Pro ID.
+  // Delete one stored record per click. Prefer the exact ID when both records exist.
+  const base = gptReferenceId(target)?.replace(/^openai\//, "");
+  const exact = existing.find((m) => m.id.toLowerCase() === target);
+  const record = exact ?? (base && gptReferenceId(target) === target && existing.find((m) =>
+    !m.agentEnrollment && (m.vendor === "openai" || m.vendor === "custom") &&
+    gptReferenceId(m.id)?.replace(/^openai\//, "") === base
+  ));
+  const filtered = existing.filter((m) => m !== record);
   if (filtered.length === existing.length) {
     return false;
   }

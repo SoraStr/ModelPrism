@@ -987,6 +987,11 @@ function isSameBaseModelPair(a, b) {
   const slugB = canonicalizeModelSlug(baseB);
   return Boolean(slugA && slugB && slugA === slugB);
 }
+function gptReferenceId(id) {
+  const token = id.trim().toLowerCase().replace(/\s+/g, "-");
+  if (!/^(?:openai\/)?gpt-\d[\w.-]*$/.test(token)) return null;
+  return token.replace(/-(?:base|pro)(?=$|-(?:20\d{6}|20\d{2}-\d{2}-\d{2})$)/, "");
+}
 function normalizeModelToken(name) {
   return name.trim().toLowerCase().replace(/^@cf\/[^/]+\//, "").replace(/^(gw|or|s3|cf)-/, "");
 }
@@ -1019,6 +1024,15 @@ function matchModelSubset(models, q, originalQuery, allowAgentBaseMatch) {
     }
     const hit = m.aliases?.find((a) => normalizeModelToken(a) === qNorm);
     if (hit) return { model: m, source: "normalized", matchedAlias: hit };
+  }
+  const gpt = gptReferenceId(qNorm);
+  if (gpt) {
+    const base = gpt.replace(/^openai\//, "");
+    const found = models.find((m) => {
+      const id = allowAgentBaseMatch ? extractBaseModelId(m) : m.id;
+      return gptReferenceId(id)?.replace(/^openai\//, "") === base;
+    });
+    if (found) return { model: found, source: "normalized", matchedAlias: originalQuery };
   }
   const qVer = normalizeVersionToken(q);
   if (qVer) {
@@ -1060,7 +1074,7 @@ function canonicalizeModelSlug(raw) {
   slug = slug.replace(/^(?:gw|or|s3|cf)-/, "");
   slug = slug.replace(/-(?:20\d{6}|20\d{2}-\d{2}-\d{2}|latest|preview(?:-\d{2}-\d{4})?)$/i, "");
   slug = slug.replace(/(\d)[_-](\d)/g, "$1.$2").replace(/(\d)[_-](\d)/g, "$1.$2");
-  return slug;
+  return gptReferenceId(slug) ?? slug;
 }
 function isReportedModelConsistent(claimedModel, reportedModel, options) {
   const claimTrim = claimedModel.trim();
@@ -1083,7 +1097,9 @@ function isReportedModelConsistent(claimedModel, reportedModel, options) {
     const repHit = matchReferenceModel(options.libraryModels, repTrim);
     const claimCanonical = options.claimedRefId ?? matchReferenceModel(options.libraryModels, claimTrim)?.model.id ?? null;
     if (repHit && claimCanonical) {
-      return repHit.model.id.toLowerCase() === claimCanonical.toLowerCase();
+      const claim = gptReferenceId(claimCanonical) ?? claimCanonical.toLowerCase();
+      const reported = gptReferenceId(repHit.model.id) ?? repHit.model.id.toLowerCase();
+      return reported === claim;
     }
   }
   const cSlug = canonicalizeModelSlug(options?.claimedRefId ?? claimTrim);
@@ -1954,9 +1970,11 @@ function detectQueryAnomalies(samples, options = {}) {
       }
     }
   }
+  const modelHintId = (id) => gptReferenceId(normalizeModelToken(id)) ?? id;
+  const claimHint = modelHintId(options.claimedModel ?? "");
   const isEncryptedReasoningClaim = Boolean(
-    options.claimedModel && /(?:^|\/|-)(o1|o3|o4|r1|qwq|reason|thinking)(?:$|-|\b)|-pro(?:$|-)|claude-(?:opus|sonnet|fable)-(?:4[._-][6-9]|[5-9])|gemini-(?:2[._-]5|[3-9])|gpt-[5-9]/i.test(
-      options.claimedModel
+    claimHint && /(?:^|\/|-)(o1|o3|o4|r1|qwq|reason|thinking)(?:$|-|\b)|-pro(?:$|-)|claude-(?:opus|sonnet|fable)-(?:4[._-][6-9]|[5-9])|gemini-(?:2[._-]5|[3-9])|gpt-[5-9]/i.test(
+      claimHint
     )
   );
   if (!hasConstantPeggedOutput) {
@@ -2058,8 +2076,8 @@ function detectQueryAnomalies(samples, options = {}) {
     });
   }
   const modelHint = [
-    options.claimedModel ?? "",
-    ...new Set(samples.map((s) => s.reported_model).filter((v) => Boolean(v)))
+    claimHint,
+    ...new Set(samples.map((s) => s.reported_model).filter((v) => Boolean(v)).map(modelHintId))
   ].join(" ");
   const isMultiAgentModel = /multi-agent/i.test(modelHint);
   const hasElevatedNativeInput = /(?:^|[\/-])pro(?:$|-)|grok-4\.[5-9]/i.test(modelHint);
@@ -2629,7 +2647,7 @@ var cachedThresholdsDir = null;
 async function loadReferenceLibrary() {
   const dir = resolveSkillDataDir();
   if (cachedLibrary && cachedLibraryDir === dir) return cachedLibrary;
-  cachedLibrary = await readSkillDataJson("reference-library.json");
+  cachedLibrary = mergeGptTiers(await readSkillDataJson("reference-library.json"));
   cachedLibraryDir = dir;
   return cachedLibrary;
 }
@@ -2642,6 +2660,90 @@ async function loadThresholds() {
 }
 function resolveReferenceModel(library, query) {
   return matchReferenceModel(library.models, query)?.model ?? null;
+}
+function addCounts(a = {}, b = {}) {
+  const totals = new Map(Object.entries(a));
+  for (const [key, n] of Object.entries(b)) totals.set(key, (totals.get(key) ?? 0) + n);
+  return Object.fromEntries(totals);
+}
+function mergeCellMaps(a, b) {
+  if (!a || !b) return a ?? b;
+  const cells = new Map(Object.entries(a));
+  for (const [key, y] of Object.entries(b)) {
+    const x = cells.get(key);
+    cells.set(key, !x ? y : {
+      rgb: [...x.rgb, ...y.rgb],
+      syntaxCounts: addCounts(x.syntaxCounts, y.syntaxCounts),
+      ...x.thinkWordCounts || y.thinkWordCounts ? { thinkWordCounts: addCounts(x.thinkWordCounts, y.thinkWordCounts) } : {},
+      ...x.reasonLenBins || y.reasonLenBins ? { reasonLenBins: addCounts(x.reasonLenBins, y.reasonLenBins) } : {},
+      nTotal: (x.nTotal ?? x.rgb.length) + (y.nTotal ?? y.rgb.length),
+      nValid: (x.nValid ?? x.rgb.length) + (y.nValid ?? y.rgb.length)
+    });
+  }
+  return Object.fromEntries(cells);
+}
+function computeTopSwatches(cells) {
+  const counts = {};
+  for (const c of Object.values(cells)) {
+    for (const triple of c.rgb) {
+      const hx = rgbToHex(triple);
+      counts[hx] = (counts[hx] ?? 0) + 1;
+    }
+  }
+  return Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6).map(([hx]) => hx);
+}
+function mergeGptTiers(library) {
+  const tierId = (m) => !m.agentEnrollment && (m.vendor === "openai" || m.vendor === "custom") ? gptReferenceId(m.id) : null;
+  const hasTier = library.models.some((m) => {
+    if (!/-(?:pro|base)\b/i.test(m.id)) return false;
+    const id = tierId(m);
+    return id !== null && id !== m.id.toLowerCase();
+  });
+  if (!hasTier) return library;
+  const groups = /* @__PURE__ */ new Map();
+  for (const m of library.models) {
+    const id = tierId(m);
+    const key = id ? "openai/" + id.replace(/^openai\//, "") : "other:" + m.id;
+    const group = groups.get(key) ?? [];
+    group.push(m);
+    groups.set(key, group);
+  }
+  const models = Array.from(groups, ([key, group]) => {
+    const base = group.find((m) => m.id.toLowerCase() === key) ?? group.find((m) => m.id.toLowerCase() === gptReferenceId(m.id)) ?? group[0];
+    const id = tierId(base);
+    if (!id || group.length === 1 && id === base.id.toLowerCase()) return base;
+    const short = id.replace(/^openai\//, "");
+    const display = short.replace(/^gpt-/, "GPT-").replace(/-([a-z])/g, (_, c) => " " + c.toUpperCase());
+    const model = {
+      ...base,
+      id,
+      displayName: display + " (Base / Pro)",
+      aliases: [.../* @__PURE__ */ new Set([
+        short,
+        key,
+        short + "-base",
+        key + "-base",
+        display + " Pro",
+        display + " Base",
+        ...group.flatMap((m) => [m.id, ...m.aliases ?? []]),
+        short + "-pro",
+        key + "-pro"
+      ])],
+      sources: [...new Set(group.flatMap((m) => m.sources ?? []))],
+      ...group.some((m) => m.isCustom) ? { isCustom: true } : {}
+    };
+    for (const m of group) {
+      if (m === base) continue;
+      for (const suite of ["cells", "implicitCells", "cotCells", "cotImplicitCells"]) {
+        if (m[suite]) model[suite] = mergeCellMaps(model[suite], m[suite]);
+      }
+    }
+    const primary = Object.keys(model.cells).length ? model.cells : model.implicitCells ?? {};
+    model.cellCount = Object.keys(primary).length;
+    model.signatureSwatches = computeTopSwatches(primary);
+    return model;
+  });
+  return { ...library, modelCount: models.length, models };
 }
 function samplesToReferenceModel(samples, meta) {
   const cellsByKey = /* @__PURE__ */ new Map();
@@ -2718,18 +2820,6 @@ function samplesToReferenceModel(samples, meta) {
   const cells = buildCellMap(cellsByKey);
   const implicitCells = buildCellMap(implicitByKey);
   const primaryCellsForMeta = Object.keys(cells).length > 0 ? cells : implicitCells;
-  const swatches = [];
-  const allHexes = {};
-  for (const c of Object.values(primaryCellsForMeta)) {
-    for (const triple of c.rgb) {
-      const hx = rgbToHex(triple);
-      allHexes[hx] = (allHexes[hx] ?? 0) + 1;
-    }
-  }
-  for (const [hx] of Object.entries(allHexes).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
-    if (swatches.length >= 6) break;
-    swatches.push(hx);
-  }
   const validatedAgentMeta = meta.agentEnrollment ? validateAgentEnrollmentMeta(meta.agentEnrollment) : void 0;
   const vendorBase = validatedAgentMeta?.baseModelId ?? meta.id;
   const vendor = meta.vendor ?? (vendorBase.includes("/") ? vendorBase.split("/")[0] : "custom");
@@ -2742,7 +2832,7 @@ function samplesToReferenceModel(samples, meta) {
     sublineage: meta.sublineage ?? meta.id,
     isSingleton: false,
     sources: validatedAgentMeta ? ["subagent_enrollment"] : ["custom"],
-    signatureSwatches: swatches,
+    signatureSwatches: computeTopSwatches(primaryCellsForMeta),
     cellCount: Object.keys(primaryCellsForMeta).length,
     cells,
     ...validatedAgentMeta ? { agentEnrollment: validatedAgentMeta } : {},
@@ -2754,7 +2844,7 @@ function samplesToReferenceModel(samples, meta) {
   return model;
 }
 function mergeCustomBaselines(baseLibrary, customModels) {
-  if (customModels.length === 0) return baseLibrary;
+  if (customModels.length === 0) return mergeGptTiers(baseLibrary);
   const byId = /* @__PURE__ */ new Map();
   for (const m of baseLibrary.models) {
     byId.set(m.id.toLowerCase(), m);
@@ -2808,11 +2898,7 @@ function mergeCustomBaselines(baseLibrary, customModels) {
     byId.set(key, nextModel);
   }
   const merged = Array.from(byId.values());
-  return {
-    ...baseLibrary,
-    modelCount: merged.length,
-    models: merged
-  };
+  return mergeGptTiers({ ...baseLibrary, modelCount: merged.length, models: merged });
 }
 
 // src/core/customHeaders.ts
@@ -5029,9 +5115,7 @@ function evaluateAttributionGate(params) {
   }
   const refMedianN = median(sharedNs);
   const queryMedianN = median(Object.values(queryCells).map((c) => c.n_valid));
-  const rivalCandidate = candidates?.slice(1).find(
-    (c) => !isGptProVariantPair(topCandidate, c) && !isSameBaseModelPair(topCandidate, c)
-  ) ?? secondCandidate;
+  const rivalCandidate = candidates?.slice(1).find((c) => !isSameBaseModelPair(topCandidate, c)) ?? secondCandidate;
   const gateThresh = selectThreshold(thresholds, queryCells, true, void 0, refMedianN);
   const protCutoffs = thresholds.cutoffs[gateThresh.protocol] ?? thresholds.cutoffs[protocol];
   const tauU = protCutoffs?.u_reg_clipped?.tau_mid;
@@ -5220,39 +5304,10 @@ function countAlignedCells(cellMetrics, tauEnergy, tauHybrid, tauU) {
   }
   return aligned;
 }
-function normalizeGptVariantToken(input) {
-  const trimmed = input.trim().toLowerCase();
-  let short = trimmed.includes("/") ? trimmed.split("/").pop() : trimmed;
-  short = short.replace(/^(?:gw|s3|cf)-/, "");
-  short = short.replace(/-\d{4}-\d{2}-\d{2}$/, "");
-  return short;
-}
-function isGptProVariantPair(a, b) {
-  const idA = typeof a === "string" ? a : a.modelId ?? a.id ?? "";
-  const idB = typeof b === "string" ? b : b.modelId ?? b.id ?? "";
-  if (!idA || !idB) return false;
-  for (const item of [a, b]) {
-    if (typeof item === "string") continue;
-    if (item.vendor && item.vendor !== "openai" && item.vendor !== "custom") return false;
-    if (item.family && item.family !== "openai-gpt" && item.family !== "custom") return false;
-  }
-  const shortA = normalizeGptVariantToken(idA);
-  const shortB = normalizeGptVariantToken(idB);
-  if (!/^gpt-(?!oss\b)/i.test(shortA) || !/^gpt-(?!oss\b)/i.test(shortB)) {
-    return false;
-  }
-  if (shortA.endsWith("-pro") && !shortB.endsWith("-pro")) {
-    return shortA.slice(0, -4) === shortB;
-  }
-  if (shortB.endsWith("-pro") && !shortA.endsWith("-pro")) {
-    return shortB.slice(0, -4) === shortA;
-  }
-  return false;
-}
 async function verifyEndpoint(options) {
   const locale = options.locale ?? "en-US";
   const dict = getDictionary(locale);
-  const library = options.library ?? await loadReferenceLibrary();
+  const library = options.library ? mergeGptTiers(options.library) : await loadReferenceLibrary();
   const thresholds = options.thresholds ?? await loadThresholds();
   const queryCells = groupSamplesByCell(options.samples, 1);
   const queryCellKeys = Object.keys(queryCells);
@@ -5472,7 +5527,7 @@ async function verifyEndpoint(options) {
       matchScore: distanceToMatchScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
       metrics: agg.metrics,
       sameFamilyAsClaimed: claimedRef ? model.family === claimedRef.family : false,
-      sameModelVariantAsClaimed: isGptProVariantPair(claimedDescriptor, model) || isSameBaseModelPair(claimedDescriptor, model),
+      sameModelVariantAsClaimed: isSameBaseModelPair(claimedDescriptor, model),
       reasoningProfile,
       ...model.agentEnrollment ? { agentEnrollment: model.agentEnrollment } : {}
     });
@@ -5517,7 +5572,6 @@ async function verifyEndpoint(options) {
   let insufficientData = false;
   let insufficientReference = false;
   let sameFamilyDowngrade = false;
-  let sameModelVariant = false;
   let tentativeMatch = false;
   let recommendStage2 = false;
   let attributionConfirmed = false;
@@ -5575,8 +5629,6 @@ async function verifyEndpoint(options) {
   let sameBaseAgentMatch = null;
   if (!claimedRef || !claimedCandidate) {
     const missingStealthBaseline = Boolean(claimedRef) && !claimedCandidate && isImplicit && (!claimedRef?.implicitCells || Object.keys(claimedRef.implicitCells).length < 2);
-    const unlistedGptVariant = !claimedRef && topCandidate !== null && isGptProVariantPair({ id: options.claimedModel }, topCandidate);
-    const effTop = unlistedGptVariant && topCandidate ? candidateEffectiveMetric(topCandidate.metrics, thresh) : null;
     if (missingStealthBaseline && claimedRef) {
       verdict = "unknown";
       matchScore = topCandidate ? topCandidate.matchScore : 0;
@@ -5601,28 +5653,6 @@ async function verifyEndpoint(options) {
         claimedRefCoverage?.jointQualifiedCells ?? 0,
         requiredMinJointQualified,
         Boolean(claimedRef.isCustom)
-      );
-    } else if (!lowNeighbors && unlistedGptVariant && topCandidate && effTop && effTop.dist <= effTop.tau * 1.35) {
-      syncEffectiveThreshold(effTop);
-      verdict = "suspicious";
-      sameModelVariant = true;
-      sameFamilyDowngrade = false;
-      attributionConfirmed = effTop.dist <= effTop.tau;
-      recommendStage2 = thresh.stageUsed === "stage1";
-      matchScore = distanceToMatchScore(effTop.dist, effTop.tau);
-      headline = dict.verdictHeadlines.sameModelVariant(
-        claimedDisplay,
-        topDisplay
-      );
-      summary = dict.verdictSummaries.sameModelVariant(
-        claimedDisplay,
-        topDisplay,
-        effTop.dist,
-        effTop.tau,
-        topCandidate.metrics.energy_reg,
-        recommendStage2,
-        true,
-        nextStage2Plan
       );
     } else if (lowNeighbors) {
       const isSelfAuditMode = options.scoringMode === "subagent_self_audit";
@@ -5675,7 +5705,6 @@ async function verifyEndpoint(options) {
     const topIsSameBaseAgentCluster = topCandidate !== null && isSameBaseModelPair(claimedRef, topCandidate);
     const topIsClaimedOrTwin = topCandidate !== null && (topCandidate.modelId === claimedCandidate.modelId || topIsSameBaseAgentCluster);
     const hasBetterOther = topCandidate !== null && topCandidate.modelId !== claimedCandidate.modelId && !topIsSameBaseAgentCluster && !claimedRef.isCustom && attrTop < attrClaimed - 0.25 && topCandidate.metrics.energy_reg < claimedCandidate.metrics.energy_reg && topCandidate.metrics.hybrid < claimedCandidate.metrics.hybrid;
-    const topIsGptProVariant = topCandidate !== null && isGptProVariantPair(claimedRef, topCandidate);
     if (options.scoringMode === "subagent_self_audit" && !claimedRef.agentEnrollment && topIsSameBaseAgentCluster && topCandidate) {
       const topAgentCells = modelCellsCache.get(topCandidate.modelId);
       const topAgentSharedNs = [];
@@ -5745,7 +5774,6 @@ async function verifyEndpoint(options) {
       verdict = "suspicious";
       recommendStage2 = thresh.stageUsed === "stage1";
       if (lowNeighbors) {
-        sameModelVariant = false;
         sameFamilyDowngrade = false;
         attributionConfirmed = false;
         if (attributionGate.reason !== "excess_dispersion" && attributionGate.excessDispersion !== null && attributionGate.excessDispersion <= 0.02 && !hasRoutingOrTokenMutation) {
@@ -5770,24 +5798,6 @@ async function verifyEndpoint(options) {
             nextStage2Plan
           );
         }
-      } else if (topIsGptProVariant && topCandidate) {
-        sameModelVariant = true;
-        sameFamilyDowngrade = false;
-        attributionConfirmed = !recommendStage2 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75;
-        headline = dict.verdictHeadlines.sameModelVariant(
-          claimedDisplay,
-          topDisplay
-        );
-        summary = dict.verdictSummaries.sameModelVariant(
-          claimedDisplay,
-          topDisplay,
-          dClaimed,
-          tau,
-          topCandidate.metrics.energy_reg,
-          recommendStage2,
-          false,
-          nextStage2Plan
-        );
       } else {
         headline = dict.verdictHeadlines.suspicious(
           claimedDisplay,
@@ -5841,7 +5851,6 @@ async function verifyEndpoint(options) {
       if (lowNeighbors) {
         attributionConfirmed = false;
         sameFamilyDowngrade = false;
-        sameModelVariant = false;
         recommendStage2 = thresh.stageUsed === "stage1";
         const hasStrongNearClue = otherTop && topCandidate !== null && attributionGate.reason !== "excess_dispersion" && (attributionGate.excessDispersion === null || attributionGate.excessDispersion <= 0.04) && (attributionGate.gap12 ?? 0) >= 12 && ((attributionGate.top1ScoreU ?? 0) >= 68 || topCandidate.matchScore >= 68 && topCandidate.sameFamilyAsClaimed);
         if (hasStrongNearClue && topCandidate) {
@@ -5884,49 +5893,27 @@ async function verifyEndpoint(options) {
           );
         }
       } else if (confirmedSwap && topCandidate) {
-        if (topIsGptProVariant) {
-          verdict = "suspicious";
-          sameModelVariant = true;
-          sameFamilyDowngrade = false;
-          attributionConfirmed = true;
-          recommendStage2 = thresh.stageUsed === "stage1";
-          headline = dict.verdictHeadlines.sameModelVariant(
-            claimedDisplay,
-            topDisplay
-          );
-          summary = dict.verdictSummaries.sameModelVariant(
-            claimedDisplay,
-            topDisplay,
-            dClaimed,
-            tau,
-            topCandidate.metrics.energy_reg,
-            recommendStage2,
-            false,
-            nextStage2Plan
-          );
-        } else {
-          attributionConfirmed = true;
-          recommendStage2 = thresh.stageUsed === "stage1";
-          sameFamilyDowngrade = !claimedRef.isSingleton && topCandidate.family === claimedRef.family;
-          headline = sameFamilyDowngrade ? dict.verdictHeadlines.mismatchDowngrade(claimedDisplay, topDisplay) : dict.verdictHeadlines.mismatchSwap(claimedDisplay, topDisplay);
-          summary = sameFamilyDowngrade ? dict.verdictSummaries.mismatchDowngrade(
-            claimedDisplay,
-            topDisplay,
-            claimedRef.family,
-            dClaimed,
-            topCandidate.metrics.energy_reg,
-            recommendStage2,
-            nextStage2Plan
-          ) : dict.verdictSummaries.mismatchSwap(
-            claimedDisplay,
-            topDisplay,
-            topCandidate.matchScore,
-            dClaimed,
-            topCandidate.metrics.energy_reg,
-            recommendStage2,
-            nextStage2Plan
-          );
-        }
+        attributionConfirmed = true;
+        recommendStage2 = thresh.stageUsed === "stage1";
+        sameFamilyDowngrade = !claimedRef.isSingleton && topCandidate.family === claimedRef.family;
+        headline = sameFamilyDowngrade ? dict.verdictHeadlines.mismatchDowngrade(claimedDisplay, topDisplay) : dict.verdictHeadlines.mismatchSwap(claimedDisplay, topDisplay);
+        summary = sameFamilyDowngrade ? dict.verdictSummaries.mismatchDowngrade(
+          claimedDisplay,
+          topDisplay,
+          claimedRef.family,
+          dClaimed,
+          topCandidate.metrics.energy_reg,
+          recommendStage2,
+          nextStage2Plan
+        ) : dict.verdictSummaries.mismatchSwap(
+          claimedDisplay,
+          topDisplay,
+          topCandidate.matchScore,
+          dClaimed,
+          topCandidate.metrics.energy_reg,
+          recommendStage2,
+          nextStage2Plan
+        );
       } else if (thresh.stageUsed === "stage1" && otherTop && topCandidate) {
         recommendStage2 = true;
         headline = dict.verdictHeadlines.mismatchTentative(claimedDisplay);
@@ -6000,17 +5987,6 @@ async function verifyEndpoint(options) {
       } else if (verdict === "mismatch") {
         baseColorScore = Math.min(58, baseColorScore);
       }
-    } else if (sameModelVariant && topCandidate) {
-      const effTop = candidateEffectiveMetric(topCandidate.metrics, thresh);
-      primaryColorScore = distanceToCompositeColorScore(effTop.dist, effTop.tau);
-      hybridColorScore = distanceToCompositeColorScore(
-        topCandidate.metrics.hybrid,
-        thresh.tauHybrid
-      );
-      baseColorScore = Math.max(
-        55,
-        Math.min(74, Math.round(0.7 * primaryColorScore + 0.3 * hybridColorScore))
-      );
     } else if (topCandidate) {
       const attrTop = attributionCompositeRatio(
         topCandidate.metrics,
@@ -6080,7 +6056,7 @@ async function verifyEndpoint(options) {
     ...tentativeMatch ? { tentativeMatch: true } : {},
     sameFamilySubstitution: sameFamilyDowngrade,
     sameFamilyDowngrade,
-    sameModelVariant,
+    sameModelVariant: false,
     recommendStage2,
     ...recommendStage2 ? { recommendedStage2: effectiveStage2Plan } : {},
     ...options.stage2Mode ? { stage2Mode: options.stage2Mode } : {},
@@ -6478,49 +6454,6 @@ function loadCustomBaselines(explicitPath) {
     return [];
   }
 }
-function mergeCellMaps(prev, next) {
-  if (!prev && !next) return void 0;
-  const out = { ...prev ?? {} };
-  for (const [ck, cell] of Object.entries(next ?? {})) {
-    const old = out[ck];
-    if (!old) {
-      out[ck] = cell;
-    } else {
-      const mergedSyntax = { ...old.syntaxCounts };
-      for (const [sk, sv] of Object.entries(cell.syntaxCounts ?? {})) {
-        mergedSyntax[sk] = (mergedSyntax[sk] ?? 0) + sv;
-      }
-      const mergedThink = { ...old.thinkWordCounts ?? {} };
-      for (const [tk, tv] of Object.entries(cell.thinkWordCounts ?? {})) {
-        mergedThink[tk] = (mergedThink[tk] ?? 0) + tv;
-      }
-      const mergedBins = { ...old.reasonLenBins ?? {} };
-      for (const [bk, bv] of Object.entries(cell.reasonLenBins ?? {})) {
-        mergedBins[bk] = (mergedBins[bk] ?? 0) + bv;
-      }
-      const mergedCell = {
-        rgb: [...old.rgb, ...cell.rgb],
-        syntaxCounts: mergedSyntax,
-        nTotal: (old.nTotal ?? old.rgb.length) + (cell.nTotal ?? cell.rgb.length),
-        nValid: (old.nValid ?? old.rgb.length) + (cell.nValid ?? cell.rgb.length)
-      };
-      if (Object.keys(mergedThink).length > 0) mergedCell.thinkWordCounts = mergedThink;
-      if (Object.keys(mergedBins).length > 0) mergedCell.reasonLenBins = mergedBins;
-      out[ck] = mergedCell;
-    }
-  }
-  return out;
-}
-function computeTopSwatches(cells) {
-  const counts = {};
-  for (const c of Object.values(cells)) {
-    for (const triple of c.rgb) {
-      const hx = rgbToHex(triple);
-      counts[hx] = (counts[hx] ?? 0) + 1;
-    }
-  }
-  return Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6).map(([hx]) => hx);
-}
 function writeBaselinesAtomic(filePath, models) {
   const dir = dirname2(filePath);
   mkdirSync(dir, { recursive: true });
@@ -6679,12 +6612,12 @@ function mergeBaselinesIntoOfficialLibrary(options) {
     }
   }
   const nextModels = Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
-  const nextLib = {
+  const nextLib = mergeGptTiers({
     ...baseLib,
     generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     modelCount: nextModels.length,
     models: nextModels
-  };
+  });
   const syncGzAbs = options.syncSkillGzPath?.trim() ? resolve2(options.syncSkillGzPath) : null;
   if (!options.dryRun) {
     const jsonText = JSON.stringify(nextLib);
@@ -6703,7 +6636,7 @@ function mergeBaselinesIntoOfficialLibrary(options) {
     syncSkillGzPath: syncGzAbs,
     mergedIds: promoted.map((m) => m.id),
     totalModelsBefore,
-    totalModelsAfter: nextModels.length,
+    totalModelsAfter: nextLib.modelCount,
     dryRun: Boolean(options.dryRun)
   };
 }
@@ -7656,7 +7589,8 @@ async function computePairwiseMatrix(endpoints, resolvedRefs, library, threshold
       const uVal = cmpSame.metrics?.u_reg_clipped ?? null;
       const pVal = cmpSame.permutationPValue ?? null;
       const tauMid = cmpSame.thresholdTauMid || 0.059;
-      const distinctClaimedModels = refA && refB ? refA.id !== refB.id : a.claimedModel.toLowerCase() !== b.claimedModel.toLowerCase();
+      const identity = (id) => gptReferenceId(normalizeModelToken(id))?.replace(/^openai\//, "") ?? id.toLowerCase();
+      const distinctClaimedModels = refA && refB ? refA.id !== refB.id : identity(a.claimedModel) !== identity(b.claimedModel);
       const indistinguishable = cmpSame.verdict !== "insufficient_data" && cmpSame.verdict !== "different_model" && (uVal !== null && uVal <= tauMid || cmpCross.verdict === "same_model") && (pVal === null || pVal >= 0.05);
       const suspectedSharedBackend = Boolean(distinctClaimedModels && indistinguishable);
       matrix.push({
@@ -7682,7 +7616,7 @@ async function computePairwiseMatrix(endpoints, resolvedRefs, library, threshold
           affectedModels: [a.label, b.label],
           title: `${a.label} \u4E0E ${b.label} \u5B9E\u6D4B\u989C\u8272\u5206\u5E03\u9AD8\u5EA6\u91CD\u53E0\uFF08\u7591\u4F3C\u6307\u5411\u540C\u4E00\u5E95\u5C42\u6A21\u578B\uFF09`,
           observation: `\u4E24\u7AEF\u53E3\u5B9E\u6D4B\u8DDD\u79BB\u843D\u5165\u540C\u6A21\u578B\u95E8\u69DB\uFF08u=${uVal?.toFixed(4) ?? "n/a"} \u2264 ${tauMid.toFixed(4)}, hybrid=${(cmpSame.metrics?.hybrid ?? 0).toFixed(4)}, \u7F6E\u6362\u68C0\u9A8C p=${pVal?.toFixed(3) ?? "n/a"}\uFF09\u3002${refCompareNote}`,
-          interpretation: "\u540C\u7AD9\u4E24\u4E24\u67E5\u91CD\u5C5E\u4E8E\u5F3A\u4FE1\u53F7\u800C\u975E\u5355\u72EC\u5B9A\u7F6A\u786C\u8BC1\u636E\uFF08\u90E8\u5206\u540C\u5BB6\u65CF/\u540C\u5382\u5546\u4E0D\u540C\u6863\u4F4D\u6A21\u578B\u5728\u6709\u9650\u9884\u7B97\u4E0B\u4E5F\u5B58\u5728\u4E00\u5B9A\u8BEF\u62A5\u7387\uFF0C\u5982 GPT \u540C\u4EE3 base \u4E0E -pro \u53D8\u4F53\u5728\u7559\u51FA\u8BC4\u6D4B\u4E2D\u96BE\u4EE5\u4EC5\u51ED\u8272\u5F69\u5206\u5E03\u533A\u5206\uFF09\uFF1B\u5EFA\u8BAE\u7ED3\u5408\u54CD\u5E94\u5934/\u601D\u8003\u7B7E\u540D/Token \u53E3\u5F84\u4E0E\u66F4\u5927\u9884\u7B97\u8DE8\u7A97\u590D\u6838\u3002"
+          interpretation: "\u540C\u7AD9\u4E24\u4E24\u67E5\u91CD\u53EA\u80FD\u63D0\u4F9B\u7EBF\u7D22\u3002\u540C\u5BB6\u65CF\u7684\u4E0D\u540C\u578B\u53F7\u4E5F\u53EF\u80FD\u4EA7\u751F\u76F8\u4F3C\u7684\u989C\u8272\u5206\u5E03\u3002\u8BF7\u7ED3\u5408\u54CD\u5E94\u5934\u3001\u601D\u8003\u7B7E\u540D\u548C Token \u7EDF\u8BA1\uFF0C\u589E\u52A0\u6837\u672C\u5E76\u5206\u65F6\u6BB5\u590D\u6838\u3002"
         });
       }
     }
@@ -8654,8 +8588,8 @@ async function generateSubagentAuditPlan(options = {}) {
       j.lang
     )
   }));
-  const modeDescZh = spec.suite === "mixed" ? "\u63A8\u8350\u8054\u5408\u6A21\u5F0F\uFF08\u9690\u5F0F 32 + \u663E\u5F0F 40\uFF0C\u517C\u987E\u9632\u8BC6\u522B\u4E0E\u9AD8\u7F6E\u4FE1\u663E\u5F0F\u6307\u7EB9\uFF09" : spec.suite === "implicit_css" ? "\u9690\u5F0F\u524D\u7AEF CSS \u914D\u8272\u6A21\u5F0F\uFF08\u6297\u7F16\u7801\u52A9\u624B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5E72\u6270\uFF0C\u8986\u76D6 213/224 \u4E3B\u6D41\u6A21\u578B\uFF09" : "\u6807\u51C6\u8272\u5F69\u6307\u7EB9\u6A21\u5F0F\uFF08\u8986\u76D6\u5168\u5E93 224 \u4E2A\u6A21\u578B\uFF09";
-  const modeDescEn = spec.suite === "mixed" ? "Recommended combined mode (32 Stealth + 40 Explicit for both anti-evasion and dense explicit confirmation)" : spec.suite === "implicit_css" ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 213/224 models)" : "Standard color fingerprint mode (covers all 224 models in library)";
+  const modeDescZh = spec.suite === "mixed" ? "\u63A8\u8350\u8054\u5408\u6A21\u5F0F\uFF08\u9690\u5F0F 32 + \u663E\u5F0F 40\uFF0C\u517C\u987E\u9632\u8BC6\u522B\u4E0E\u9AD8\u7F6E\u4FE1\u663E\u5F0F\u6307\u7EB9\uFF09" : spec.suite === "implicit_css" ? "\u9690\u5F0F\u524D\u7AEF CSS \u914D\u8272\u6A21\u5F0F\uFF08\u6297\u7F16\u7801\u52A9\u624B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5E72\u6270\uFF0C\u8986\u76D6 209/220 \u5957\u57FA\u7EBF\uFF09" : "\u6807\u51C6\u8272\u5F69\u6307\u7EB9\u6A21\u5F0F\uFF08\u8986\u76D6\u5168\u5E93 220 \u5957\u57FA\u7EBF\uFF09";
+  const modeDescEn = spec.suite === "mixed" ? "Recommended combined mode (32 Stealth + 40 Explicit for both anti-evasion and dense explicit confirmation)" : spec.suite === "implicit_css" ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 209/220 baselines)" : "Standard color fingerprint mode (covers all 220 baselines in the library)";
   const outputNoteZh = spec.suite === "implicit_css" || spec.suite === "mixed" ? "\u90E8\u5206\u7F16\u7801\u52A9\u624B\u5B50\u4EE3\u7406\u5728\u8F93\u51FA CSS \u4EE3\u7801\u65F6\u53EF\u80FD\u9644\u5E26\u7B80\u77ED\u8BF4\u660E\u6587\u5B57" : "\u6BCF\u9898\u8F93\u51FA\u6781\u77ED";
   const outputNoteEn = spec.suite === "implicit_css" || spec.suite === "mixed" ? "coding subagents may occasionally include brief explanations alongside CSS snippets" : "each reply is tiny";
   return {

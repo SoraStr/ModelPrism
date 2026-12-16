@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ReferenceLibraryData, ThresholdsData } from "../../../src/core/index.js";
-import { loadCorpora, sha, windowOf, type Corpus } from "../datasets.js";
+import { scoreLabOut, loadCorpora, sha, windowOf, type Corpus } from "../datasets.js";
 import { previousPairs } from "../matrix.js";
 import { loadGateways, partition, partitions } from "../partition.js";
 import { calibrate, score } from "../scoring.js";
@@ -15,7 +15,7 @@ import { featureNames } from "./features.js";
 import { report } from "./report.js";
 import { inspectReports } from "./archive.js";
 const root = process.env.HUEPRINT_ROOT || join(homedir(), "pi/HuePrint");
-const out = process.env.SCORE_LAB_OUT || "outputs/score-lab";
+const out = scoreLabOut;
 const dest = join(out, "round7");
 const libBytes = readFileSync("public/data/reference-library.json");
 const lib: ReferenceLibraryData = JSON.parse(libBytes.toString());
@@ -58,7 +58,7 @@ async function foldResult(
         .filter((r) => r.split === (budget === 30 ? "quick" : "standard"))
         .map((r) => [r.source + "|" + r.claim, r]),
     );
-    assert.equal(prev.size, 71 ** 2);
+    assert.equal(prev.size, refs.size ** 2);
     for (const r of baseline) {
       const p = prev.get(r.source + "|" + r.claim)!;
       assert.equal(r.full, score(p.raw, p.rival, policy).limited);

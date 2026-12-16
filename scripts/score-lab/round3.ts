@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { groupSamplesByCell } from "../../src/core/index.js";
-import { loadCorpora, sha, windowOf, type Corpus } from "./datasets.js";
+import { scoreLabOut, loadCorpora, sha, windowOf, type Corpus } from "./datasets.js";
 import { previousPairs } from "./matrix.js";
 import { calibrate } from "./scoring.js";
 import { replayArchive } from "./archive.js";
@@ -12,7 +12,7 @@ import { allSplits, crossGateway, loadGateways, pressure } from "./partition.js"
 import { summarize } from "./analysis.js";
 
 const root = process.env.HUEPRINT_ROOT || join(homedir(), "pi/HuePrint");
-const out = process.env.SCORE_LAB_OUT || "outputs/score-lab";
+const out = scoreLabOut;
 const dest = join(out, "round3");
 const library = readFileSync("public/data/reference-library.json");
 const thresholdBytes = readFileSync("public/data/thresholds.json");
@@ -42,7 +42,7 @@ for (const f of folds.filter((f) => f.study === "S6a" && f.fold === "123")) {
   const prev = new Map(
     pairs.filter((r) => r.split === split).map((r) => [r.source + "|" + r.claim, r.raw]),
   );
-  assert.equal(prev.size, 71 * 71);
+  assert.equal(prev.size, test.length ** 2);
   for (const t of f.trials)
     for (const c of t.candidates) {
       const key = t.source + "|" + c.id;

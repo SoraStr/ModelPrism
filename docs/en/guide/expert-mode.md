@@ -2,9 +2,9 @@
 
 **Expert Mode** exposes three persistent workspaces from the centered pill navigation bar (preserving form inputs and paid results across tab switches):
 
-- `01` **Check**: Single-endpoint fingerprinting against the 225-model reference library.
+- `01` **Check**: Single-endpoint fingerprinting against the library of 220 reference baselines.
 - `02` **Compare**: Live A/B endpoint comparison (`same_gateway` vs `cross_provider`).
-- `03` **Library**: Browse 225 built-in models and manage browser-local custom baselines.
+- `03` **Library**: Browse 220 built-in baselines and manage browser-local custom baselines.
 
 ## Single-Endpoint Check
 
@@ -32,5 +32,6 @@ Easy Mode automatically upgrades cross-provider comparisons to **Standard (60 ca
 
 ## Reference Library & Custom Enrollment
 
-- Ships **225 models across 48 vendors** (`214` with Stealth implicit CSS baselines, `136` with dual-profile `cot_low` thinking baselines).
+- Ships **220 baselines across 48 vendors** (`209` with Stealth implicit CSS baselines, `132` with dual-profile `cot_low` thinking baselines).
+- The library groups these baselines into **216 entries**. GPT Base and Pro share one scoring reference for each version and codename. Requests keep the exact model ID you entered. Host-specific baselines remain selectable within an entry.
 - Custom baseline enrollment saves color distributions only in browser `localStorage` and enforces minimum coverage (`>= 4` valid groups, `>= 3` groups with `>= 2` repeats, `>= 8` valid colors).

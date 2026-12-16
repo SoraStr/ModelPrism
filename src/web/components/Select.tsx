@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 export interface SelectOption {
   value: string;
   label: string;
+  aliases?: readonly string[];
   disabled?: boolean;
 }
 
@@ -78,7 +79,8 @@ export function Select({
     const q = query.trim().toLowerCase();
     if (!q) return options;
     return options.filter(
-      (o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q),
+      (o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q) ||
+        o.aliases?.some((a) => a.toLowerCase().includes(q)),
     );
   }, [options, query]);
 

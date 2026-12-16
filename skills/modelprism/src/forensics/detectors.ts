@@ -1,6 +1,8 @@
 import {
   compareEndpoints,
   computeAggregateDistance,
+  gptReferenceId,
+  normalizeModelToken,
   summarizeReferenceCell,
   type CellSummary,
   type ProbeSample,
@@ -654,10 +656,12 @@ export async function computePairwiseMatrix(
       const uVal = cmpSame.metrics?.u_reg_clipped ?? null;
       const pVal = cmpSame.permutationPValue ?? null;
       const tauMid = cmpSame.thresholdTauMid || 0.059;
+      const identity = (id: string) =>
+        gptReferenceId(normalizeModelToken(id))?.replace(/^openai\//, "") ?? id.toLowerCase();
       const distinctClaimedModels =
         refA && refB
           ? refA.id !== refB.id
-          : a.claimedModel.toLowerCase() !== b.claimedModel.toLowerCase();
+          : identity(a.claimedModel) !== identity(b.claimedModel);
 
       const indistinguishable =
         cmpSame.verdict !== "insufficient_data" &&
@@ -694,7 +698,7 @@ export async function computePairwiseMatrix(
           title: `${a.label} 与 ${b.label} 实测颜色分布高度重叠（疑似指向同一底层模型）`,
           observation: `两端口实测距离落入同模型门槛（u=${uVal?.toFixed(4) ?? "n/a"} ≤ ${tauMid.toFixed(4)}, hybrid=${(cmpSame.metrics?.hybrid ?? 0).toFixed(4)}, 置换检验 p=${pVal?.toFixed(3) ?? "n/a"}）。${refCompareNote}`,
           interpretation:
-            "同站两两查重属于强信号而非单独定罪硬证据（部分同家族/同厂商不同档位模型在有限预算下也存在一定误报率，如 GPT 同代 base 与 -pro 变体在留出评测中难以仅凭色彩分布区分）；建议结合响应头/思考签名/Token 口径与更大预算跨窗复核。",
+            "同站两两查重只能提供线索。同家族的不同型号也可能产生相似的颜色分布。请结合响应头、思考签名和 Token 统计，增加样本并分时段复核。",
         });
       }
     }

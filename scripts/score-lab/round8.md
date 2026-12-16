@@ -1,5 +1,7 @@
 # 第八轮 · 题库与请求预算
 
+> 此页保留合并前的 71 个请求 ID 口径。当前评分使用 70 个身份，见[合并 GPT Base 与 Pro 后的复算](round8-gpt.md)。
+
 **优先复验双语 30 题和双语 54 题，暂时保留生产题库。** 双语五题在 30 次预算内降低了同族错误接受，Terra 与 Pro 的辨识却恶化。仅删除森林绿会损失一部分同标高分。预算改变后的分数刻度需重新校准。
 
 [主要方案结果](round8/summary.csv) · [成对删除](round8/redundancy.csv)
@@ -65,7 +67,7 @@ S1 跨网关和 S2 多部署分别沿用 14 个和 6 个型号，每组同标固
 
 ## 复算
 
-使用[评分实验说明](README.md)所述的数据根目录和依赖，在仓库根目录运行 `npm run score:round8`。设置 SCORE_LAB_REPORTS 指向用户自选目录时，才会回放未标记 JSON。SCORE_LAB_OUT 默认是 outputs/score-lab。结果写入其下的 round8 目录。不会向模型发请求或修改生产题库。
+使用[评分实验说明](README.md)所述的数据根目录和依赖，在提交 `79253aa` 的仓库根目录运行 `npm run score:round8` 可复现此页。设置 SCORE_LAB_REPORTS 指向用户自选目录时，才会回放未标记 JSON。SCORE_LAB_OUT 默认是 outputs/score-lab。结果写入其下的 round8 目录。不会向模型发请求或修改生产题库。
 
 - schedules.csv 记录 333 个命名方案。不同方案可选出同一组合，包含 252 个双语对照和按型号动态选择的 sibling30。主集 81 个命名方案也在 S1 和 S2 上回放。search.csv 是开发集选择结果。
 - summary.csv 为主要结果。matchedOpen、matchedFamily 是等覆盖全库和同族库外错标，open55、family55 为同标通过 55 个时的附加诊断。open90 是固定分数的库外错标。两个重复的行对三种轮换平均。每种方案均按实际选中的题格计算，沿用上轮 B3v3 距离线和英语 30 题的核分刻度，没有为缩减预算专门重新校准。

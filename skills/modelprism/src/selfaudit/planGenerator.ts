@@ -121,14 +121,14 @@ export async function generateSubagentAuditPlan(options: {
     spec.suite === "mixed"
       ? "推荐联合模式（隐式 32 + 显式 40，兼顾防识别与高置信显式指纹）"
       : spec.suite === "implicit_css"
-        ? "隐式前端 CSS 配色模式（抗编码助手系统提示词干扰，覆盖 213/224 主流模型）"
-        : "标准色彩指纹模式（覆盖全库 224 个模型）";
+        ? "隐式前端 CSS 配色模式（抗编码助手系统提示词干扰，覆盖 209/220 套基线）"
+        : "标准色彩指纹模式（覆盖全库 220 套基线）";
   const modeDescEn =
     spec.suite === "mixed"
       ? "Recommended combined mode (32 Stealth + 40 Explicit for both anti-evasion and dense explicit confirmation)"
       : spec.suite === "implicit_css"
-        ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 213/224 models)"
-        : "Standard color fingerprint mode (covers all 224 models in library)";
+        ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 209/220 baselines)"
+        : "Standard color fingerprint mode (covers all 220 baselines in the library)";
 
   const outputNoteZh =
     spec.suite === "implicit_css" || spec.suite === "mixed"

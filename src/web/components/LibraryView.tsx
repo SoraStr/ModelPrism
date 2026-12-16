@@ -6,6 +6,7 @@ import {
   formatGroupAgentSummary,
   formatReleaseShortDate,
   groupLibraryModelsByBase,
+  hasMergedGptTiers,
   pickGroupClickTarget,
   RECENT_MODELS_LIMIT,
   selectRecentModelGroups,
@@ -438,6 +439,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         {m.cellCount}c
                         {m.totalPoints ? `  ${m.totalPoints}p` : ""}
                       </span>
+                      {hasMergedGptTiers(m) && <span className="lm-tag">Base / Pro</span>}
                       {g.hasImplicitCanary && (
                         <span className="lm-tag" title={strings.library.canaryBadge}>
                           {locale === "zh-CN" ? "伪装" : "Stealth"}

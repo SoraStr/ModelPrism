@@ -18,6 +18,7 @@ import {
   type ModelBinding,
 } from "../../core/modelBinding.js";
 import type { ConfirmationReport } from "../../core/confirmation.js";
+import { hasMergedGptTiers } from "../utils/libraryGroups.js";
 import { finishAudit } from "../auditFlow.js";
 import { getPresetScheduleSpec } from "../../core/prompts.js";
 import { applySignatureCheckToReport } from "../../core/verdict.js";
@@ -342,7 +343,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     return autoBindClaimedModel(libraryModels, model);
   }, [libraryModels, model, claimedId, claimedManual]);
 
-  const effectiveClaimedId = claimedManual ? claimedId : currentBinding.claimedModelId ?? "";
+  const effectiveClaimedId = currentBinding.claimedModelId ?? "";
 
   // Re-localize active report on language switch without re-probing
   useEffect(() => {
@@ -1470,7 +1471,8 @@ export const CheckView: React.FC<CheckViewProps> = ({
                 { value: "", label: strings.check.blindOption },
                 ...libraryModels.map((m) => ({
                   value: m.id,
-                  label: formatModelDisplayLabel(m.id, m.agentEnrollment),
+                  label: hasMergedGptTiers(m) ? m.displayName : formatModelDisplayLabel(m.id, m.agentEnrollment),
+                  aliases: m.aliases,
                 })),
               ]}
               searchLabel={strings.common.selectSearchPlaceholder}

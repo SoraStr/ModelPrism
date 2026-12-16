@@ -99,8 +99,8 @@ export function buildEasyAuditPlan(params: {
     let stealthSkippedReason: "missing_baseline" | "unlisted_model" | undefined;
 
     if (blindOnly) {
-      // S6a 71-model leave-one-out replay (142 unseen windows): Standard (20x3) cuts
-      // false attributions passing ABG-Core from 14/142 (Quick) down to 3/142.
+      // S6a leave-one-identity-out replay (142 unseen windows): Standard (20x3) cuts
+      // false attributions passing ABG-Core from 11/142 (Quick) down to 2/142.
       primaryPreset = "standard";
       autoStage2 = false;
       if (hasPrompt) stealthSkippedReason = "unlisted_model";

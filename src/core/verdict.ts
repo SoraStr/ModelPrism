@@ -16,7 +16,7 @@ import {
   formatModelDisplayLabel,
   getDictionary,
 } from "./i18n.js";
-import { loadReferenceLibrary, loadThresholds, resolveReferenceModel } from "./library.js";
+import { loadReferenceLibrary, loadThresholds, mergeGptTiers, resolveReferenceModel } from "./library.js";
 import { isSameBaseModelPair, type ModelBinding } from "./modelBinding.js";
 import { getPresetScheduleSpec, resolveStage2Preset } from "./prompts.js";
 import {
@@ -645,13 +645,9 @@ function evaluateAttributionGate(params: {
   const refMedianN = median(sharedNs);
   const queryMedianN = median(Object.values(queryCells).map((c) => c.n_valid));
 
-  // GPT base / `-pro` pairs and bare-API / `@agent:` wrapper clusters share the same underlying
-  // model priors; measure runner-up separation against the closest distinct model so a twin never
-  // suppresses `gap12` to 0-1.
+  // GPT tiers are pooled before scoring. Agent wrappers retain separate profiles.
   const rivalCandidate =
-    candidates?.slice(1).find(
-      (c) => !isGptProVariantPair(topCandidate, c) && !isSameBaseModelPair(topCandidate, c)
-    ) ?? secondCandidate;
+    candidates?.slice(1).find((c) => !isSameBaseModelPair(topCandidate, c)) ?? secondCandidate;
 
   // Use the effective joint depth (query vs top1 reference) when picking tauU so sparse 2-3 rep
   // references are not penalized against tighter Stage-2 (6v6) cutoffs.
@@ -998,50 +994,6 @@ function countAlignedCells(
   return aligned;
 }
 
-function normalizeGptVariantToken(input: string): string {
-  const trimmed = input.trim().toLowerCase();
-  let short = trimmed.includes("/") ? trimmed.split("/").pop()! : trimmed;
-  short = short.replace(/^(?:gw|s3|cf)-/, "");
-  short = short.replace(/-\d{4}-\d{2}-\d{2}$/, "");
-  return short;
-}
-
-/**
- * Returns true iff `a` and `b` form an OpenAI/GPT base <-> `-pro` variant pair
- * (e.g. `openai/gpt-6-sol` <-> `openai/gpt-6-sol-pro`, `gpt-5.4` <-> `gpt-5.4-pro`).
- * Strictly excludes non-GPT vendors (whose Pro vs base tiers differ substantially
- * in architecture/parameter size) and open-weight `gpt-oss` models.
- */
-export function isGptProVariantPair(
-  a: { id?: string; modelId?: string; vendor?: string; family?: string } | string,
-  b: { id?: string; modelId?: string; vendor?: string; family?: string } | string
-): boolean {
-  const idA = typeof a === "string" ? a : (a.modelId ?? a.id ?? "");
-  const idB = typeof b === "string" ? b : (b.modelId ?? b.id ?? "");
-  if (!idA || !idB) return false;
-
-  for (const item of [a, b]) {
-    if (typeof item === "string") continue;
-    if (item.vendor && item.vendor !== "openai" && item.vendor !== "custom") return false;
-    if (item.family && item.family !== "openai-gpt" && item.family !== "custom") return false;
-  }
-
-  const shortA = normalizeGptVariantToken(idA);
-  const shortB = normalizeGptVariantToken(idB);
-
-  if (!/^gpt-(?!oss\b)/i.test(shortA) || !/^gpt-(?!oss\b)/i.test(shortB)) {
-    return false;
-  }
-
-  if (shortA.endsWith("-pro") && !shortB.endsWith("-pro")) {
-    return shortA.slice(0, -4) === shortB;
-  }
-  if (shortB.endsWith("-pro") && !shortA.endsWith("-pro")) {
-    return shortB.slice(0, -4) === shortA;
-  }
-  return false;
-}
-
 export interface VerifyOptions {
   claimedModel: string;
   /** Optional binding between the request model ID sent to the endpoint and the claimed baseline. */
@@ -1078,7 +1030,7 @@ export interface VerifyOptions {
 export async function verifyEndpoint(options: VerifyOptions): Promise<VerificationReport> {
   const locale = options.locale ?? "en-US";
   const dict = getDictionary(locale);
-  const library = options.library ?? (await loadReferenceLibrary());
+  const library = options.library ? mergeGptTiers(options.library) : await loadReferenceLibrary();
   const thresholds = options.thresholds ?? (await loadThresholds());
 
   const queryCells = groupSamplesByCell(options.samples, 1.0);
@@ -1380,9 +1332,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       matchScore: distanceToMatchScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
       metrics: agg.metrics,
       sameFamilyAsClaimed: claimedRef ? model.family === claimedRef.family : false,
-      sameModelVariantAsClaimed:
-        isGptProVariantPair(claimedDescriptor, model) ||
-        isSameBaseModelPair(claimedDescriptor, model),
+      sameModelVariantAsClaimed: isSameBaseModelPair(claimedDescriptor, model),
       reasoningProfile,
       ...(model.agentEnrollment ? { agentEnrollment: model.agentEnrollment } : {}),
     });
@@ -1437,7 +1387,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   let insufficientData = false;
   let insufficientReference = false;
   let sameFamilyDowngrade = false;
-  let sameModelVariant = false;
   let tentativeMatch = false;
   let recommendStage2 = false;
   let attributionConfirmed = false;
@@ -1533,14 +1482,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       isImplicit &&
       (!claimedRef?.implicitCells || Object.keys(claimedRef.implicitCells).length < 2);
 
-    const unlistedGptVariant =
-      !claimedRef &&
-      topCandidate !== null &&
-      isGptProVariantPair({ id: options.claimedModel }, topCandidate);
-    const effTop = unlistedGptVariant && topCandidate
-      ? candidateEffectiveMetric(topCandidate.metrics, thresh)
-      : null;
-
     if (missingStealthBaseline && claimedRef) {
       verdict = "unknown";
       matchScore = topCandidate ? topCandidate.matchScore : 0;
@@ -1565,34 +1506,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         claimedRefCoverage?.jointQualifiedCells ?? 0,
         requiredMinJointQualified,
         Boolean(claimedRef.isCustom)
-      );
-    } else if (
-      !lowNeighbors &&
-      unlistedGptVariant &&
-      topCandidate &&
-      effTop &&
-      effTop.dist <= effTop.tau * 1.35
-    ) {
-      syncEffectiveThreshold(effTop);
-      verdict = "suspicious";
-      sameModelVariant = true;
-      sameFamilyDowngrade = false;
-      attributionConfirmed = effTop.dist <= effTop.tau;
-      recommendStage2 = thresh.stageUsed === "stage1";
-      matchScore = distanceToMatchScore(effTop.dist, effTop.tau);
-      headline = dict.verdictHeadlines.sameModelVariant(
-        claimedDisplay,
-        topDisplay!
-      );
-      summary = dict.verdictSummaries.sameModelVariant(
-        claimedDisplay,
-        topDisplay!,
-        effTop.dist,
-        effTop.tau,
-        topCandidate.metrics.energy_reg,
-        recommendStage2,
-        true,
-        nextStage2Plan
       );
     } else if (lowNeighbors) {
       const isSelfAuditMode = options.scoringMode === "subagent_self_audit";
@@ -1662,8 +1575,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       attrTop < attrClaimed - 0.25 &&
       topCandidate.metrics.energy_reg < claimedCandidate.metrics.energy_reg &&
       topCandidate.metrics.hybrid < claimedCandidate.metrics.hybrid;
-    const topIsGptProVariant =
-      topCandidate !== null && isGptProVariantPair(claimedRef, topCandidate);
 
     // When a subagent self-audit checks against a bare-API claimed model, if a subagent-enrolled
     // wrapper cluster for the SAME underlying model ranks #1 and passes its strict cutoff cleanly,
@@ -1781,7 +1692,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       verdict = "suspicious";
       recommendStage2 = thresh.stageUsed === "stage1";
       if (lowNeighbors) {
-        sameModelVariant = false;
         sameFamilyDowngrade = false;
         attributionConfirmed = false;
         if (
@@ -1811,25 +1721,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
             nextStage2Plan
           );
         }
-      } else if (topIsGptProVariant && topCandidate) {
-        sameModelVariant = true;
-        sameFamilyDowngrade = false;
-        attributionConfirmed =
-          !recommendStage2 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75;
-        headline = dict.verdictHeadlines.sameModelVariant(
-          claimedDisplay,
-          topDisplay!
-        );
-        summary = dict.verdictSummaries.sameModelVariant(
-          claimedDisplay,
-          topDisplay!,
-          dClaimed,
-          tau,
-          topCandidate.metrics.energy_reg,
-          recommendStage2,
-          false,
-          nextStage2Plan
-        );
       } else {
         headline = dict.verdictHeadlines.suspicious(
           claimedDisplay,
@@ -1903,7 +1794,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       if (lowNeighbors) {
         attributionConfirmed = false;
         sameFamilyDowngrade = false;
-        sameModelVariant = false;
         recommendStage2 = thresh.stageUsed === "stage1";
         const hasStrongNearClue =
           otherTop &&
@@ -1958,54 +1848,32 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           );
         }
       } else if (confirmedSwap && topCandidate) {
-        if (topIsGptProVariant) {
-          verdict = "suspicious";
-          sameModelVariant = true;
-          sameFamilyDowngrade = false;
-          attributionConfirmed = true;
-          recommendStage2 = thresh.stageUsed === "stage1";
-          headline = dict.verdictHeadlines.sameModelVariant(
-            claimedDisplay,
-            topDisplay!
-          );
-          summary = dict.verdictSummaries.sameModelVariant(
-            claimedDisplay,
-            topDisplay!,
-            dClaimed,
-            tau,
-            topCandidate.metrics.energy_reg,
-            recommendStage2,
-            false,
-            nextStage2Plan
-          );
-        } else {
-          attributionConfirmed = true;
-          recommendStage2 = thresh.stageUsed === "stage1";
-          sameFamilyDowngrade =
-            !claimedRef.isSingleton && topCandidate.family === claimedRef.family;
-          headline = sameFamilyDowngrade
-            ? dict.verdictHeadlines.mismatchDowngrade(claimedDisplay, topDisplay!)
-            : dict.verdictHeadlines.mismatchSwap(claimedDisplay, topDisplay!);
-          summary = sameFamilyDowngrade
-            ? dict.verdictSummaries.mismatchDowngrade(
-                claimedDisplay,
-                topDisplay!,
-                claimedRef.family,
-                dClaimed,
-                topCandidate.metrics.energy_reg,
-                recommendStage2,
-                nextStage2Plan
-              )
-            : dict.verdictSummaries.mismatchSwap(
-                claimedDisplay,
-                topDisplay!,
-                topCandidate.matchScore,
-                dClaimed,
-                topCandidate.metrics.energy_reg,
-                recommendStage2,
-                nextStage2Plan
-              );
-        }
+        attributionConfirmed = true;
+        recommendStage2 = thresh.stageUsed === "stage1";
+        sameFamilyDowngrade =
+          !claimedRef.isSingleton && topCandidate.family === claimedRef.family;
+        headline = sameFamilyDowngrade
+          ? dict.verdictHeadlines.mismatchDowngrade(claimedDisplay, topDisplay!)
+          : dict.verdictHeadlines.mismatchSwap(claimedDisplay, topDisplay!);
+        summary = sameFamilyDowngrade
+          ? dict.verdictSummaries.mismatchDowngrade(
+              claimedDisplay,
+              topDisplay!,
+              claimedRef.family,
+              dClaimed,
+              topCandidate.metrics.energy_reg,
+              recommendStage2,
+              nextStage2Plan
+            )
+          : dict.verdictSummaries.mismatchSwap(
+              claimedDisplay,
+              topDisplay!,
+              topCandidate.matchScore,
+              dClaimed,
+              topCandidate.metrics.energy_reg,
+              recommendStage2,
+              nextStage2Plan
+            );
       } else if (thresh.stageUsed === "stage1" && otherTop && topCandidate) {
         recommendStage2 = true;
         headline = dict.verdictHeadlines.mismatchTentative(claimedDisplay);
@@ -2107,17 +1975,6 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       } else if (verdict === "mismatch") {
         baseColorScore = Math.min(58, baseColorScore);
       }
-    } else if (sameModelVariant && topCandidate) {
-      const effTop = candidateEffectiveMetric(topCandidate.metrics, thresh);
-      primaryColorScore = distanceToCompositeColorScore(effTop.dist, effTop.tau);
-      hybridColorScore = distanceToCompositeColorScore(
-        topCandidate.metrics.hybrid,
-        thresh.tauHybrid
-      );
-      baseColorScore = Math.max(
-        55,
-        Math.min(74, Math.round(0.7 * primaryColorScore + 0.3 * hybridColorScore))
-      );
     } else if (topCandidate) {
       const attrTop = attributionCompositeRatio(
         topCandidate.metrics,
@@ -2203,7 +2060,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     ...(tentativeMatch ? { tentativeMatch: true } : {}),
     sameFamilySubstitution: sameFamilyDowngrade,
     sameFamilyDowngrade,
-    sameModelVariant,
+    sameModelVariant: false,
     recommendStage2,
     ...(recommendStage2 ? { recommendedStage2: effectiveStage2Plan } : {}),
     ...(options.stage2Mode ? { stage2Mode: options.stage2Mode } : {}),

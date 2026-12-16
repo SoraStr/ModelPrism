@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ReferenceLibraryData, ThresholdsData } from "../../src/core/index.js";
-import { loadCorpora, sha, type Corpus } from "./datasets.js";
+import { scoreLabOut, loadCorpora, sha, type Corpus } from "./datasets.js";
 import { average, replayFold, variants } from "./family.js";
 import { familyArchive } from "./familyArchive.js";
 import { previousPairs } from "./matrix.js";
@@ -12,7 +12,7 @@ import { calibrate, score } from "./scoring.js";
 import { FIXED, followups, names } from "./selection.js";
 
 const root = process.env.HUEPRINT_ROOT || join(homedir(), "pi/HuePrint");
-const out = process.env.SCORE_LAB_OUT || "outputs/score-lab";
+const out = scoreLabOut;
 const dest = join(out, "round4");
 const libBytes = readFileSync("public/data/reference-library.json");
 const lib: ReferenceLibraryData = JSON.parse(libBytes.toString());
@@ -50,7 +50,7 @@ const canonical = runs.find((r) => r.study === "S6a" && r.fold === "123")!;
 for (const split of ["quick", "standard"] as const) {
   const position = variants.indexOf(split);
   const prior = pairs.filter((r) => r.split === split);
-  assert.equal(prior.length, 71 * 71);
+  assert.equal(prior.length, test.length ** 2);
   const lookup = new Map(prior.map((r) => [r.source + "|" + r.claim, r]));
   for (const c of canonical.familyCases) {
     const p = lookup.get(c.source + "|" + c.claim)!;
@@ -59,7 +59,7 @@ for (const split of ["quick", "standard"] as const) {
       assert.equal(c.open[position], score(p.raw, p.absentRival, policy).limited);
   }
   const m = canonical.metrics[position];
-  assert.equal(m.family, 232);
+  assert.equal(m.family, 224);
   for (const open of [true, false]) {
     const n = prior.filter(
       (p) =>

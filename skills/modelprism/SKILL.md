@@ -13,7 +13,7 @@ description: >
 
 # ModelPrism Skill 版（独立全链路 LLM 真伪检测与深度取证）
 
-本 Skill 完全自包含于当前目录，**零外部 npm 依赖、无需主仓库、无需 `npm install`**，在任意 Node.js ≥ 18 环境直接运行 `node <SKILL_DIR>/scripts/modelprism.mjs <command>` 即可执行全链路检测与离线取证（内置 225 个商用/开源模型双档指纹库 `data/reference-library.json.gz`）。
+本 Skill 完全自包含于当前目录，**零外部 npm 依赖、无需主仓库、无需 `npm install`**，在任意 Node.js ≥ 18 环境直接运行 `node <SKILL_DIR>/scripts/modelprism.mjs <command>` 即可执行全链路检测与离线取证（内置 220 套商用与开源模型参考基线 `data/reference-library.json.gz`）。
 
 > 约定：下文中的 `$MP` 表示 `node <本 Skill 目录>/scripts/modelprism.mjs`。执行前请用本 `SKILL.md` 所在的绝对目录替换 `<本 Skill 目录>`。
 
@@ -33,7 +33,8 @@ description: >
 5. **两阶段独立复核（控制误报）**：30 题初筛越界后，另取**完全独立的 60 题新样本**复核（`--stage2-mode independent`），可将同标签真品误报率从 14/100 压至 1/100；切忌把初筛异常直接当作最终停用依据。
 6. **综合匹配度（Composite Match Score）**：报告中的 `matchScore` 已升级为面向普通用户的综合匹配度（并附带 `scoreBreakdown` 与原始 `rawColorMatchScore`）：底层融合 `u_reg_clipped`（70%）与 `hybrid`（30%）按标度无关曲线映射（$\tau \mapsto 75$、$1.35\tau \mapsto 59$），结合置换检验与 1-bit 验签正向佐证；对截胡 `pong` 设硬红线封顶（15 分），对未通过 1:1 核验时的超散度 / 混流 / 缓存重放 / 盲测未过 ABG 门限设封顶（55–58 分；1:1 判定为 `match` 时仅作观测线索而不压分）；对非原生签名、系统提示词注入、非标 ID、正文漏出非官方控制标签与输出 Token 恒定锁死等「非纯官转」特征采用**合计最多 `-15` 分的渠道扣分池**（避免把逆向真底座误杀成掉包；`impossible_token_arithmetic` 仅作诊断观测而不参与扣分）。**注：`subagent_self_audit` 子代理自检模式不计任何渠道遥测加扣分**（`channelSignalsExcluded: true`），仅基于色彩分布、置换检验、超散度与 ABG 门限评分。
 7. **方法的真实盲区（必须坦诚告知用户）**：
-   - 黑盒颜色指纹无法 100% 区分**同一权重的不同思考预算档位**、**轻度量化（如 bf16 vs fp8/int4）**、**GPT 同代 base 与 `-pro` 变体**（留出评测中二者颜色分布高度重叠），且同家族近亲替换存在约 **7–16% EER**（论文表 S15），也容易受到**网关/宿主机注入的长系统提示词**拉偏；
+   - 版本和代号相同的 GPT Base 与 Pro 共用一个评分词条，保留用户填写的请求模型 ID。分数不能验证商业档位。
+   - 黑盒颜色指纹无法 100% 区分**同一权重的不同思考预算档位**、**轻度量化（如 bf16 vs fp8/int4）**，且同家族近亲替换存在约 **7–16% EER**（论文表 S15），也容易受到**网关/宿主机注入的长系统提示词**拉偏；
    - 本工具题库、参考分布与调用顺序全部公开固定（论文补充材料 L 指出，从公开参考分布按题查表重放可绕过黑盒颜色检测），不能替代密钥签名等协议层核验；
    - 遇到疑似 Claude 渠道，建议结合 **Anthropic `/v1/messages` 的 3 次调用 1-bit 思考签名校验**（先验证原样签名对照组返回 HTTP 200，再验证翻转 1 bit 返回 HTTP 400）；单端自检证明后端严格验签但无法排除自签自验，确认官方同源需用可信官方端点做**跨端互验**。
 
@@ -71,7 +72,7 @@ description: >
    - 检查当前宿主是否具备**独立空白上下文的 Subagent 调用工具**（如 `invoke_subagent` / `Agent` / `Task` / `spawn_agent`）。
    - 若当前宿主**没有**独立 Subagent 工具：**严禁**自己在当前对话里假装独立连答 30 次颜色题！直接用大白话告诉用户“当前会话上下文互相污染且我知道自己在被测，硬答结果没有统计学意义”，引导改用 API Key 跑 `check` 或换支持子代理的宿主。
 2. **生成双盲调度单**
-   - 编码助手宿主（Claude Code / Cursor / Codex / Antigravity）**默认首选 `stealth`（32 题隐式前端 CSS）**——内置库 214/225 模型均已覆盖，且前端 CSS 题天然契合编码助手系统提示词，能大幅减少“你最喜欢什么颜色”被宿主身份提示词（如 `You are Claude`）带偏的干扰；
+   - 编码助手宿主（Claude Code / Cursor / Codex / Antigravity）**默认首选 `stealth`（32 题隐式前端 CSS）**——内置库覆盖 220 套基线中的 209 套，且前端 CSS 题天然契合编码助手系统提示词，能大幅减少“你最喜欢什么颜色”被宿主身份提示词（如 `You are Claude`）带偏的干扰；
    - 若标称模型不在隐式库或用户想全库通测，改用 `quick`（30 题）：
      ```bash
      $MP plan --preset stealth --claimed <标称模型ID> --out self-plan.json

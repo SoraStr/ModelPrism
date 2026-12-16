@@ -202,20 +202,25 @@ export function pickRecommendedModels(
 ): string[] {
   const picked: string[] = [];
   const usedVendors = new Set<string>();
+  const usedReferences = new Set<string>();
   const libraryEntries = entries.filter((e) => e.tier !== "blind");
 
   for (const entry of libraryEntries) {
     if (picked.length >= maxCount) break;
     const vendorKey = (entry.vendor ?? "").toLowerCase();
     if (vendorKey && usedVendors.has(vendorKey)) continue;
+    if (usedReferences.has(entry.claimedModelId ?? entry.id)) continue;
     picked.push(entry.id);
+    usedReferences.add(entry.claimedModelId ?? entry.id);
     if (vendorKey) usedVendors.add(vendorKey);
   }
 
   if (picked.length < maxCount) {
     for (const entry of libraryEntries) {
       if (picked.length >= maxCount) break;
-      if (!picked.includes(entry.id)) {
+      const ref = entry.claimedModelId ?? entry.id;
+      if (!usedReferences.has(ref)) {
+        usedReferences.add(ref);
         picked.push(entry.id);
       }
     }

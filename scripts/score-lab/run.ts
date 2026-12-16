@@ -3,13 +3,13 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { labeled, type Pair } from "./features.js";
-import { sha } from "./datasets.js";
+import { scoreLabOut, sha, s6Identities, tier } from "./datasets.js";
 import { calibrate } from "./scoring.js";
 import { evaluate } from "./evaluate.js";
 import { replayArchive } from "./archive.js";
 
 const root = process.env.HUEPRINT_ROOT || join(homedir(), "pi/HuePrint");
-const out = process.env.SCORE_LAB_OUT || "outputs/score-lab";
+const out = scoreLabOut;
 const thresholdBytes = readFileSync("public/data/thresholds.json");
 const libraryBytes = readFileSync("public/data/reference-library.json");
 const thresholds = JSON.parse(thresholdBytes.toString());
@@ -25,6 +25,7 @@ async function extract(): Promise<Pair[]> {
     // Explicitly requested frozen inputs. Rescore without touching research logs.
     const bytes = readFileSync(pairFile);
     const metadata = JSON.parse(readFileSync(manifestFile, "utf8"));
+    assert.equal(metadata.gptTier, tier, "GPT tier changed. Rebuild the matrix");
     assert.equal(metadata.pairs, sha(bytes), "Pair cache changed");
     assert.equal(metadata.library, hashes.library, "Library changed. Rebuild the matrix");
     assert.equal(metadata.thresholds, hashes.thresholds, "Thresholds changed. Rebuild the matrix");
@@ -40,7 +41,7 @@ async function extract(): Promise<Pair[]> {
   return rows;
 }
 const pairs = await extract();
-assert.equal(pairs.length, 20 * 20 * 11 + 2 * 71 * 71);
+assert.equal(pairs.length, 20 * 20 * 11 + 2 * s6Identities ** 2);
 const policy = calibrate(pairs);
 const metrics = evaluate(pairs, policy);
 console.table(

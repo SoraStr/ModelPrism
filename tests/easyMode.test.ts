@@ -1317,7 +1317,8 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
 
   it("merges bare-API and Agent-enrolled baselines by baseModelId in LibraryView while keeping dated checkpoints separate and supporting variant switching", () => {
     const groups = groupLibraryModelsByBase(libraryModels);
-    expect(libraryModels.length).toBeGreaterThanOrEqual(225);
+    expect(libraryModels).toHaveLength(220);
+    expect(groups).toHaveLength(216);
     expect(libraryModels.some((m) => m.id === "openai/gpt-6.3-astra")).toBe(true);
     expect(libraryModels.some((m) => m.id === "openai/gpt-chat-latest")).toBe(false);
     expect(groups.length).toBeLessThan(libraryModels.length);

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ReferenceLibraryData } from "../../../src/core/index.js";
-import { loadCorpora, sha, windowOf, type Corpus } from "../datasets.js";
+import { scoreLabOut, loadCorpora, sha, windowOf, type Corpus } from "../datasets.js";
 import { previousPairs } from "../matrix.js";
 import { loadGateways, partition, partitions } from "../partition.js";
 import { calibrate, score } from "../scoring.js";
@@ -15,7 +15,7 @@ import { methods, splitSources, calibrateSets, evaluate, type Trial } from "./co
 import { deploymentPairs, replayUnknown } from "./transfer.js";
 
 const root = process.env.HUEPRINT_ROOT || join(homedir(), "pi/HuePrint");
-const out = process.env.SCORE_LAB_OUT || "outputs/score-lab";
+const out = scoreLabOut;
 const dest = join(out, "round6");
 const libBytes = readFileSync("public/data/reference-library.json");
 const lib: ReferenceLibraryData = JSON.parse(libBytes.toString());

@@ -5,9 +5,10 @@ import { gzipSync } from "node:zlib";
 import {
   loadReferenceLibrary,
   mergeCustomBaselines,
-  rgbToHex,
+  computeTopSwatches,
+  mergeCellMaps,
+  mergeGptTiers,
   validateAgentEnrollmentMeta,
-  type ReferenceCell,
   type ReferenceLibraryData,
   type ReferenceModel,
 } from "../core/index.js";
@@ -75,57 +76,6 @@ export function loadCustomBaselines(explicitPath?: string): ReferenceModel[] {
   } catch {
     return [];
   }
-}
-
-function mergeCellMaps(
-  prev: Record<string, ReferenceCell> | undefined,
-  next: Record<string, ReferenceCell> | undefined
-): Record<string, ReferenceCell> | undefined {
-  if (!prev && !next) return undefined;
-  const out: Record<string, ReferenceCell> = { ...(prev ?? {}) };
-  for (const [ck, cell] of Object.entries(next ?? {})) {
-    const old = out[ck];
-    if (!old) {
-      out[ck] = cell;
-    } else {
-      const mergedSyntax: Record<string, number> = { ...old.syntaxCounts };
-      for (const [sk, sv] of Object.entries(cell.syntaxCounts ?? {})) {
-        mergedSyntax[sk] = (mergedSyntax[sk] ?? 0) + sv;
-      }
-      const mergedThink: Record<string, number> = { ...(old.thinkWordCounts ?? {}) };
-      for (const [tk, tv] of Object.entries(cell.thinkWordCounts ?? {})) {
-        mergedThink[tk] = (mergedThink[tk] ?? 0) + tv;
-      }
-      const mergedBins: Record<string, number> = { ...(old.reasonLenBins ?? {}) };
-      for (const [bk, bv] of Object.entries(cell.reasonLenBins ?? {})) {
-        mergedBins[bk] = (mergedBins[bk] ?? 0) + bv;
-      }
-      const mergedCell: ReferenceCell = {
-        rgb: [...old.rgb, ...cell.rgb],
-        syntaxCounts: mergedSyntax,
-        nTotal: (old.nTotal ?? old.rgb.length) + (cell.nTotal ?? cell.rgb.length),
-        nValid: (old.nValid ?? old.rgb.length) + (cell.nValid ?? cell.rgb.length),
-      };
-      if (Object.keys(mergedThink).length > 0) mergedCell.thinkWordCounts = mergedThink;
-      if (Object.keys(mergedBins).length > 0) mergedCell.reasonLenBins = mergedBins;
-      out[ck] = mergedCell;
-    }
-  }
-  return out;
-}
-
-function computeTopSwatches(cells: Record<string, ReferenceCell>): string[] {
-  const counts: Record<string, number> = {};
-  for (const c of Object.values(cells)) {
-    for (const triple of c.rgb) {
-      const hx = rgbToHex(triple);
-      counts[hx] = (counts[hx] ?? 0) + 1;
-    }
-  }
-  return Object.entries(counts)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 6)
-    .map(([hx]) => hx);
 }
 
 function writeBaselinesAtomic(filePath: string, models: ReferenceModel[]): void {
@@ -350,12 +300,12 @@ export function mergeBaselinesIntoOfficialLibrary(options: {
   }
 
   const nextModels = Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
-  const nextLib: ReferenceLibraryData = {
+  const nextLib = mergeGptTiers({
     ...baseLib,
     generatedAt: new Date().toISOString(),
     modelCount: nextModels.length,
     models: nextModels,
-  };
+  });
 
   const syncGzAbs = options.syncSkillGzPath?.trim() ? resolve(options.syncSkillGzPath) : null;
   if (!options.dryRun) {
@@ -377,7 +327,7 @@ export function mergeBaselinesIntoOfficialLibrary(options: {
     syncSkillGzPath: syncGzAbs,
     mergedIds: promoted.map((m) => m.id),
     totalModelsBefore,
-    totalModelsAfter: nextModels.length,
+    totalModelsAfter: nextLib.modelCount,
     dryRun: Boolean(options.dryRun),
   };
 }

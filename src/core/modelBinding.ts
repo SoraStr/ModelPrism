@@ -207,6 +207,13 @@ export interface ModelBinding {
   matchedAlias?: string;
 }
 
+/** Identity used for GPT references only. Never rewrite the outgoing API model. */
+export function gptReferenceId(id: string): string | null {
+  const token = id.trim().toLowerCase().replace(/\s+/g, "-");
+  if (!/^(?:openai\/)?gpt-\d[\w.-]*$/.test(token)) return null;
+  return token.replace(/-(?:base|pro)(?=$|-(?:20\d{6}|20\d{2}-\d{2}-\d{2})$)/, "");
+}
+
 /** Strip gateway / Workers AI prefixes so `gw-gpt-6-astra` ≈ `gpt-6-astra`. */
 export function normalizeModelToken(name: string): string {
   return name
@@ -253,6 +260,15 @@ function matchModelSubset<T extends BindableModel>(
     }
     const hit = m.aliases?.find((a) => normalizeModelToken(a) === qNorm);
     if (hit) return { model: m, source: "normalized", matchedAlias: hit };
+  }
+  const gpt = gptReferenceId(qNorm);
+  if (gpt) {
+    const base = gpt.replace(/^openai\//, "");
+    const found = models.find((m) => {
+      const id = allowAgentBaseMatch ? extractBaseModelId(m) : m.id;
+      return gptReferenceId(id)?.replace(/^openai\//, "") === base;
+    });
+    if (found) return { model: found, source: "normalized", matchedAlias: originalQuery };
   }
   const qVer = normalizeVersionToken(q);
   if (qVer) {
@@ -312,7 +328,7 @@ export function canonicalizeModelSlug(raw: string): string {
   slug = slug.replace(/^(?:gw|or|s3|cf)-/, "");
   slug = slug.replace(/-(?:20\d{6}|20\d{2}-\d{2}-\d{2}|latest|preview(?:-\d{2}-\d{4})?)$/i, "");
   slug = slug.replace(/(\d)[_-](\d)/g, "$1.$2").replace(/(\d)[_-](\d)/g, "$1.$2");
-  return slug;
+  return gptReferenceId(slug) ?? slug;
 }
 
 /**
@@ -373,7 +389,9 @@ export function isReportedModelConsistent(
       matchReferenceModel(options.libraryModels, claimTrim)?.model.id ??
       null;
     if (repHit && claimCanonical) {
-      return repHit.model.id.toLowerCase() === claimCanonical.toLowerCase();
+      const claim = gptReferenceId(claimCanonical) ?? claimCanonical.toLowerCase();
+      const reported = gptReferenceId(repHit.model.id) ?? repHit.model.id.toLowerCase();
+      return reported === claim;
     }
   }
 

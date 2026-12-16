@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeAuditForensics } from "../src/forensics/index.js";
 import {
+  autoBindClaimedModel,
   collectProbes,
   compareEndpoints,
   crossVerifyThinkingSignature,
@@ -47,6 +48,15 @@ function makeSample(overrides: Partial<ProbeSample> = {}): ProbeSample {
 }
 
 describe("Standalone Core Engine Regression Suite", () => {
+  it("routes GPT Pro requests to one shared baseline without changing the request", async () => {
+    const { models } = await loadReferenceLibrary();
+    const requestModelId = "gpt-6.1-terra-pro";
+    const claimedModelId = "openai/gpt-6.1-terra";
+    expect(autoBindClaimedModel(models, requestModelId)).toMatchObject({ requestModelId, claimedModelId });
+    expect(models.some((m) => m.id === claimedModelId + "-pro")).toBe(false);
+    expect(isReportedModelConsistent(claimedModelId, requestModelId)).toBe(true);
+  });
+
   it("halts at insufficientData with full accounting when 28/30 calls fail", async () => {
     const samples = [
       makeSample({ trial_key: "t|hex_calm|en|r1", task_id: "hex_calm", raw_text: "#87CEEB" }),

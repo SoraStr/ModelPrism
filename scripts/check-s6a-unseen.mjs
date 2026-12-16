@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reference-library release check: S6a 71-model leave-one-out unseen-model blind replay.
+ * Reference-library release check: S6a 71-route leave-one-out unseen-model blind replay.
  *
  * For each S6a model with >= 6 valid responses across all 20 (en, zh) standard cells,
  * removes the model (and any shared-alias entries) from `public/data/reference-library.json`,
@@ -44,7 +44,7 @@ function normalizeId(raw) {
 
 function tokenSetForModel(m) {
   const set = new Set();
-  for (const cand of [m.id, ...(m.aliases || [])]) {
+  for (const cand of [m.id, m.agentEnrollment?.baseModelId, ...(m.aliases || [])]) {
     const n = normalizeId(cand);
     if (!n) continue;
     set.add(n);
@@ -170,6 +170,7 @@ async function main() {
       }),
     };
 
+    leaveOneOutLib.modelCount = leaveOneOutLib.models.length;
     const cmap = byModel.get(modelId);
     const orderedByCell = new Map();
     for (const ck of cells20) {

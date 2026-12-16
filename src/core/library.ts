@@ -1,6 +1,6 @@
 import { isValidParsedColorResponse, parseColorResponse } from "./parser.js";
 import { rgbToHex } from "./metrics.js";
-import { matchReferenceModel, validateAgentEnrollmentMeta } from "./modelBinding.js";
+import { gptReferenceId, matchReferenceModel, validateAgentEnrollmentMeta } from "./modelBinding.js";
 import type {
   AgentEnrollmentMeta,
   DemoScenariosData,
@@ -43,7 +43,7 @@ async function readDataJson<T>(filename: string): Promise<T> {
 
 export async function loadReferenceLibrary(): Promise<ReferenceLibraryData> {
   if (cachedLibrary) return cachedLibrary;
-  cachedLibrary = await readDataJson<ReferenceLibraryData>("reference-library.json");
+  cachedLibrary = mergeGptTiers(await readDataJson<ReferenceLibraryData>("reference-library.json"));
   return cachedLibrary;
 }
 
@@ -60,7 +60,7 @@ export async function loadDemoScenarios(): Promise<DemoScenariosData> {
 }
 
 export function setReferenceLibraryCache(data: ReferenceLibraryData): void {
-  cachedLibrary = data;
+  cachedLibrary = mergeGptTiers(data);
 }
 
 export function setThresholdsCache(data: ThresholdsData): void {
@@ -80,6 +80,104 @@ export function resolveReferenceModel(
   query: string
 ): ReferenceModel | null {
   return matchReferenceModel(library.models, query)?.model ?? null;
+}
+
+function addCounts(a: Record<string, number> = {}, b: Record<string, number> = {}) {
+  const totals = new Map(Object.entries(a));
+  for (const [key, n] of Object.entries(b)) totals.set(key, (totals.get(key) ?? 0) + n);
+  return Object.fromEntries(totals);
+}
+
+/** Pool observations only within the same suite, task and language. */
+export function mergeCellMaps(
+  a?: Record<string, ReferenceCell>,
+  b?: Record<string, ReferenceCell>
+): Record<string, ReferenceCell> | undefined {
+  if (!a || !b) return a ?? b;
+  const cells = new Map(Object.entries(a));
+  for (const [key, y] of Object.entries(b)) {
+    const x = cells.get(key);
+    cells.set(key, !x ? y : {
+      rgb: [...x.rgb, ...y.rgb],
+      syntaxCounts: addCounts(x.syntaxCounts, y.syntaxCounts),
+      ...(x.thinkWordCounts || y.thinkWordCounts
+        ? { thinkWordCounts: addCounts(x.thinkWordCounts, y.thinkWordCounts) } : {}),
+      ...(x.reasonLenBins || y.reasonLenBins
+        ? { reasonLenBins: addCounts(x.reasonLenBins, y.reasonLenBins) } : {}),
+      nTotal: (x.nTotal ?? x.rgb.length) + (y.nTotal ?? y.rgb.length),
+      nValid: (x.nValid ?? x.rgb.length) + (y.nValid ?? y.rgb.length),
+    });
+  }
+  return Object.fromEntries(cells);
+}
+
+export function computeTopSwatches(cells: Record<string, ReferenceCell>): string[] {
+  const counts: Record<string, number> = {};
+  for (const c of Object.values(cells)) {
+    for (const triple of c.rgb) {
+      const hx = rgbToHex(triple);
+      counts[hx] = (counts[hx] ?? 0) + 1;
+    }
+  }
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 6)
+    .map(([hx]) => hx);
+}
+
+/** Fold legacy and newly enrolled GPT tiers before ranking or exporting a gallery. */
+export function mergeGptTiers(library: ReferenceLibraryData): ReferenceLibraryData {
+  const tierId = (m: ReferenceModel) =>
+    !m.agentEnrollment && (m.vendor === "openai" || m.vendor === "custom")
+      ? gptReferenceId(m.id)
+      : null;
+  const hasTier = library.models.some((m) => {
+    if (!/-(?:pro|base)\b/i.test(m.id)) return false;
+    const id = tierId(m);
+    return id !== null && id !== m.id.toLowerCase();
+  });
+  if (!hasTier) return library;
+
+  const groups = new Map<string, ReferenceModel[]>();
+  for (const m of library.models) {
+    const id = tierId(m);
+    const key = id ? "openai/" + id.replace(/^openai\//, "") : "other:" + m.id;
+    const group = groups.get(key) ?? [];
+    group.push(m);
+    groups.set(key, group);
+  }
+  const models = Array.from(groups, ([key, group]) => {
+    const base = group.find((m) => m.id.toLowerCase() === key) ??
+      group.find((m) => m.id.toLowerCase() === gptReferenceId(m.id)) ?? group[0];
+    const id = tierId(base);
+    if (!id || (group.length === 1 && id === base.id.toLowerCase())) return base;
+    const short = id.replace(/^openai\//, "");
+    const display = short.replace(/^gpt-/, "GPT-").replace(/-([a-z])/g, (_, c) => " " + c.toUpperCase());
+    const model = {
+      ...base,
+      id,
+      displayName: display + " (Base / Pro)",
+      aliases: [...new Set([
+        short, key, short + "-base", key + "-base",
+        display + " Pro", display + " Base",
+        ...group.flatMap((m) => [m.id, ...(m.aliases ?? [])]),
+        short + "-pro", key + "-pro",
+      ])],
+      sources: [...new Set(group.flatMap((m) => m.sources ?? []))],
+      ...(group.some((m) => m.isCustom) ? { isCustom: true } : {}),
+    };
+    for (const m of group) {
+      if (m === base) continue;
+      for (const suite of ["cells", "implicitCells", "cotCells", "cotImplicitCells"] as const) {
+        if (m[suite]) model[suite] = mergeCellMaps(model[suite], m[suite])!;
+      }
+    }
+    const primary = Object.keys(model.cells).length ? model.cells : model.implicitCells ?? {};
+    model.cellCount = Object.keys(primary).length;
+    model.signatureSwatches = computeTopSwatches(primary);
+    return model;
+  });
+  return { ...library, modelCount: models.length, models };
 }
 
 export function samplesToReferenceModel(
@@ -181,20 +279,6 @@ export function samplesToReferenceModel(
   const primaryCellsForMeta =
     Object.keys(cells).length > 0 ? cells : implicitCells;
 
-  // Extract up to 6 signature swatches (falling back to implicitCells for Stealth-only baselines)
-  const swatches: string[] = [];
-  const allHexes: Record<string, number> = {};
-  for (const c of Object.values(primaryCellsForMeta)) {
-    for (const triple of c.rgb) {
-      const hx = rgbToHex(triple);
-      allHexes[hx] = (allHexes[hx] ?? 0) + 1;
-    }
-  }
-  for (const [hx] of Object.entries(allHexes).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
-    if (swatches.length >= 6) break;
-    swatches.push(hx);
-  }
-
   const validatedAgentMeta = meta.agentEnrollment
     ? validateAgentEnrollmentMeta(meta.agentEnrollment)
     : undefined;
@@ -209,7 +293,7 @@ export function samplesToReferenceModel(
     sublineage: meta.sublineage ?? meta.id,
     isSingleton: false,
     sources: validatedAgentMeta ? ["subagent_enrollment"] : ["custom"],
-    signatureSwatches: swatches,
+    signatureSwatches: computeTopSwatches(primaryCellsForMeta),
     cellCount: Object.keys(primaryCellsForMeta).length,
     cells,
     ...(validatedAgentMeta ? { agentEnrollment: validatedAgentMeta } : {}),
@@ -230,7 +314,7 @@ export function mergeCustomBaselines(
   baseLibrary: ReferenceLibraryData,
   customModels: readonly ReferenceModel[]
 ): ReferenceLibraryData {
-  if (customModels.length === 0) return baseLibrary;
+  if (customModels.length === 0) return mergeGptTiers(baseLibrary);
   const byId = new Map<string, ReferenceModel>();
   for (const m of baseLibrary.models) {
     byId.set(m.id.toLowerCase(), m);
@@ -290,9 +374,5 @@ export function mergeCustomBaselines(
     byId.set(key, nextModel);
   }
   const merged = Array.from(byId.values());
-  return {
-    ...baseLibrary,
-    modelCount: merged.length,
-    models: merged,
-  };
+  return mergeGptTiers({ ...baseLibrary, modelCount: merged.length, models: merged });
 }

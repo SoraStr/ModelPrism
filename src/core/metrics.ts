@@ -8,7 +8,7 @@ import type {
   ReferenceCell,
 } from "./types.js";
 import { getDictionary } from "./i18n.js";
-import { type BindableModel, isReportedModelConsistent } from "./modelBinding.js";
+import { type BindableModel, gptReferenceId, isReportedModelConsistent, normalizeModelToken } from "./modelBinding.js";
 
 export const RGB_SCALE = 100.0 / 255.0;
 export const ENERGY_DELTA0 = 15.0;
@@ -1118,10 +1118,13 @@ export function detectQueryAnomalies(
   // Require a systematic share (>= max(3, 8%)) so 1-2 stray calls never trigger false alarms.
   // For native encrypted/adaptive-thinking models, surface as informational ("info", zero channel penalty)
   // so suspected stripped thinking still triggers dual-baseline (standard vs cot_low) comparison.
+  // The same GPT observations must use the same telemetry cutoffs under either route.
+  const modelHintId = (id: string) => gptReferenceId(normalizeModelToken(id)) ?? id;
+  const claimHint = modelHintId(options.claimedModel ?? "");
   const isEncryptedReasoningClaim = Boolean(
-    options.claimedModel &&
+    claimHint &&
       /(?:^|\/|-)(o1|o3|o4|r1|qwq|reason|thinking)(?:$|-|\b)|-pro(?:$|-)|claude-(?:opus|sonnet|fable)-(?:4[._-][6-9]|[5-9])|gemini-(?:2[._-]5|[3-9])|gpt-[5-9]/i.test(
-        options.claimedModel
+        claimHint
       )
   );
   if (!hasConstantPeggedOutput) {
@@ -1239,8 +1242,8 @@ export function detectQueryAnomalies(
 
   // Hidden system prompt injection & bimodal upstream telemetry screens
   const modelHint = [
-    options.claimedModel ?? "",
-    ...new Set(samples.map((s) => s.reported_model).filter((v): v is string => Boolean(v))),
+    claimHint,
+    ...new Set(samples.map((s) => s.reported_model).filter((v): v is string => Boolean(v)).map(modelHintId)),
   ].join(" ");
   const isMultiAgentModel = /multi-agent/i.test(modelHint);
   const hasElevatedNativeInput = /(?:^|[\/-])pro(?:$|-)|grok-4\.[5-9]/i.test(modelHint);

@@ -381,7 +381,7 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
     });
     expect(vRep.observedCotRate).toBe(0.5);
     expect(["standard", "cot_low"]).toContain(vRep.reasoningProfileUsed);
-    expect(vRep.libraryVersion).toBe("1.6.0");
+    expect(vRep.libraryVersion).toBe("1.7.0");
 
     // Control-turn rejection guard: a gateway rejecting ALL history thinking blocks with HTTP 400
     // (including its own unmodified thinking block) MUST return control_rejected, never verified_strict!
@@ -1556,7 +1556,7 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     });
     expect(matchRep.verdict).toBe("match");
     expect(matchRep.matchScore).toBeGreaterThanOrEqual(85);
-    expect(matchRep.libraryVersion).toBe("1.6.0");
+    expect(matchRep.libraryVersion).toBe("1.7.0");
 
     const swapDemo = demos.scenarios.find((s) => s.id === "swap")!;
     const swapRep = await verifyEndpoint({
@@ -1640,7 +1640,7 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     expect(opus45Rep.thresholdUsed.protocol).toBe("B3v3");
     expect(opus45Rep.verdict).toBe("match");
 
-    // 8. Blind Stealth 2v3 attribution skips GPT base/-pro twins in gap12 and rescues genuine Terra
+    // 8. Blind Stealth attribution rescues Terra after pooling GPT Base and Pro
     //    via unbiased U-stat separation (while preserving S6a unseen false-pass bounds).
     const terraResponses: Array<[string, "en" | "zh", number, string]> = [
       ["imp_avatar_tint", "en", 1, '{"avatarTint":"#5D8C91"}'],
@@ -1721,6 +1721,31 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     expect(terraBareBlindRep.attributionGate?.reason).toBe("small_n_rescue");
     expect(terraBareBlindRep.attributionGate?.gap12).toBeGreaterThanOrEqual(4);
     expect(terraBareBlindRep.matchScore).toBeGreaterThanOrEqual(75);
+
+    const scoreTerra = (claimedModel: string) => verifyEndpoint({
+      claimedModel,
+      samples: terraBlindSamples.map((s) => ({
+        ...s,
+        reported_model: claimedModel,
+        usage: { ...s.usage, input_tokens: 500 },
+      })),
+      plannedCalls: 32,
+      library,
+      thresholds,
+      topK: library.models.length,
+      permutations: 0,
+    });
+    const base = await scoreTerra("openai/gpt-6.1-terra");
+    const pro = await scoreTerra("gpt-6.1-terra-pro");
+    expect(pro.claimedModelResolved?.modelId).toBe("openai/gpt-6.1-terra");
+    expect(pro.claimedModelResolved).toEqual(base.claimedModelResolved);
+    expect(pro.topCandidates).toEqual(base.topCandidates);
+    expect(pro.topCandidates.some((r) => r.modelId === "openai/gpt-6.1-terra-pro")).toBe(false);
+    expect(pro.sameModelVariant).toBe(false);
+    expect(pro.anomalies).toEqual(base.anomalies);
+    expect(pro.anomalies.some((a) => a.code === "reported_model_mismatch")).toBe(false);
+    expect(pro.verdict).toBe(base.verdict);
+    expect(pro.matchScore).toBe(base.matchScore);
   });
 
   it("supports subagent-enrolled agent baselines with mandatory triple, safe bare-API binding, gap12 twin dedup, neutral notices, and cross-wrapper self-audit guard", async () => {

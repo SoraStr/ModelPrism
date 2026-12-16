@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { archives, display } from "../scripts/score-lab/archive.js";
-import { masked, windowOf, key } from "../scripts/score-lab/datasets.js";
+import { identityPanel, masked, windowOf, key } from "../scripts/score-lab/datasets.js";
 import { evaluate } from "../scripts/score-lab/evaluate.js";
 import { absolute, type Pair, type Split } from "../scripts/score-lab/features.js";
 import { calibrate, fitCurve, score } from "../scripts/score-lab/scoring.js";
@@ -51,6 +51,18 @@ const dev = [
 ];
 
 describe("offline main score lab", () => {
+  it("evaluates each GPT identity once and never mixes routes within a query", () => {
+    const id = "openai/gpt-6.1-terra";
+    const solo = "openai/gpt-6-luna";
+    const raw = new Map([[id + "-pro", [sample(0)]], [id, [sample(1)]], [solo + "-pro", [sample(2)]]]);
+    for (const tier of ["base", "pro"] as const) {
+      const panel = identityPanel(raw, [...raw.keys()], tier);
+      expect([...panel.keys()]).toEqual([id, solo]);
+      expect(panel.get(id)).toBe(raw.get(tier === "base" ? id : id + "-pro"));
+      expect(panel.get(solo)).toBe(raw.get(solo + "-pro"));
+    }
+  });
+
   it("separates repetitions before pairing and rejects duplicated slots", () => {
     const rows = Array.from({ length: 60 }, (_, i) => sample(i));
     const corpus = new Map([["x", rows]]);

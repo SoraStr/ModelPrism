@@ -8,7 +8,7 @@ import type { Locale, PromptsBatteryData, ReferenceModel } from "../../../core/t
 import type { WebStrings } from "../../i18n/webI18n.js";
 import type { LibraryModelSummary, PointCloudMap, ThemePreference } from "../../types.js";
 import { safeCssHex } from "../../utils/color.js";
-import { formatVariantTabLabel } from "../../utils/libraryGroups.js";
+import { formatVariantTabLabel, hasMergedGptTiers } from "../../utils/libraryGroups.js";
 import { ColorDnaStrip } from "../ColorDnaStrip.js";
 import { RgbCubeCanvas } from "../RgbCubeCanvas.js";
 import { NativeModal } from "./NativeModal.js";
@@ -163,6 +163,7 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
 
               <div className="insp-meta-stack">
                 <p className="insp-meta">
+                  {hasMergedGptTiers(model) && <span className="lm-tag">Base / Pro</span>}
                   <span>{model.vendor}</span>
                   <span>{model.family}</span>
                   <span>

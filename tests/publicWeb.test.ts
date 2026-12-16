@@ -953,7 +953,8 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
 
   it("supports dual-profile CoT-low baselines, 3 new Dec 2026 models, and automatic CoT routing", async () => {
     const lib = await loadReferenceLibrary();
-    expect(lib.modelCount).toBeGreaterThanOrEqual(221);
+    expect(lib.modelCount).toBe(220);
+    expect(lib.models).toHaveLength(lib.modelCount);
     expect(lib.models.some((m) => m.id === "qwen/qwen4-35b-a3b")).toBe(true);
     expect(lib.models.some((m) => m.id === "minimax/minimax-m4")).toBe(true);
     expect(lib.models.some((m) => m.id === "z-ai/glm-5.4")).toBe(true);
