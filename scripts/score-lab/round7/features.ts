@@ -29,7 +29,7 @@ export function octantMass(colors: RGB[]) {
   return mass;
 }
 
-function kernel(a: RGB[], b: RGB[]) {
+export function kernel(a: RGB[], b: RGB[]) {
   const sums = widths.map(() => 0);
   for (const x of a)
     for (const y of b) {

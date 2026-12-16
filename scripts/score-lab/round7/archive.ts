@@ -4,6 +4,8 @@ import {
   summarizeReferenceCell,
   verifyEndpoint,
   type ReferenceLibraryData,
+  type ReferenceModel,
+  type ProbeSample,
   type ThresholdsData,
 } from "../../../src/core/index.js";
 import { archives } from "../archive.js";
@@ -49,46 +51,16 @@ export async function inspectReports(
     }
     for (const budget of [30, 60]) {
       const query = samples.filter((x) => budget === 60 || x.lang === "en");
-      const q = samplesToPanel(query);
-      let rival = 0,
-        self: number | null = null,
-        cot = false;
-      for (const model of library.models) {
-        if (model.id !== claim.id && isSameBaseModelPair(model, claim)) continue;
-        const result = await verifyEndpoint({
-          claimedModel: model.id,
-          library: { ...library, models: [model], modelCount: 1 },
-          samples: query,
-          thresholds,
-          stage: "stage1",
-          permutations: 0,
-          plannedCalls: budget,
-        });
-        const raw = absolute(result);
-        if (model.id === claim.id) {
-          self = raw;
-          cot = result.claimedModelResolved?.reasoningProfile === "cot_low";
-        } else if (raw != null) rival = Math.max(rival, raw);
-      }
-      const cells = (cot && claim.cotCells) || claim.cells;
-      const refs = prepare(
-        Object.fromEntries(
-          Object.entries(cells)
-            .filter(([k]) => q.has(k))
-            .map(([k, c]) => [k, summarizeReferenceCell(c)]),
-        ),
-      );
-      if (self == null || refs.size < Math.max(6, 0.6 * q.size)) {
+      const info = await scoreClaim(query, claim, library, thresholds, policy, models);
+      if (!info) {
         skipped.push(id + "-" + budget);
         continue;
       }
-      const x = features(refs, q);
-      const learned = Object.fromEntries(models.map((m) => [m.name, predict(x, m).score]));
-      const base = score(self, rival, policy).limited;
+      const { base, learned, shared } = info;
       results.push({
         id,
         budget,
-        shared: refs.size,
+        shared,
         limited: base,
         ...learned,
         blend: blend(base, learned.triplet),
@@ -99,4 +71,51 @@ export async function inspectReports(
     }
   }
   return { inventory, results, skipped };
+}
+
+export async function scoreClaim(
+  query: ProbeSample[],
+  claim: ReferenceModel,
+  library: ReferenceLibraryData,
+  thresholds: ThresholdsData,
+  policy: Policy,
+  models: Model[],
+) {
+  const q = samplesToPanel(query);
+  let rival = 0,
+    self: number | null = null,
+    cot = false;
+  for (const model of library.models) {
+    if (model.id !== claim.id && isSameBaseModelPair(model, claim)) continue;
+    const result = await verifyEndpoint({
+      claimedModel: model.id,
+      library: { ...library, models: [model], modelCount: 1 },
+      samples: query,
+      thresholds,
+      stage: "stage1",
+      permutations: 0,
+      plannedCalls: query.length,
+    });
+    const raw = absolute(result);
+    if (model.id === claim.id) {
+      self = raw;
+      cot = result.claimedModelResolved?.reasoningProfile === "cot_low";
+    } else if (raw != null) rival = Math.max(rival, raw);
+  }
+  const cells = (cot && claim.cotCells) || claim.cells;
+  const refs = prepare(
+    Object.fromEntries(
+      Object.entries(cells)
+        .filter(([k]) => q.has(k))
+        .map(([k, c]) => [k, summarizeReferenceCell(c)]),
+    ),
+  );
+  if (self == null || refs.size < Math.max(6, 0.6 * q.size)) {
+    return null;
+  }
+  const x = features(refs, q);
+  const learned = Object.fromEntries(models.map((m) => [m.name, predict(x, m).score]));
+  const base = score(self, rival, policy).limited;
+
+  return { base, learned, shared: refs.size };
 }
