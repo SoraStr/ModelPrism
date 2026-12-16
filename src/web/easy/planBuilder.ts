@@ -240,9 +240,8 @@ export function synthesizeModelOutcome(params: {
 
   const usableStdRep = stdInsufficient ? undefined : stdRep;
   const usableStlRep = stlInsufficient ? undefined : stlRep;
-  const hasInjection = [...(usableStdRep?.anomalies ?? []), ...(usableStlRep?.anomalies ?? [])].some(
-    (a) => a.code === "injected_system_prompt"
-  );
+  const primaryRep = (jointResult?.report.insufficientData ? undefined : jointResult?.report)
+    ?? usableStdRep ?? usableStlRep!;
 
   const attachComposite = (
     status: Exclude<EasyModelStatus, "insufficient_data" | "failed">
@@ -261,10 +260,7 @@ export function synthesizeModelOutcome(params: {
   };
 
   if (plan.blindOnly || usableStdRep?.verdict === "unknown") {
-    const activeRep =
-      !hasInjection && jointResult?.report && !jointResult.report.insufficientData
-        ? jointResult.report
-        : usableStlRep ?? usableStdRep!;
+    const activeRep = primaryRep;
     const top = activeRep.topCandidate;
     const passed = !activeRep.attributionGate || activeRep.attributionGate.passed;
     const comp = attachComposite("blind_completed");
@@ -316,13 +312,9 @@ export function synthesizeModelOutcome(params: {
         headline: zh
           ? `底座一致（综合 ${comp.compositeScore} 分，伪装 ${usableStlRep.matchScore} 分）`
           : `Base Model Verified via Stealth (Composite ${comp.compositeScore}, Stealth ${usableStlRep.matchScore}/100)`,
-        explanation: hasInjection
-          ? zh
-            ? `伪装测试确认底层模型与 ${usableStlRep.claimedModelResolved?.modelId ?? plan.requestModelId} 一致；常规测试偏移（${usableStdRep.matchScore} 分）主要源自接口悄悄加了系统提示词。`
-            : `Stealth tests match ${usableStlRep.claimedModelResolved?.modelId ?? plan.requestModelId}. The Standard shift (${usableStdRep.matchScore}/100) reflects a hidden system prompt added by the relay.`
-          : zh
-            ? `伪装测试与参考样本一致，但常规测试有偏移（${usableStdRep.matchScore} 分），可能是额外系统提示词或参数差异所致。`
-            : `Stealth tests match the reference while Standard shifted (${usableStdRep.matchScore}/100), likely due to a hidden system prompt.`,
+        explanation: zh
+          ? `伪装测试与参考样本一致，常规测试有偏移（${usableStdRep.matchScore} 分）。额外系统提示词或参数差异都可能造成偏移，原因尚未确认。`
+          : `Stealth matched the reference while Standard diverged (${usableStdRep.matchScore}/100). Prompt or parameter differences may explain the shift. The cause is unconfirmed.`,
         standardResult,
         stealthResult,
         ...(jointResult ? { jointResult } : {}),
@@ -347,12 +339,6 @@ export function synthesizeModelOutcome(params: {
     }
   }
 
-  const primaryRep =
-    !hasInjection && jointResult?.report && !jointResult.report.insufficientData
-      ? jointResult.report
-      : hasInjection
-        ? usableStlRep ?? usableStdRep!
-        : usableStdRep ?? usableStlRep!;
   if (primaryRep.verdict === "match" || primaryRep.sameModelVariant) {
     const comp = attachComposite("verified_match");
     return {
@@ -535,7 +521,7 @@ export function evaluateSuspicionChecklist(params: {
       } else if (id === "stealth_evasion") {
         const anyInsufficient =
           cmpStd?.verdict === "insufficient_data" || cmpStl?.verdict === "insufficient_data";
-        const hasInj = allCmpAnom.some((a) => a.code === "injected_system_prompt");
+        const hasLongInput = allCmpAnom.some((a) => a.code === "injected_system_prompt");
         const hasTokenMutation = allCmpAnom.some((a) => a.code === "input_token_variance");
         const divergent =
           !anyInsufficient && Boolean(cmpStd && cmpStl && cmpStd.verdict !== cmpStl.verdict);
@@ -547,9 +533,9 @@ export function evaluateSuspicionChecklist(params: {
             ? cmpStd?.lowBudgetScreening || cmpStl?.lowBudgetScreening
               ? "signal"
               : "confirmed"
-            : hasInj || hasTokenMutation
+            : hasTokenMutation
               ? "signal"
-              : "clear";
+              : hasLongInput ? "note" : "clear";
         checklist.push({
           id,
           title: zh ? "系统提示词与伪装交叉核对" : "System Prompt & Stealth Check",
@@ -563,10 +549,10 @@ export function evaluateSuspicionChecklist(params: {
               ? zh
                 ? `常规对比为「${cmpStd.headline}」，伪装对比为「${cmpStl.headline}」，两侧结果不一致。`
                 : `Standard compare found "${cmpStd.headline}" while Stealth found "${cmpStl.headline}".`
-              : hasInj
+              : hasLongInput && !hasTokenMutation
                 ? zh
-                  ? "观测到一侧存在额外系统提示词特征，伪装对比已尽量排除其干扰。"
-                  : "Observed hidden system prompt traits on one side; Stealth comparison minimized its effect."
+                  ? "至少一侧的输入 Token 数偏高，仅凭长度无法确认额外的系统提示词。"
+                  : "High input token counts on at least one side cannot establish prompt injection on their own."
                 : hasTokenMutation
                   ? zh
                     ? "观测到相同题目的输入 Token 波动，可能存在动态系统提示词或路由变化。"
@@ -675,8 +661,8 @@ export function evaluateSuspicionChecklist(params: {
               })()
             : promptOffset.length > 0
               ? zh
-                ? `未发现底层模型替换；${promptOffset.map((m) => m.requestModelId).join("、")} 经伪装测试确认底座一致。`
-                : `No underlying swap found; Stealth tests confirmed base alignment on ${promptOffset.map((m) => m.requestModelId).join(", ")}.`
+                ? `未发现明确替换。${promptOffset.map((m) => m.requestModelId).join("、")} 的伪装测试与参考一致，常规测试有偏移。`
+                : `Stealth matched the reference despite a Standard shift on ${promptOffset.map((m) => m.requestModelId).join(", ")}.`
               : zh
                 ? "已检模型与各自参考样本一致，未发现模型替换。"
                 : "Checked models align with their reference models.";
@@ -749,14 +735,14 @@ export function evaluateSuspicionChecklist(params: {
         affectedModels: affected,
       });
     } else if (id === "prompt_injection") {
-      const inj = allModelAnomalies.filter((x) => x.anomaly.code === "injected_system_prompt");
+      const longInputs = allModelAnomalies.filter((x) => x.anomaly.code === "injected_system_prompt");
       const tokenVar = allModelAnomalies.filter((x) => x.anomaly.code === "input_token_variance");
       const leakedTag = allModelAnomalies.filter((x) => x.anomaly.code === "leaked_control_tag");
       const baseMatched = finished.filter((m) => m.status === "base_match_with_prompt_offset");
       const antiProbe = finished.filter((m) => m.status === "suspected_anti_probe");
       const affected = Array.from(
         new Set([
-          ...inj.map((x) => x.modelId),
+          ...longInputs.map((x) => x.modelId),
           ...tokenVar.map((x) => x.modelId),
           ...leakedTag.map((x) => x.modelId),
           ...baseMatched.map((m) => m.requestModelId),
@@ -766,29 +752,33 @@ export function evaluateSuspicionChecklist(params: {
       const status: SuspicionCheckStatus =
         antiProbe.length > 0
           ? "confirmed"
-          : inj.length > 0 || tokenVar.length > 0 || leakedTag.length > 0 || baseMatched.length > 0
+          : tokenVar.length > 0 || leakedTag.length > 0 || baseMatched.length > 0
             ? "signal"
-            : "clear";
+            : longInputs.length > 0 ? "note" : "clear";
       const summary =
         antiProbe.length > 0
           ? zh
             ? `${antiProbe.map((m) => m.requestModelId).join("、")} 常规测试一致但伪装测试偏离，疑似专门应付测试题。`
             : `Standard matched while Stealth diverged on ${antiProbe.map((m) => m.requestModelId).join(", ")}.`
-          : inj.length > 0
+          : leakedTag.length > 0
             ? zh
-              ? `在 ${affected.join("、")} 检测到接口悄悄加了系统提示词；${baseMatched.length > 0 ? "伪装测试已确认底层模型一致。" : "建议用伪装测试确认底层模型。"}`
-              : `Hidden system prompt detected on ${affected.join(", ")}.`
-            : leakedTag.length > 0
+              ? "回答中出现了非官方控制标签，可能来自中转模板。"
+              : "Non-official control tags in the response may come from a relay template."
+            : baseMatched.length > 0
               ? zh
-                ? `在 ${affected.join("、")} 的回答正文中漏出了非官方控制标签，高度指向逆向桥接或自定义模板中转层。`
-                : `Non-official control tags leaked in output on ${affected.join(", ")}, pointing to a reverse-proxy or template wrapper.`
+                ? "伪装测试与参考样本一致，常规测试有偏移。系统提示词或参数差异可能影响结果。"
+                : "Stealth matched while Standard diverged. System prompts or parameters may affect the result."
               : tokenVar.length > 0
                 ? zh
-                  ? `在 ${affected.join("、")} 发现相同题目的输入 Token 上下波动，接口每次加的系统提示词不一致。`
-                  : `Input tokens varied across identical prompts on ${affected.join(", ")}, showing inconsistent system prompts.`
-                : zh
-                  ? "未发现额外系统提示词，常规与伪装测试也无异常分裂。"
-                  : "No hidden system prompt or anti-probe routing detected.";
+                  ? "相同题目的输入 Token 数有波动，可能与系统提示词或渠道变化有关。"
+                  : "Input token counts varied for identical prompts. System prompts or routing may have changed."
+                : longInputs.length > 0
+                  ? zh
+                    ? "输入 Token 数偏高。仅凭长度无法确认系统提示词注入，本项不扣分。"
+                    : "High input token counts alone do not establish prompt injection or reduce the score."
+                  : zh
+                    ? "未发现明显的提示词干扰或测试分歧。"
+                    : "No clear signs of prompt interference or disagreement between tests.";
       checklist.push({
         id,
         title: zh ? "系统提示词与反侦察" : "System Prompt & Anti-Probe",
@@ -846,7 +836,7 @@ export function evaluateSuspicionChecklist(params: {
       const swapped = finished.filter((m) => m.status === "mismatch_confirmed");
       const unattr = finished.filter((m) => m.status === "mismatch_unattributed");
       const notableAnoms = allModelAnomalies.filter(
-        (x) => x.anomaly.code !== "cross_gateway_surface_drift"
+        (x) => x.anomaly.code !== "cross_gateway_surface_drift" && x.anomaly.code !== "injected_system_prompt"
       );
       const status: SuspicionCheckStatus =
         swapped.length > 0
@@ -969,18 +959,14 @@ function buildNeutralAccessNotes(
     if (code === "injected_system_prompt") {
       notes.push({
         code,
-        title: zh ? "接口悄悄加了系统提示词" : "Hidden System Prompt Added",
-        detail: `${first.detail}${
-          zh
-            ? " 这本身不代表一定是假模型，但会干扰常规测试结果。"
-            : " This does not prove a fake model on its own, though it can skew Standard results."
-        }`,
+        title: zh ? "输入 Token 数偏高" : "High input token count",
+        detail: first.detail,
         affectedModels,
       });
     } else if (code === "input_token_variance") {
       notes.push({
         code,
-        title: zh ? "每次加的系统提示词不一致" : "System Prompt Varies Across Calls",
+        title: zh ? "相同题目的输入 Token 数有波动" : "Input token counts vary for identical prompts",
         detail: first.detail,
         affectedModels,
       });

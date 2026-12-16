@@ -26,11 +26,7 @@ In general, models routed through reverse-engineered clients such as AWS Kiro (m
 
 There are plenty of other quirks too, though most cases boil down to the points above.
 
-If the provider explicitly disclosed it as a reverse-engineered channel, everything above is expected. If they advertise "pure native pass-through," however, stay sharp — native endpoints won't trigger the extra prompt-injection or tokenizer alarms, and genuine Claude official routes regularly hit 75+ match scores (not merely nearest-neighbor similarity; the highest I've personally seen is 97).
-
-Wait, what? You're saying your top-1 candidate came back as `deepseek-v4.1-flash-1017`???
-
-What are you waiting for — go call them out!
+Templates and billing conventions affect input token counts. Extra input alone cannot establish that a gateway added a system prompt. The report keeps this observation without deducting points. If the closest candidate differs from the claimed model, check the attribution gate, repeat with Standard and compare with a known reference under the same conditions.
 
 ## Why can certain models appearing near the top of nearest neighbors be treated as model substitution?
 

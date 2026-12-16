@@ -258,29 +258,14 @@ function composeFinalScoreFromBase(params: {
       });
     }
 
-    const inj = byCode.get("injected_system_prompt");
-    if (inj) {
-      const heavy = inj.severity === "warning" || inj.severity === "critical";
+    // Absolute input length alone is diagnostic. Output overhead is a separate check.
+    const hiddenOverhead = byCode.get("hidden_token_overhead");
+    if (hiddenOverhead && hiddenOverhead.severity !== "info") {
       channelItems.push({
-        code: heavy ? "channel_prompt_injection_heavy" : "channel_prompt_injection_mild",
-        penalty: heavy ? 10 : 6,
-        label: heavy
-          ? zh
-            ? "系统提示词强注入"
-            : "Heavy system prompt injection"
-          : zh
-            ? "轻度系统提示词注入"
-            : "Mild system prompt injection",
+        code: "channel_hidden_token_overhead",
+        penalty: 5,
+        label: zh ? "存在隐藏 Token 开销" : "Hidden token overhead",
       });
-    } else {
-      const hiddenOverhead = byCode.get("hidden_token_overhead");
-      if (hiddenOverhead && hiddenOverhead.severity !== "info") {
-        channelItems.push({
-          code: "channel_hidden_token_overhead",
-          penalty: 5,
-          label: zh ? "存在隐藏 Token 开销" : "Hidden token overhead",
-        });
-      }
     }
 
     if (
@@ -462,7 +447,7 @@ export function applySignatureCheckToReport(
 
 /**
  * Synthesizes a dual-track (Standard + Stealth) composite match score for Easy Mode outcomes.
- * - `verified_match`: prefers deep joint report when clean, otherwise fuses both tracks without quick cap.
+ * - `verified_match`: prefers a valid joint report, otherwise fuses both tracks without the quick cap.
  * - `base_match_with_prompt_offset`: uses Stealth base score + merged Standard/Stealth channel purity pool (max -15).
  * - `suspected_anti_probe`: enforces hard <= 45 cap for Standard/Stealth targeted evasion.
  */
@@ -489,7 +474,6 @@ export function computeDualTrackCompositeScore(params: {
     usableStl?.anomalies,
     usableJoint?.anomalies,
   ]);
-  const hasInjection = mergedAnomalies.some((a) => a.code === "injected_system_prompt");
 
   if (status === "suspected_anti_probe" && usableStl) {
     const stlBase = usableStl.scoreBreakdown?.baseColorScore ?? usableStl.matchScore;
@@ -542,7 +526,7 @@ export function computeDualTrackCompositeScore(params: {
   }
 
   if (status === "verified_match") {
-    if (!hasInjection && usableJoint?.scoreBreakdown) {
+    if (usableJoint?.scoreBreakdown) {
       return { score: usableJoint.matchScore, breakdown: usableJoint.scoreBreakdown };
     }
     if (usableStd && usableStl) {
@@ -569,12 +553,7 @@ export function computeDualTrackCompositeScore(params: {
     }
   }
 
-  const primary =
-    !hasInjection && usableJoint
-      ? usableJoint
-      : hasInjection
-        ? usableStl ?? usableStd
-        : usableStd ?? usableStl;
+  const primary = usableJoint ?? usableStd ?? usableStl;
   return {
     score: primary?.matchScore ?? 0,
     breakdown: primary?.scoreBreakdown,

@@ -419,14 +419,14 @@ const EN_US: I18nDictionary = {
           : `${count} response(s) (${pct}) billed over ${minTokens} output tokens for a short color reply, suggesting hidden or stripped reasoning.`,
     },
     injected_system_prompt: {
-      title: "Hidden system prompt added",
+      title: "High input token count",
       detail: (count, pct, medTokens, medCached) =>
-        `${count} call(s) (${pct}) billed ~${medTokens} input tokens${medCached != null ? ` (~${medCached} cached)` : ""} vs. ~60–150 expected. This relay likely prepends its own system prompt, which can shift Standard tests — try Stealth mode to confirm.`,
+        `The median billed input for ${count} flagged calls (${pct}) was ${medTokens} tokens${medCached != null ? ` (~${medCached} cached)` : ""}. Templates, extra context or billing conventions can affect length. Length alone cannot establish prompt injection and does not lower the score.`,
     },
     input_token_variance: {
-      title: "System prompt varies across calls",
+      title: "Input token counts vary for identical prompts",
       detail: (cellCount, totalCells, examples) =>
-        `Identical questions billed different input token counts in ${cellCount}/${totalCells} groups (${examples.join("; ")}), pointing to a changing system prompt or mixed relay wrappers.`,
+        `Identical questions billed different input token counts in ${cellCount}/${totalCells} groups (${examples.join("; ")}), which can reflect differences in templates, system prompts or routing.`,
     },
     mixed_upstream_telemetry: {
       title: "Multiple upstream response signatures observed",
@@ -708,14 +708,14 @@ const ZH_CN: I18nDictionary = {
           : `共 ${count} 条简短色彩回答（${pct}）消耗了超过 ${minTokens} 个输出 Token，疑似存在隐藏或被剥离的思考开销。`,
     },
     injected_system_prompt: {
-      title: "接口悄悄加了系统提示词",
+      title: "输入 Token 数偏高",
       detail: (count, pct, medTokens, medCached) =>
-        `共 ${count} 次请求（${pct}）消耗约 ${medTokens} 个输入 Token${medCached != null ? `（缓存约 ${medCached}）` : ""}，明显高于正常测试题（约 60–150）。接口可能前置加了固定系统提示词，会影响常规测试结果，建议用伪装模式确认。`,
+        `共 ${count} 次请求（${pct}）的计费输入偏长，中位数为 ${medTokens} 个 Token${medCached != null ? `（缓存约 ${medCached} 个）` : ""}。模板、额外上下文或计费方式都可能影响长度。仅凭长度无法确认提示词注入，本项不扣分。`,
     },
     input_token_variance: {
-      title: "每次加的系统提示词不一致",
+      title: "相同题目的输入 Token 数有波动",
       detail: (cellCount, totalCells, examples) =>
-        `有 ${cellCount}/${totalCells} 组完全相同的题目，账单显示的输入 Token 却上下波动（如 ${examples.join("；")}），说明接口可能在动态改写系统提示词或混接了多个渠道。`,
+        `有 ${cellCount}/${totalCells} 组完全相同的题目，账单显示的输入 Token 却上下波动（如 ${examples.join("；")}），可能与模板、系统提示词或渠道变化有关。`,
     },
     mixed_upstream_telemetry: {
       title: "观测到多种响应特征",

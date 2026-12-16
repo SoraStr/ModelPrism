@@ -486,7 +486,44 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(jointOutcome.headline).toContain("核心色板接近 anthropic/claude-fable-5.1");
     expect(jointOutcome.explanation).toContain("联合 36 格");
 
-    // Without jointResult, uninjected dual-round failure prefers standardResult over stealthResult
+    const longInput = makeFakeAuditPayload({
+      ...tokenVarPayloadStd.report,
+      anomalies: [{ code: "injected_system_prompt", severity: "warning",
+        title: "输入 Token 数偏高", detail: "仅凭长度无法确认提示词注入，本项不扣分。" }],
+    });
+    const unchanged = synthesizeModelOutcome({
+      plan: jointOutcome.plan,
+      standardResult: longInput,
+      stealthResult: weakStealthPayload,
+      jointResult: strongJointPayload,
+      locale: "zh-CN",
+    });
+    expect(unchanged.headline).toEqual(jointOutcome.headline);
+    expect(unchanged.compositeScore).toBe(strongJointPayload.report.matchScore);
+    expect(unchanged.status).toBe(jointOutcome.status);
+    const inputNotes = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["prompt_injection"],
+      modelOutcomes: [unchanged],
+      locale: "zh-CN",
+    });
+    expect(inputNotes.accessNotes.find((a) => a.code === "injected_system_prompt")?.title)
+      .toBe("输入 Token 数偏高");
+    expect(inputNotes.checklist[0].summary).toContain("不扣分");
+    expect(inputNotes.checklist[0].status).toBe("note");
+
+    const single = synthesizeModelOutcome({
+      plan,
+      standardResult: makeFakeAuditPayload({ verdict: "match", anomalies: longInput.report.anomalies }),
+      locale: "zh-CN",
+    });
+    const overall = evaluateSuspicionChecklist({
+      scenario: "third_party_relay", suspicions: ["unsure"], modelOutcomes: [single], locale: "zh-CN",
+    });
+    expect(overall.checklist[0].status).toBe("clear");
+    expect(overall.accessNotes[0].code).toBe("injected_system_prompt");
+
+    // Without a joint report, prefer the standard round regardless of input length.
     const noJointOutcome = synthesizeModelOutcome({
       plan: { ...plan, requestModelId: "claude-fable-5-2", claimedModelId: "anthropic/claude-fable-5.2" },
       standardResult: tokenVarPayloadStd,
@@ -1036,6 +1073,29 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     );
     expect(htmlMismatch).toContain("独立复核（+60 题）");
 
+    const screen = makeFakeAuditPayload({ matchScore: 92 });
+    const renderMatch = () => {
+      const result = synthesizeModelOutcome({ plan, standardResult: screen, locale: "zh-CN" });
+      return renderToStaticMarkup(React.createElement(EasyReportView, {
+        scenario: "third_party_relay", locale: "zh-CN", libraryCount: 220,
+        running: false, aborted: false, progressText: "", progressCurrent: 30, progressTotal: 30,
+        modelOutcomes: [result], compareOutcome: null, prompts: null, strings: zhStrings,
+        evaluation: evaluateSuspicionChecklist({
+          scenario: "third_party_relay", suspicions: ["cheap_swap"], modelOutcomes: [result], locale: "zh-CN",
+        }),
+        onAbort: () => {}, onRetryModel: () => {}, onInspectModel: () => {},
+        onOpenAuditInExpert: () => {}, onOpenCompareInExpert: () => {},
+        onExportJson: () => {}, onRestart: () => {},
+      }));
+    };
+    const quickHtml = renderMatch();
+    expect(quickHtml).toContain("初筛一致");
+    expect(quickHtml).toContain("快速初筛可能混淆相近型号");
+    expect(quickHtml).toContain('class="k">初筛</span>');
+    expect(quickHtml).not.toContain("全部验证一致");
+    screen.report.stageUsed = "stage2";
+    expect(renderMatch()).not.toContain("初筛一致");
+
     // 2b. Zero-key demo replay Stage-1 mismatch guides user to offline "回放追加 30 题"
     const demoSwapOutcome: EasyModelOutcome = {
       requestModelId: "anthropic/claude-opus-5.5",
@@ -1190,7 +1250,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(htmlProof).toContain('class="rare-chip"');
     expect(htmlProof).toContain("提示词注入也可改变模型行为，使其吐出稀有色。仅作为提示，请注意甄别。");
 
-    // 5. Dual-track Easy Mode composite score: anti-probe caps <= 45; Kiro-style stealth match caps channel penalties at -15
+    // 5. Dual-track Easy Mode composite score: anti-probe caps <= 45; Stealth match retains independent channel checks
     const samplePlan: EasyModelPlan = {
       requestModelId: "claude-opus-5-5",
       claimedModelId: "anthropic/claude-opus-5.5",
@@ -1259,10 +1319,10 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       locale: "zh-CN",
     });
     expect(kiroOut.status).toBe("base_match_with_prompt_offset");
-    expect(kiroOut.scoreBreakdown?.channelPenaltyRaw).toBe(22);
-    expect(kiroOut.scoreBreakdown?.channelPenaltyApplied).toBe(15);
-    // 92 base + 3 permutation corroboration (p=0.42 >= 0.25) - 15 channel purity pool cap = 80
-    expect(kiroOut.compositeScore).toBe(80);
+    expect(kiroOut.scoreBreakdown?.channelPenaltyRaw).toBe(12);
+    expect(kiroOut.scoreBreakdown?.channelPenaltyApplied).toBe(12);
+    // 92 base + 3 permutation corroboration - 8 signature - 4 response ID.
+    expect(kiroOut.compositeScore).toBe(83);
 
     // 6. Promoted channel anomalies (leaked_control_tag, impossible_token_arithmetic, constant_pegged_output_tokens)
     //    surface in Easy Mode checklist (prompt_injection, billing_overhead, unsure) and accessNotes without contradictory copy

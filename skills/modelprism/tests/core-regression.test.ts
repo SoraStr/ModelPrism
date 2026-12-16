@@ -335,6 +335,19 @@ describe("Standalone Core Engine Regression Suite", () => {
     expect(cmpStd.lowBudgetScreening).toBe(true);
     expect(cmpStd.summary).toContain("深度模式");
 
+    const scoreWithLength = (input_tokens: number) => verifyEndpoint({
+      claimedModel: "openai/gpt-4o",
+      library,
+      samples: makeSamples(["en", "zh"], 1, 3).map((s) => ({ ...s, usage: { input_tokens } })),
+      permutations: 0,
+      locale: "en-US",
+    });
+    const short = await scoreWithLength(70);
+    const long = await scoreWithLength(1600);
+    expect(long.anomalies.find((a) => a.code === "injected_system_prompt")?.detail)
+      .toContain("does not lower the score");
+    expect(long.scoreBreakdown).toEqual(short.scoreBreakdown);
+
     // 5. Subagent self-audit excludes all API channel/signature signals from composite match score
     const subSamples = makeSamples(["en", "zh"], 1, 3).map((s) => ({
       ...s,

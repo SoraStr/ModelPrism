@@ -126,6 +126,8 @@ export interface WebStrings {
   };
   results: {
     matchScoreLabel: string;
+    screeningLabel: string;
+    screeningMatch: string;
     scoreBaseLabel: string;
     similarityScoreLabel: string;
     stage2Btn: (extraCalls: number) => string;
@@ -592,6 +594,8 @@ const ZH_CN: WebStrings = {
   },
   results: {
     matchScoreLabel: "综合匹配度",
+    screeningLabel: "初筛",
+    screeningMatch: "初筛一致",
     scoreBaseLabel: "色彩基底",
     similarityScoreLabel: "综合相似度",
     stage2Btn: (extraCalls) => `加测复核 (+${extraCalls} 题)`,
@@ -951,7 +955,7 @@ const ZH_CN: WebStrings = {
     scoreStealthLabel: "隐蔽分",
     statusLabels: {
       verified_match: "验证一致",
-      base_match_with_prompt_offset: "底座一致（受系统提示词影响）",
+      base_match_with_prompt_offset: "伪装一致，常规有偏移",
       suspected_anti_probe: "疑似反侦察",
       mismatch_confirmed: "模型不符",
       mismatch_unattributed: "异常且未归因",
@@ -1113,6 +1117,8 @@ const EN_US: WebStrings = {
   },
   results: {
     matchScoreLabel: "Composite Match",
+    screeningLabel: "Screening",
+    screeningMatch: "Screening match",
     scoreBaseLabel: "Color Base",
     similarityScoreLabel: "Similarity",
     stage2Btn: (extraCalls) => `Re-check (+${extraCalls})`,
@@ -1472,7 +1478,7 @@ const EN_US: WebStrings = {
     scoreStealthLabel: "Stealth",
     statusLabels: {
       verified_match: "Verified Match",
-      base_match_with_prompt_offset: "Base Match (System Prompt Offset)",
+      base_match_with_prompt_offset: "Stealth Match, Standard Drift",
       suspected_anti_probe: "Suspected Anti-Probe Routing",
       mismatch_confirmed: "Mismatch Detected",
       mismatch_unattributed: "Abnormal / Unattributed",

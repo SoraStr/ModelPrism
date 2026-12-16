@@ -1,3 +1,4 @@
+import { panel, upperScore, withoutSource } from "../scripts/score-lab/round9/panel.js";
 import { describe, it, expect } from "vitest";
 import {
   groupSamplesByCell,
@@ -172,5 +173,39 @@ describe("Round 8 probe budgets", () => {
       scorer(rows.map(prepare), q, thresholds, policy, model.knots);
     expect(run(refs)(selection, 1, 0)).toEqual(run(refs.slice(1))(selection, 0));
     expect(() => run(refs)(selection, 1, 1)).toThrow();
+  });
+});
+
+describe("Round 9 pooled route replay", () => {
+  it("pools only training repeats, retains both queries and removes the shared reference", async () => {
+    const base = "openai/gpt-6.1-terra", pro = base + "-pro";
+    const six = (shift: number) => [
+      ...data(shift),
+      ...data(shift + 1).map((s) => ({ ...s, rep: s.rep + 3, trial_key: s.trial_key + "-late" })),
+    ];
+    const routes = new Map([[base, six(0)], [pro, six(4)], ["other", six(29)]]);
+    for (const p of [plan("en", ALL), plan("bi", five, five), plan("std", ALL, ALL)]) {
+      const { refs, library, queries } = panel(routes, [1, 3, 5], p);
+      expect(library.models.map((m) => m.id)).toEqual([base, "other"]);
+      expect(queries.size).toBe(3);
+      expect(refs.get(base)).toHaveLength(2 * p.budget);
+      for (const route of [base, pro]) {
+        const samples = queries.get(route)!;
+        expect(samples).toHaveLength(p.budget);
+        expect(samples.every((s) => routes.get(route)!.includes(s) && !refs.get(base)!.includes(s))).toBe(true);
+        const reduced = withoutSource(library, route);
+        expect(reduced.models.map((m) => m.id)).toEqual(["other"]);
+        for (const pool of [library, reduced]) {
+          for (const claim of pool.models) {
+            const report = await verifyEndpoint({
+              library: pool, thresholds, samples, claimedModel: claim.id, stage: "stage1",
+            });
+            const bound = upperScore(report.claimedModelResolved!, thresholds);
+            expect(report.matchScore).toBeLessThanOrEqual(bound);
+            if (claim.id === "other") expect(bound).toBeLessThan(80);
+          }
+        }
+      }
+    }
   });
 });

@@ -14,6 +14,8 @@
 
 第八轮的[题库删减、预算重分配与双语组合](round8.md)用 `npm run score:round8` 复算。
 
+第九轮的[输入长度与主分对照](round9.md)用 `npm run score:round9` 复算，同时保留两条 Terra 查询路线，合并建库样本。
+
 ## GPT 档位合并后的回放
 
 第八轮后，版本和代号相同的 GPT Base 与 Pro 共用一个身份。[第八轮复算](round8-gpt.md)记录了新结果。原有各轮的表格与 CSV 保留当时的定义，可在提交 `79253aa` 上复现。

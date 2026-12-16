@@ -1240,7 +1240,7 @@ export function detectQueryAnomalies(
     });
   }
 
-  // Hidden system prompt injection & bimodal upstream telemetry screens
+  // Absolute billed length is diagnostic only. Keep the original anomaly code for imports.
   const modelHint = [
     claimHint,
     ...new Set(samples.map((s) => s.reported_model).filter((v): v is string => Boolean(v)).map(modelHintId)),
@@ -1257,30 +1257,30 @@ export function detectQueryAnomalies(
   );
 
   if (!isMultiAgentModel && withInput.length >= 4) {
-    const injectCutoff = hasElevatedNativeInput ? 2400 : hasModerateNativeInput ? 400 : 300;
-    const injectedSamples = withInput.filter((s) => (s.usage?.input_tokens ?? 0) >= injectCutoff);
-    if (injectedSamples.length >= Math.max(2, Math.ceil(withInput.length * 0.1))) {
-      const medInjected = Math.round(median(injectedSamples.map((s) => s.usage!.input_tokens!)) ?? 0);
-      const cachedVals = injectedSamples
+    const lengthCutoff = hasElevatedNativeInput ? 2400 : hasModerateNativeInput ? 400 : 300;
+    const longInputs = withInput.filter((s) => (s.usage?.input_tokens ?? 0) >= lengthCutoff);
+    if (longInputs.length >= Math.max(2, Math.ceil(withInput.length * 0.1))) {
+      const medianInput = Math.round(median(longInputs.map((s) => s.usage!.input_tokens!)) ?? 0);
+      const cachedVals = longInputs
         .map((s) => s.usage?.cached_tokens)
         .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 100);
       const medCached =
-        cachedVals.length >= Math.max(2, Math.ceil(injectedSamples.length * 0.1))
+        cachedVals.length >= Math.max(2, Math.ceil(longInputs.length * 0.1))
           ? Math.round(median(cachedVals) ?? 0)
           : null;
-      const share = injectedSamples.length / withInput.length;
+      const share = longInputs.length / withInput.length;
       const pct = `${(share * 100).toFixed(1)}%`;
       anomalies.push({
         code: "injected_system_prompt",
-        severity: medInjected >= 2000 ? "warning" : "info",
+        severity: "info",
         title: dict.anomalies.injected_system_prompt.title,
         detail: dict.anomalies.injected_system_prompt.detail(
-          injectedSamples.length,
+          longInputs.length,
           pct,
-          medInjected,
+          medianInput,
           medCached
         ),
-        count: injectedSamples.length,
+        count: longInputs.length,
         share,
       });
     }

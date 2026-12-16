@@ -180,12 +180,12 @@ var EN_US = {
       detail: (count, pct, minTokens = 35, medOut, medEst) => medOut != null && medEst != null ? `${count} response(s) (${pct}) exposed no reasoning field yet billed far more output tokens than visible text (median ${medOut} billed vs ~${medEst} estimated visible tokens, exceeding 2.2\xD7+25), suggesting upstream thinking with stripped reasoning blocks.` : `${count} response(s) (${pct}) billed over ${minTokens} output tokens for a short color reply, suggesting hidden or stripped reasoning.`
     },
     injected_system_prompt: {
-      title: "Hidden system prompt added",
-      detail: (count, pct, medTokens, medCached) => `${count} call(s) (${pct}) billed ~${medTokens} input tokens${medCached != null ? ` (~${medCached} cached)` : ""} vs. ~60\u2013150 expected. This relay likely prepends its own system prompt, which can shift Standard tests \u2014 try Stealth mode to confirm.`
+      title: "High input token count",
+      detail: (count, pct, medTokens, medCached) => `The median billed input for ${count} flagged calls (${pct}) was ${medTokens} tokens${medCached != null ? ` (~${medCached} cached)` : ""}. Templates, extra context or billing conventions can affect length. Length alone cannot establish prompt injection and does not lower the score.`
     },
     input_token_variance: {
-      title: "System prompt varies across calls",
-      detail: (cellCount, totalCells, examples) => `Identical questions billed different input token counts in ${cellCount}/${totalCells} groups (${examples.join("; ")}), pointing to a changing system prompt or mixed relay wrappers.`
+      title: "Input token counts vary for identical prompts",
+      detail: (cellCount, totalCells, examples) => `Identical questions billed different input token counts in ${cellCount}/${totalCells} groups (${examples.join("; ")}), which can reflect differences in templates, system prompts or routing.`
     },
     mixed_upstream_telemetry: {
       title: "Multiple upstream response signatures observed",
@@ -365,12 +365,12 @@ var ZH_CN = {
       detail: (count, pct, minTokens = 35, medOut, medEst) => medOut != null && medEst != null ? `\u5171 ${count} \u6761\u56DE\u7B54\uFF08${pct}\uFF09\u672A\u8FD4\u56DE\u601D\u8003\u5B57\u6BB5\uFF0C\u4F46\u8D26\u5355\u8F93\u51FA Token \u663E\u8457\u9AD8\u4E8E\u53EF\u89C1\u6587\u672C\u4F30\u7B97\uFF08\u4E2D\u4F4D\u8D26\u5355 ${medOut} vs \u53EF\u89C1\u4F30\u7B97\u7EA6 ${medEst} tokens\uFF0C\u8D85\u8FC7 2.2\xD7+25 \u9608\u503C\uFF09\uFF0C\u7591\u4F3C\u4E0A\u6E38\u5F00\u542F\u601D\u8003\u4F46\u5265\u79BB\u4E86\u601D\u8003\u5757\u3002` : `\u5171 ${count} \u6761\u7B80\u77ED\u8272\u5F69\u56DE\u7B54\uFF08${pct}\uFF09\u6D88\u8017\u4E86\u8D85\u8FC7 ${minTokens} \u4E2A\u8F93\u51FA Token\uFF0C\u7591\u4F3C\u5B58\u5728\u9690\u85CF\u6216\u88AB\u5265\u79BB\u7684\u601D\u8003\u5F00\u9500\u3002`
     },
     injected_system_prompt: {
-      title: "\u63A5\u53E3\u6084\u6084\u52A0\u4E86\u7CFB\u7EDF\u63D0\u793A\u8BCD",
-      detail: (count, pct, medTokens, medCached) => `\u5171 ${count} \u6B21\u8BF7\u6C42\uFF08${pct}\uFF09\u6D88\u8017\u7EA6 ${medTokens} \u4E2A\u8F93\u5165 Token${medCached != null ? `\uFF08\u7F13\u5B58\u7EA6 ${medCached}\uFF09` : ""}\uFF0C\u660E\u663E\u9AD8\u4E8E\u6B63\u5E38\u6D4B\u8BD5\u9898\uFF08\u7EA6 60\u2013150\uFF09\u3002\u63A5\u53E3\u53EF\u80FD\u524D\u7F6E\u52A0\u4E86\u56FA\u5B9A\u7CFB\u7EDF\u63D0\u793A\u8BCD\uFF0C\u4F1A\u5F71\u54CD\u5E38\u89C4\u6D4B\u8BD5\u7ED3\u679C\uFF0C\u5EFA\u8BAE\u7528\u4F2A\u88C5\u6A21\u5F0F\u786E\u8BA4\u3002`
+      title: "\u8F93\u5165 Token \u6570\u504F\u9AD8",
+      detail: (count, pct, medTokens, medCached) => `\u5171 ${count} \u6B21\u8BF7\u6C42\uFF08${pct}\uFF09\u7684\u8BA1\u8D39\u8F93\u5165\u504F\u957F\uFF0C\u4E2D\u4F4D\u6570\u4E3A ${medTokens} \u4E2A Token${medCached != null ? `\uFF08\u7F13\u5B58\u7EA6 ${medCached} \u4E2A\uFF09` : ""}\u3002\u6A21\u677F\u3001\u989D\u5916\u4E0A\u4E0B\u6587\u6216\u8BA1\u8D39\u65B9\u5F0F\u90FD\u53EF\u80FD\u5F71\u54CD\u957F\u5EA6\u3002\u4EC5\u51ED\u957F\u5EA6\u65E0\u6CD5\u786E\u8BA4\u63D0\u793A\u8BCD\u6CE8\u5165\uFF0C\u672C\u9879\u4E0D\u6263\u5206\u3002`
     },
     input_token_variance: {
-      title: "\u6BCF\u6B21\u52A0\u7684\u7CFB\u7EDF\u63D0\u793A\u8BCD\u4E0D\u4E00\u81F4",
-      detail: (cellCount, totalCells, examples) => `\u6709 ${cellCount}/${totalCells} \u7EC4\u5B8C\u5168\u76F8\u540C\u7684\u9898\u76EE\uFF0C\u8D26\u5355\u663E\u793A\u7684\u8F93\u5165 Token \u5374\u4E0A\u4E0B\u6CE2\u52A8\uFF08\u5982 ${examples.join("\uFF1B")}\uFF09\uFF0C\u8BF4\u660E\u63A5\u53E3\u53EF\u80FD\u5728\u52A8\u6001\u6539\u5199\u7CFB\u7EDF\u63D0\u793A\u8BCD\u6216\u6DF7\u63A5\u4E86\u591A\u4E2A\u6E20\u9053\u3002`
+      title: "\u76F8\u540C\u9898\u76EE\u7684\u8F93\u5165 Token \u6570\u6709\u6CE2\u52A8",
+      detail: (cellCount, totalCells, examples) => `\u6709 ${cellCount}/${totalCells} \u7EC4\u5B8C\u5168\u76F8\u540C\u7684\u9898\u76EE\uFF0C\u8D26\u5355\u663E\u793A\u7684\u8F93\u5165 Token \u5374\u4E0A\u4E0B\u6CE2\u52A8\uFF08\u5982 ${examples.join("\uFF1B")}\uFF09\uFF0C\u53EF\u80FD\u4E0E\u6A21\u677F\u3001\u7CFB\u7EDF\u63D0\u793A\u8BCD\u6216\u6E20\u9053\u53D8\u5316\u6709\u5173\u3002`
     },
     mixed_upstream_telemetry: {
       title: "\u89C2\u6D4B\u5230\u591A\u79CD\u54CD\u5E94\u7279\u5F81",
@@ -2086,25 +2086,25 @@ function detectQueryAnomalies(samples, options = {}) {
     (s) => !isPingPongStub(s) && typeof s.usage?.input_tokens === "number" && Number.isFinite(s.usage.input_tokens) && s.usage.input_tokens > 0
   );
   if (!isMultiAgentModel && withInput.length >= 4) {
-    const injectCutoff = hasElevatedNativeInput ? 2400 : hasModerateNativeInput ? 400 : 300;
-    const injectedSamples = withInput.filter((s) => (s.usage?.input_tokens ?? 0) >= injectCutoff);
-    if (injectedSamples.length >= Math.max(2, Math.ceil(withInput.length * 0.1))) {
-      const medInjected = Math.round(median(injectedSamples.map((s) => s.usage.input_tokens)) ?? 0);
-      const cachedVals = injectedSamples.map((s) => s.usage?.cached_tokens).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 100);
-      const medCached = cachedVals.length >= Math.max(2, Math.ceil(injectedSamples.length * 0.1)) ? Math.round(median(cachedVals) ?? 0) : null;
-      const share = injectedSamples.length / withInput.length;
+    const lengthCutoff = hasElevatedNativeInput ? 2400 : hasModerateNativeInput ? 400 : 300;
+    const longInputs = withInput.filter((s) => (s.usage?.input_tokens ?? 0) >= lengthCutoff);
+    if (longInputs.length >= Math.max(2, Math.ceil(withInput.length * 0.1))) {
+      const medianInput = Math.round(median(longInputs.map((s) => s.usage.input_tokens)) ?? 0);
+      const cachedVals = longInputs.map((s) => s.usage?.cached_tokens).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 100);
+      const medCached = cachedVals.length >= Math.max(2, Math.ceil(longInputs.length * 0.1)) ? Math.round(median(cachedVals) ?? 0) : null;
+      const share = longInputs.length / withInput.length;
       const pct = `${(share * 100).toFixed(1)}%`;
       anomalies.push({
         code: "injected_system_prompt",
-        severity: medInjected >= 2e3 ? "warning" : "info",
+        severity: "info",
         title: dict.anomalies.injected_system_prompt.title,
         detail: dict.anomalies.injected_system_prompt.detail(
-          injectedSamples.length,
+          longInputs.length,
           pct,
-          medInjected,
+          medianInput,
           medCached
         ),
-        count: injectedSamples.length,
+        count: longInputs.length,
         share
       });
     }
@@ -4913,23 +4913,13 @@ function composeFinalScoreFromBase(params) {
         label: zh ? "\u601D\u8003\u7B7E\u540D\u6821\u9A8C\u88AB\u4EE3\u7406\u653E\u884C" : "Thinking signature ignored by proxy"
       });
     }
-    const inj = byCode.get("injected_system_prompt");
-    if (inj) {
-      const heavy = inj.severity === "warning" || inj.severity === "critical";
+    const hiddenOverhead = byCode.get("hidden_token_overhead");
+    if (hiddenOverhead && hiddenOverhead.severity !== "info") {
       channelItems.push({
-        code: heavy ? "channel_prompt_injection_heavy" : "channel_prompt_injection_mild",
-        penalty: heavy ? 10 : 6,
-        label: heavy ? zh ? "\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5F3A\u6CE8\u5165" : "Heavy system prompt injection" : zh ? "\u8F7B\u5EA6\u7CFB\u7EDF\u63D0\u793A\u8BCD\u6CE8\u5165" : "Mild system prompt injection"
+        code: "channel_hidden_token_overhead",
+        penalty: 5,
+        label: zh ? "\u5B58\u5728\u9690\u85CF Token \u5F00\u9500" : "Hidden token overhead"
       });
-    } else {
-      const hiddenOverhead = byCode.get("hidden_token_overhead");
-      if (hiddenOverhead && hiddenOverhead.severity !== "info") {
-        channelItems.push({
-          code: "channel_hidden_token_overhead",
-          penalty: 5,
-          label: zh ? "\u5B58\u5728\u9690\u85CF Token \u5F00\u9500" : "Hidden token overhead"
-        });
-      }
     }
     if (byCode.has("non_canonical_anthropic_id") || byCode.has("thinking_signature_size_anomaly")) {
       channelItems.push({
@@ -8153,6 +8143,9 @@ function explainVerdictPlain(report, locale = "zh-CN") {
     return isZh ? `**\u65E0\u6CD5\u5224\u65AD\uFF08\u6837\u672C\u4E0D\u8DB3\uFF09**\uFF1A\u8BA1\u5212\u8C03\u7528 ${planned} \u6B21\uFF0C\u4EC5\u62FF\u5230 ${valid} \u6761\u6709\u6548\u989C\u8272\u56DE\u7B54\uFF0C\u8FBE\u6807\u683C\u70B9\u592A\u5C11\uFF0C\u4E0D\u80FD\u636E\u6B64\u7ED9\u6A21\u578B\u5B9A\u6027\u771F\u5047\u3002` : `**Inconclusive (insufficient data)**: Only ${valid} of ${planned} planned calls produced valid color responses; cannot verify authenticity.`;
   }
   if (report.verdict === "match") {
+    if (report.stageUsed === "stage1" && report.attributionGate?.mode === "quick") {
+      return isZh ? `**\u521D\u7B5B\u4E00\u81F4\uFF08${report.matchScore}/100\uFF09**\u3002\u76F8\u8FD1\u578B\u53F7\u4E5F\u53EF\u80FD\u83B7\u5F97\u9AD8\u5206\uFF0C\u533A\u5206\u5177\u4F53\u7248\u672C\u5EFA\u8BAE\u7528\u6807\u51C6\u6863\u590D\u6838\u3002` : `**Screening match (${report.matchScore}/100)**. Similar models can also score highly. Use Standard for version checks.`;
+    }
     return isZh ? `**\u57FA\u672C\u53EF\u4FE1\uFF08\u4E0E\u6807\u79F0\u6A21\u578B\u543B\u5408\uFF09**\uFF1A\u989C\u8272\u6307\u7EB9\u843D\u5728\u771F\u54C1\u6B63\u5E38\u6CE2\u52A8\u8303\u56F4\u5185\uFF08\u7EFC\u5408\u5F97\u5206 ${report.matchScore}/100\uFF09\uFF0C\u672A\u89C1\u6362\u82AF\u8FF9\u8C61\u3002` : `**Consistent with claimed model**: Color fingerprint falls within expected genuine range (score ${report.matchScore}/100).`;
   }
   const isSelfAudit = report.scoreBreakdown?.scoringMode === "subagent_self_audit";

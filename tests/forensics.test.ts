@@ -195,7 +195,7 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
     expect(res.samples[0].anthropic_telemetry?.thinking_signature_kind).toBe("anthropic_proto");
   });
 
-  it("detects pong interception, mild ~300 tok prompt injection, non-Base58 msg_01, fake UUID & oversized zero-think sigs", () => {
+  it("detects pong interception, high billed input, non-Base58 msg_01, fake UUID & oversized zero-think sigs", () => {
     const samples: ProbeSample[] = [
       // 2 pong stubs
       makeAnthropicSample({
@@ -212,7 +212,7 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
         parsed: parseColorResponse("pong", "hex", ""),
         usage: { input_tokens: 1, output_tokens: 1, reasoning_tokens: 0 },
       }),
-      // 6 non-Base58 msg_01 IDs + mild ~320 token injection + fake UUID + oversized zero-think
+      // 6 non-Base58 msg_01 IDs + ~320 billed input tokens + fake UUID + oversized zero-think
       ...Array.from({ length: 6 }, (_, i) =>
         makeAnthropicSample({
           trial_key: `n${i}`,
@@ -527,7 +527,27 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
       true
     );
 
-    // 3. Reverse-engineered Kiro-style genuine base: forged UUID sig (-8) + heavy injection (-10) + non-canon ID (-4) = -22 raw -> capped at -15 pool!
+    // Constant input length alone cannot move an endpoint score, including signature rescoring.
+    for (const input_tokens of [300, 1590, 1815, 4200]) {
+      const longInput = await verifyEndpoint({
+        claimedModel: "openai/gpt-4o",
+        samples: buildGenuineSamples((s) => ({ ...s, usage: { ...s.usage, input_tokens } })),
+        plannedCalls: cleanSamples.length,
+        library,
+        thresholds,
+        locale: "zh-CN",
+        permutations: 100,
+      });
+      const note = longInput.anomalies.find((a) => a.code === "injected_system_prompt");
+      expect(note?.title).toBe("输入 Token 数偏高");
+      expect(note?.detail).toContain("本项不扣分");
+      expect(longInput.scoreBreakdown).toEqual(cleanRep.scoreBreakdown);
+      expect(longInput.verdict).toBe(cleanRep.verdict);
+      expect(longInput.matchScore).toBe(cleanRep.matchScore);
+      expect(applySignatureCheckToReport(longInput, strictSig).scoreBreakdown).toEqual(boosted.scoreBreakdown);
+    }
+
+    // 3. Forged UUID signature (-8) and non-canonical ID (-4) remain independent deductions.
     const kiroSamples = buildGenuineSamples((s) => ({
       ...s,
       response_id: "msg_0100OIlINVALIDBASE58ID99",
@@ -551,8 +571,8 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
     });
     expect(kiroEndpointRep.verdict).toBe("match");
     expect(kiroEndpointRep.scoreBreakdown?.channelPenaltyCap).toBe(CHANNEL_PURITY_POOL_CAP);
-    expect(kiroEndpointRep.scoreBreakdown?.channelPenaltyRaw).toBe(22);
-    expect(kiroEndpointRep.scoreBreakdown?.channelPenaltyApplied).toBe(15);
+    expect(kiroEndpointRep.scoreBreakdown?.channelPenaltyRaw).toBe(12);
+    expect(kiroEndpointRep.scoreBreakdown?.channelPenaltyApplied).toBe(12);
     // Genuine base model behind reverse proxy stays clearly above swap territory (73-88), NOT crushed to <50!
     expect(kiroEndpointRep.matchScore).toBeGreaterThanOrEqual(73);
     expect(kiroEndpointRep.matchScore).toBeLessThanOrEqual(88);

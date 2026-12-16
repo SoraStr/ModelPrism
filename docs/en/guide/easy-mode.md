@@ -9,8 +9,10 @@
 3. **Configure Endpoint & Discover Models**: Enter Base URL, API Key, and optional custom headers (supports pasting multi-line `Key: Value` or JSON). Use one-click `/models` discovery and sweep up to **6 models** at once.
 4. **Run & Inspect Report**: Progress tracks live probes and separates **connection/API failures** from **model anomalies**.
 
-::: warning Capability Boundary
-Easy Mode explicitly clarifies that **color fingerprinting detects underlying model weight substitution, not reduced reasoning effort (`reasoning_effort`) within the same model**.
+::: warning Interpreting the score
+**Quick screening** measures how closely this sample matches the reference. Similar models can also score highly. Use Standard to check a specific version. Color fingerprints cannot authenticate model weights, service tiers or reasoning budgets.
+
+**High input token count** is an observation. Templates, extra context and billing conventions can affect input length. Length alone cannot establish prompt injection, reduce the score or change how Standard, Stealth and joint results are selected. The report separately flags variation across identical prompts, routing changes and possible replay.
 :::
 
 ## Zero-Key Offline Demos

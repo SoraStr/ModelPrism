@@ -54,23 +54,32 @@ const STATUS_SEVERITY: Record<EasyModelStatus, number> = {
 };
 
 function primaryPayloadOf(outcome: EasyModelOutcome): AuditResultPayload | undefined {
-  const stdRep = outcome.standardResult?.report;
-  const stlRep = outcome.stealthResult?.report;
-  const hasLargeInj = [...(stdRep?.anomalies ?? []), ...(stlRep?.anomalies ?? [])].some(
-    (a) => a.code === "injected_system_prompt"
-  );
   if (
     outcome.status === "base_match_with_prompt_offset" ||
     outcome.status === "suspected_anti_probe"
   ) {
     return outcome.stealthResult ?? outcome.standardResult;
   }
-  return (
-    (!hasLargeInj && outcome.jointResult) ||
-    (hasLargeInj
-      ? outcome.stealthResult ?? outcome.standardResult
-      : outcome.standardResult ?? outcome.stealthResult)
-  );
+  return [outcome.jointResult, outcome.standardResult, outcome.stealthResult]
+    .find((result) => result && !result.report.insufficientData)
+    ?? outcome.standardResult ?? outcome.stealthResult;
+}
+
+function isQuickScreen(outcome: EasyModelOutcome): boolean {
+  const report = outcome.standardResult?.report;
+  return report?.stageUsed === "stage1" &&
+    !report.insufficientData &&
+    (report.attributionGate?.mode === "quick" ||
+      (!report.attributionGate && outcome.plan.primaryPreset === "quick")) &&
+    (!outcome.stealthResult || !!outcome.stealthResult.report.insufficientData) &&
+    (!outcome.jointResult || !!outcome.jointResult.report.insufficientData);
+}
+
+function statusLabel(outcome: EasyModelOutcome, strings: WebStrings): string {
+  if (outcome.status === "verified_match" && isQuickScreen(outcome)) {
+    return strings.results.screeningMatch;
+  }
+  return strings.easy.statusLabels[outcome.status];
 }
 
 function scoreOf(outcome: EasyModelOutcome): number | null {
@@ -222,7 +231,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
               tipText={topCandidateDisplay}
             />
             <p className="sig-verdict">
-              <span className={`badge ${tone}`}>{strings.easy.statusLabels[outcome.status]}</span>
+              <span className={`badge ${tone}`}>{statusLabel(outcome, strings)}</span>
               {payload.report.reasoningProfileUsed && (
                 <span className="badge info">
                   {payload.report.reasoningProfileUsed === "cot_low"
@@ -373,7 +382,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
     (m) => m.status !== "failed" && m.status !== "insufficient_data"
   );
   const insufficientCount = modelOutcomes.filter((m) => m.status === "insufficient_data").length;
-  const matchCount = completedModels.filter((m) => m.status === "verified_match").length;
+  const matches = completedModels.filter((m) => m.status === "verified_match");
+  const screenCount = matches.filter(isQuickScreen).length;
+  const matchCount = matches.length - screenCount;
   const promptOffsetCount = completedModels.filter(
     (m) => m.status === "base_match_with_prompt_offset"
   ).length;
@@ -531,6 +542,17 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
             : "Check endpoint stability, rate limits, or reply formatting before retrying.",
       };
     }
+    if (screenCount > 0) {
+      return {
+        badge: strings.results.screeningMatch,
+        lede: locale === "zh-CN"
+          ? "本次回答与参考样本一致。快速初筛可能混淆相近型号。"
+          : "Responses matched the references. Quick screening can confuse similar models.",
+        note: locale === "zh-CN"
+          ? "如需区分具体版本，建议用标准档复核。"
+          : "Use Standard to check a specific version.",
+      };
+    }
     return {
       badge: locale === "zh-CN" ? "全部验证一致" : "All models verified",
       lede:
@@ -542,7 +564,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           ? "未发现模型替换。"
           : "No model substitution detected.",
     };
-  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length, isDemoReplay]);
+  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length, isDemoReplay, screenCount, strings.results.screeningMatch]);
 
   /** Running ledger: every planned model with its live state (done / running / queued). */
   const ledger = useMemo(() => {
@@ -589,11 +611,12 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                 <span className={`lg-st vdot ${tone}`} aria-hidden="true" />
                 <span>
                   <span className="id">{row.id}</span>
-                  <span className="lg-sub">{strings.easy.statusLabels[row.outcome.status]}</span>
+                  <span className="lg-sub">{statusLabel(row.outcome, strings)}</span>
                 </span>
                 <span className="lg-end">
                   {score !== null && (
                     <span className="easy-score-chip">
+                      {isQuickScreen(row.outcome) && <span className="k">{strings.results.screeningLabel}</span>}
                       <span className="v">{score}</span>
                       <small>/100</small>
                     </span>
@@ -744,10 +767,18 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                 <p className="easy-verdict-lede">{siteVerdict.lede}</p>
                 <p className="easy-verdict-note">{siteVerdict.note}</p>
                 <div className="easy-summary-pills">
-                  <span className="easy-pill is-ok">
-                    {strings.easy.statusLabels.verified_match}
-                    <span className="n">{matchCount}</span>
-                  </span>
+                  {screenCount > 0 && (
+                    <span className="easy-pill is-ok">
+                      {strings.results.screeningMatch}
+                      <span className="n">{screenCount}</span>
+                    </span>
+                  )}
+                  {matchCount > 0 && (
+                    <span className="easy-pill is-ok">
+                      {strings.easy.statusLabels.verified_match}
+                      <span className="n">{matchCount}</span>
+                    </span>
+                  )}
                   {promptOffsetCount > 0 && (
                     <span className="easy-pill is-warn">
                       {strings.easy.statusLabels.base_match_with_prompt_offset}
@@ -789,7 +820,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                         </span>
                         <span className="hl">{o.headline}</span>
                         <span className={`easy-pill is-${statusTone(o.status)}`}>
-                          {strings.easy.statusLabels[o.status]}
+                          {statusLabel(o, strings)}
                         </span>
                         <span className="sc">
                           {score ?? "—"}
@@ -887,7 +918,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                           <span className={`vdot ${tone}`} aria-hidden="true" />
                           <b className="mono">{outcome.requestModelId}</b>
                           <span className={`easy-pill is-${tone}`}>
-                            {strings.easy.statusLabels[outcome.status]}
+                            {statusLabel(outcome, strings)}
                           </span>
                         </div>
                         <div className="easy-score-group">
@@ -895,12 +926,12 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                             outcome.status !== "insufficient_data" &&
                             outcome.status !== "failed" && (
                               <span className={`easy-score-chip is-primary is-${tone}`}>
-                                <span className="k">{strings.easy.scoreCompositeLabel}</span>
+                                <span className="k">{isQuickScreen(outcome) ? strings.results.screeningLabel : strings.easy.scoreCompositeLabel}</span>
                                 <span className="v">{outcome.compositeScore}</span>
                                 <small>/100</small>
                               </span>
                             )}
-                          {stdRep && !stdRep.insufficientData && (
+                          {stdRep && !stdRep.insufficientData && (!isQuickScreen(outcome) || outcome.compositeScore == null) && (
                             <span className="easy-score-chip">
                               <span className="k">{strings.easy.scoreStandardLabel}</span>
                               <span className="v">{stdRep.matchScore}</span>

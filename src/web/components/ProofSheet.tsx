@@ -671,7 +671,10 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
               : "Samples collected"
             : mode === "compare"
               ? strings.results.similarityScoreLabel
-              : strings.results.matchScoreLabel}
+              : phase === "done" && verifyReport?.stageUsed === "stage1" &&
+                  verifyReport.attributionGate?.mode === "quick"
+                ? strings.results.screeningLabel
+                : strings.results.matchScoreLabel}
         </div>
       </div>
 

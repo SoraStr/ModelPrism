@@ -25,6 +25,11 @@ export function explainVerdictPlain(report: VerificationReport, locale: Locale =
   }
 
   if (report.verdict === "match") {
+    if (report.stageUsed === "stage1" && report.attributionGate?.mode === "quick") {
+      return isZh
+        ? `**初筛一致（${report.matchScore}/100）**。相近型号也可能获得高分，区分具体版本建议用标准档复核。`
+        : `**Screening match (${report.matchScore}/100)**. Similar models can also score highly. Use Standard for version checks.`;
+    }
     return isZh
       ? `**基本可信（与标称模型吻合）**：颜色指纹落在真品正常波动范围内（综合得分 ${report.matchScore}/100），未见换芯迹象。`
       : `**Consistent with claimed model**: Color fingerprint falls within expected genuine range (score ${report.matchScore}/100).`;
