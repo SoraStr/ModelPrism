@@ -491,6 +491,7 @@ export interface AnomalyItem {
     | "t0_non_determinism"
     | "low_validity_rate"
     | "reported_model_mismatch"
+    | "awq_deployment_label"
     | "cross_gateway_surface_drift"
     | "probe_interception_pong"
     | "non_canonical_anthropic_id"

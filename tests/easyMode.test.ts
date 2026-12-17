@@ -523,6 +523,23 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(overall.checklist[0].status).toBe("clear");
     expect(overall.accessNotes[0].code).toBe("injected_system_prompt");
 
+    const label = getDictionary("zh-CN").anomalies.awq_deployment_label;
+    const awq = synthesizeModelOutcome({
+      plan,
+      standardResult: makeFakeAuditPayload({
+        verdict: "match",
+        anomalies: [{ code: "awq_deployment_label", severity: "info", title: label.title,
+          detail: label.detail("deepseek/deepseek-v3.2") }],
+      }),
+      locale: "zh-CN",
+    });
+    const labelOnly = evaluateSuspicionChecklist({
+      scenario: "third_party_relay", suspicions: ["unsure"], modelOutcomes: [awq], locale: "zh-CN",
+    });
+    expect(labelOnly.checklist[0].status).toBe("clear");
+    expect(labelOnly.accessNotes[0].code).toBe("awq_deployment_label");
+    expect(labelOnly.accessNotes[0].detail).toContain("不扣分");
+
     // Without a joint report, prefer the standard round regardless of input length.
     const noJointOutcome = synthesizeModelOutcome({
       plan: { ...plan, requestModelId: "claude-fable-5-2", claimedModelId: "anthropic/claude-fable-5.2" },

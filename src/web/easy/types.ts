@@ -108,6 +108,7 @@ export interface NeutralAccessNote {
     | "injected_system_prompt"
     | "input_token_variance"
     | "reported_model_mismatch"
+    | "awq_deployment_label"
     | "cross_gateway_surface_drift"
     | "probe_interception_pong"
     | "non_canonical_anthropic_id"

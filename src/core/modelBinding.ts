@@ -207,6 +207,31 @@ export interface ModelBinding {
   matchedAlias?: string;
 }
 
+/** A manually selected base can omit the deployment's AWQ suffix. Only
+ * accept an exact request echo, never infer a model or rebind a request. */
+export function matchesAwqDeployment(
+  binding: ModelBinding | undefined,
+  referenceId: string | null | undefined,
+  reported: string,
+  models: readonly BindableModel[] = []
+): boolean {
+  if (!binding || binding.source !== "manual" || !referenceId ||
+      binding.claimedModelId !== referenceId) return false;
+  const request = binding.requestModelId.trim().toLowerCase();
+  if (reported.trim().toLowerCase() !== request || !request.endsWith("-awq")) return false;
+  const base = request.slice(0, -4);
+  const canonical = referenceId.toLowerCase();
+  if (!base || (base !== canonical && base !== canonical.split("/").pop())) return false;
+  // An explicit entry or an ambiguous short name takes precedence over suffix handling.
+  const direct = matchReferenceModel(models, request);
+  if (direct && direct.model.id !== referenceId) return false;
+  return !models.some(m => m.id !== referenceId &&
+    [m.id, ...(m.aliases ?? [])].some(name => {
+      const id = name.trim().toLowerCase();
+      return id === base || id.split("/").pop() === base;
+    }));
+}
+
 /** Identity used for GPT references only. Never rewrite the outgoing API model. */
 export function gptReferenceId(id: string): string | null {
   const token = id.trim().toLowerCase().replace(/\s+/g, "-");

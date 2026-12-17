@@ -209,7 +209,11 @@ var EN_US = {
     },
     reported_model_mismatch: {
       title: "Returned model name differs",
-      detail: (claimed, reported) => `Requested "${claimed}", but the API returned: ${reported.join(", ")}.`
+      detail: (claimed, reported) => `The selected reference is "${claimed}". The recorded model names differ (${reported.join(", ")}).`
+    },
+    awq_deployment_label: {
+      title: "AWQ deployment label",
+      detail: (claimed) => `The recorded request and response names match and add an AWQ suffix to "${claimed}". No name penalty applies. The label alone cannot verify the model or quantization.`
     },
     cross_gateway_surface_drift: {
       title: "Slight formatting difference",
@@ -394,7 +398,11 @@ var ZH_CN = {
     },
     reported_model_mismatch: {
       title: "\u63A5\u53E3\u8FD4\u56DE\u7684\u6A21\u578B\u540D\u4E0D\u4E00\u81F4",
-      detail: (claimed, reported) => `\u8BF7\u6C42\u7684\u662F "${claimed}"\uFF0C\u4F46\u63A5\u53E3\u8FD4\u56DE\u7684\u6A21\u578B\u540D\u4E3A\uFF1A${reported.join(", ")}\u3002`
+      detail: (claimed, reported) => `\u53C2\u8003\u578B\u53F7\u4E3A\u300C${claimed}\u300D\uFF0C\u8BB0\u5F55\u7684\u8FD4\u56DE\u578B\u53F7\u4E3A\u300C${reported.join("\u3001")}\u300D\uFF0C\u4E24\u8005\u4E0D\u4E00\u81F4\u3002`
+    },
+    awq_deployment_label: {
+      title: "\u90E8\u7F72\u540D\u79F0\u5E26\u6709 AWQ \u540E\u7F00",
+      detail: (claimed) => `\u8BB0\u5F55\u7684\u8BF7\u6C42\u540D\u4E0E\u8FD4\u56DE\u540D\u4E00\u81F4\uFF0C\u76F8\u6BD4\u53C2\u8003\u578B\u53F7\u300C${claimed}\u300D\u591A\u4E86 AWQ \u540E\u7F00\u3002\u8BE5\u540E\u7F00\u4E0D\u6263\u5206\uFF0C\u5355\u51ED\u540D\u79F0\u65E0\u6CD5\u786E\u8BA4\u6A21\u578B\u8EAB\u4EFD\u6216\u91CF\u5316\u65B9\u5F0F\u3002`
     },
     cross_gateway_surface_drift: {
       title: "\u8F93\u51FA\u683C\u5F0F\u7565\u6709\u5DEE\u5F02",
@@ -986,6 +994,20 @@ function isSameBaseModelPair(a, b) {
   const slugA = canonicalizeModelSlug(baseA);
   const slugB = canonicalizeModelSlug(baseB);
   return Boolean(slugA && slugB && slugA === slugB);
+}
+function matchesAwqDeployment(binding, referenceId, reported, models = []) {
+  if (!binding || binding.source !== "manual" || !referenceId || binding.claimedModelId !== referenceId) return false;
+  const request = binding.requestModelId.trim().toLowerCase();
+  if (reported.trim().toLowerCase() !== request || !request.endsWith("-awq")) return false;
+  const base = request.slice(0, -4);
+  const canonical = referenceId.toLowerCase();
+  if (!base || base !== canonical && base !== canonical.split("/").pop()) return false;
+  const direct = matchReferenceModel(models, request);
+  if (direct && direct.model.id !== referenceId) return false;
+  return !models.some((m) => m.id !== referenceId && [m.id, ...m.aliases ?? []].some((name) => {
+    const id = name.trim().toLowerCase();
+    return id === base || id.split("/").pop() === base;
+  }));
 }
 function gptReferenceId(id) {
   const token = id.trim().toLowerCase().replace(/\s+/g, "-");
@@ -2276,7 +2298,15 @@ function detectQueryAnomalies(samples, options = {}) {
         libraryModels: options.libraryModels
       })
     );
-    if (mismatched.length > 0) {
+    const request = options.modelBinding?.requestModelId.trim().toLowerCase();
+    if (mismatched.length > 0 && request && matchesAwqDeployment(options.modelBinding, options.claimedRefId, mismatched[0], options.libraryModels) && samples.every((s) => s.claimed_model?.trim().toLowerCase() === request && s.reported_model?.trim().toLowerCase() === request)) {
+      anomalies.push({
+        code: "awq_deployment_label",
+        severity: "info",
+        title: dict.anomalies.awq_deployment_label.title,
+        detail: dict.anomalies.awq_deployment_label.detail(options.claimedRefId)
+      });
+    } else if (mismatched.length > 0) {
       anomalies.push({
         code: "reported_model_mismatch",
         severity: "warning",
@@ -5406,6 +5436,7 @@ async function verifyEndpoint(options) {
       queryStats,
       anomalies: detectQueryAnomalies(options.samples, {
         locale,
+        modelBinding: options.modelBinding,
         claimedModel: options.claimedModel,
         claimedRefId: claimedRef?.id ?? null,
         claimedAliases: claimedRef?.aliases,
@@ -5601,6 +5632,7 @@ async function verifyEndpoint(options) {
   const refCellsForAnomaly = claimedCandidate ? modelCellsCache.get(claimedCandidate.modelId) : topCandidate ? modelCellsCache.get(topCandidate.modelId) : void 0;
   const anomalies = detectQueryAnomalies(options.samples, {
     locale,
+    modelBinding: options.modelBinding,
     claimedModel: options.claimedModel,
     claimedRefId: claimedRef?.id ?? null,
     claimedAliases: claimedRef?.aliases,

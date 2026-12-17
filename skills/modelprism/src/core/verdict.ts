@@ -1156,6 +1156,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       queryStats,
       anomalies: detectQueryAnomalies(options.samples, {
         locale,
+        modelBinding: options.modelBinding,
         claimedModel: options.claimedModel,
         claimedRefId: claimedRef?.id ?? null,
         claimedAliases: claimedRef?.aliases,
@@ -1425,6 +1426,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
 
   const anomalies = detectQueryAnomalies(options.samples, {
     locale,
+    modelBinding: options.modelBinding,
     claimedModel: options.claimedModel,
     claimedRefId: claimedRef?.id ?? null,
     claimedAliases: claimedRef?.aliases,

@@ -4,6 +4,7 @@ import {
   autoBindClaimedModel,
   collectProbes,
   compareEndpoints,
+  detectQueryAnomalies,
   crossVerifyThinkingSignature,
   isClaudeFamilyModel,
   isReportedModelConsistent,
@@ -48,6 +49,19 @@ function makeSample(overrides: Partial<ProbeSample> = {}): ProbeSample {
 }
 
 describe("Standalone Core Engine Regression Suite", () => {
+  it("keeps an exact AWQ request echo informational but flags a changed version", () => {
+    const requestModelId = "DeepSeek-V3.2-AWQ";
+    const id = "deepseek/deepseek-v3.2";
+    const check = (returned: string) => detectQueryAnomalies(
+      [makeSample({ claimed_model: requestModelId, reported_model: returned })],
+      { claimedModel: id, claimedRefId: id, libraryModels: [{ id }],
+        modelBinding: { source: "manual", requestModelId, claimedModelId: id } }
+    ).map(a => a.code);
+    expect(check(requestModelId)).toContain("awq_deployment_label");
+    expect(check(requestModelId)).not.toContain("reported_model_mismatch");
+    expect(check("DeepSeek-V3.1-AWQ")).toContain("reported_model_mismatch");
+  });
+
   it("routes GPT Pro requests to one shared baseline without changing the request", async () => {
     const { models } = await loadReferenceLibrary();
     const requestModelId = "gpt-6.1-terra-pro";

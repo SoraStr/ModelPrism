@@ -8,7 +8,7 @@ import type {
   ReferenceCell,
 } from "./types.js";
 import { getDictionary } from "./i18n.js";
-import { type BindableModel, gptReferenceId, isReportedModelConsistent, normalizeModelToken } from "./modelBinding.js";
+import { type BindableModel, type ModelBinding, gptReferenceId, isReportedModelConsistent, matchesAwqDeployment, normalizeModelToken } from "./modelBinding.js";
 
 export const RGB_SCALE = 100.0 / 255.0;
 export const ENERGY_DELTA0 = 15.0;
@@ -998,6 +998,7 @@ export function detectQueryAnomalies(
   options: {
     locale?: Locale;
     claimedModel?: string;
+    modelBinding?: ModelBinding;
     claimedRefId?: string | null;
     claimedAliases?: readonly string[];
     libraryModels?: readonly BindableModel[];
@@ -1491,7 +1492,20 @@ export function detectQueryAnomalies(
           libraryModels: options.libraryModels,
         })
     );
-    if (mismatched.length > 0) {
+    const request = options.modelBinding?.requestModelId.trim().toLowerCase();
+    if (
+      mismatched.length > 0 && request &&
+      matchesAwqDeployment(options.modelBinding, options.claimedRefId, mismatched[0], options.libraryModels) &&
+      samples.every(s => s.claimed_model?.trim().toLowerCase() === request &&
+                         s.reported_model?.trim().toLowerCase() === request)
+    ) {
+      anomalies.push({
+        code: "awq_deployment_label",
+        severity: "info",
+        title: dict.anomalies.awq_deployment_label.title,
+        detail: dict.anomalies.awq_deployment_label.detail(options.claimedRefId!),
+      });
+    } else if (mismatched.length > 0) {
       anomalies.push({
         code: "reported_model_mismatch",
         severity: "warning",

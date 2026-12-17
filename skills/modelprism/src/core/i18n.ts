@@ -177,6 +177,7 @@ export interface I18nDictionary {
     t0_non_determinism: { title: string; detail: (cells: number) => string };
     low_validity_rate: { title: string; detail: (pct: string) => string };
     reported_model_mismatch: { title: string; detail: (claimed: string, reported: string[]) => string };
+    awq_deployment_label: { title: string; detail: (claimed: string) => string };
     cross_gateway_surface_drift: { title: string; detail: (hexJsd: string, energyReg: string) => string };
     probe_interception_pong: { title: string; detail: (count: number, pct: string) => string };
     non_canonical_anthropic_id: {
@@ -451,7 +452,11 @@ const EN_US: I18nDictionary = {
     },
     reported_model_mismatch: {
       title: "Returned model name differs",
-      detail: (claimed, reported) => `Requested "${claimed}", but the API returned: ${reported.join(", ")}.`,
+      detail: (claimed, reported) => `The selected reference is "${claimed}". The recorded model names differ (${reported.join(", ")}).`,
+    },
+    awq_deployment_label: {
+      title: "AWQ deployment label",
+      detail: (claimed) => `The recorded request and response names match and add an AWQ suffix to "${claimed}". No name penalty applies. The label alone cannot verify the model or quantization.`,
     },
     cross_gateway_surface_drift: {
       title: "Slight formatting difference",
@@ -740,7 +745,11 @@ const ZH_CN: I18nDictionary = {
     },
     reported_model_mismatch: {
       title: "接口返回的模型名不一致",
-      detail: (claimed, reported) => `请求的是 "${claimed}"，但接口返回的模型名为：${reported.join(", ")}。`,
+      detail: (claimed, reported) => `参考型号为「${claimed}」，记录的返回型号为「${reported.join("、")}」，两者不一致。`,
+    },
+    awq_deployment_label: {
+      title: "部署名称带有 AWQ 后缀",
+      detail: (claimed) => `记录的请求名与返回名一致，相比参考型号「${claimed}」多了 AWQ 后缀。该后缀不扣分，单凭名称无法确认模型身份或量化方式。`,
     },
     cross_gateway_surface_drift: {
       title: "输出格式略有差异",

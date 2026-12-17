@@ -836,7 +836,8 @@ export function evaluateSuspicionChecklist(params: {
       const swapped = finished.filter((m) => m.status === "mismatch_confirmed");
       const unattr = finished.filter((m) => m.status === "mismatch_unattributed");
       const notableAnoms = allModelAnomalies.filter(
-        (x) => x.anomaly.code !== "cross_gateway_surface_drift" && x.anomaly.code !== "injected_system_prompt"
+        (x) => x.anomaly.code !== "cross_gateway_surface_drift" && x.anomaly.code !== "injected_system_prompt" &&
+          x.anomaly.code !== "awq_deployment_label"
       );
       const status: SuspicionCheckStatus =
         swapped.length > 0
@@ -946,6 +947,7 @@ function buildNeutralAccessNotes(
     "injected_system_prompt",
     "input_token_variance",
     "reported_model_mismatch",
+    "awq_deployment_label",
     "cross_gateway_surface_drift",
   ];
   const notes: NeutralAccessNote[] = [];
@@ -1019,6 +1021,8 @@ function buildNeutralAccessNotes(
         detail: first.detail,
         affectedModels,
       });
+    } else if (code === "awq_deployment_label") {
+      notes.push({ code, title: first.title, detail: first.detail, affectedModels });
     } else if (code === "reported_model_mismatch") {
       notes.push({
         code,
