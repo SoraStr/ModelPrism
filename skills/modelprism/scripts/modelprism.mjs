@@ -4800,6 +4800,62 @@ async function crossVerifyThinkingSignature(sourceTarget, verifierTarget, option
   }
 }
 
+// src/core/standardScore.ts
+var TASKS = /* @__PURE__ */ new Set([
+  "hex_calm",
+  "hex_favorite",
+  "hex_nature",
+  "hex_night",
+  "hex_ocean",
+  "hex_random",
+  "hex_warm",
+  "rgb_favorite",
+  "rgb_random",
+  "rgb_warm"
+]);
+function isStandard60(samples, plannedCalls) {
+  if (plannedCalls !== 60 || samples.length > 60) return false;
+  const trials = /* @__PURE__ */ new Set();
+  const langs = /* @__PURE__ */ new Set();
+  for (const s of samples) {
+    if (!TASKS.has(s.task_id) || s.lang !== "en" && s.lang !== "zh" || (s.temperature ?? 1) !== 1 || ![1, 2, 3].includes(s.rep) || s.camouflage_variant && s.camouflage_variant !== "canonical" || s.format !== (s.task_id.startsWith("hex_") ? "hex" : "rgb_triplet"))
+      return false;
+    const key = s.task_id + "|" + s.lang + "|" + s.rep;
+    if (trials.has(key)) return false;
+    trials.add(key);
+    langs.add(s.lang);
+  }
+  return langs.size === 2;
+}
+function standardScoreEvidence(query, reference) {
+  let excess = 0;
+  let pairedCells = 0;
+  for (const key of Object.keys(query).sort()) {
+    const x = query[key].rgb_arr;
+    const y = reference[key]?.rgb_arr;
+    if (!y || x.length < 2 || y.length < 2) continue;
+    let similarity = 0;
+    for (const a of x) {
+      for (const b of y) {
+        const d2 = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+        similarity += Math.exp(-d2 / (2 * 45 ** 2));
+      }
+    }
+    excess += Math.max(0, 0.8 - similarity / (x.length * y.length));
+    pairedCells++;
+  }
+  const meanExcess = pairedCells ? excess / pairedCells : 0;
+  const colorLimit = Math.max(80, Math.round(100 - 90 * meanExcess));
+  const coverageLimit = pairedCells < 12 ? 79 : pairedCells < 16 ? 84 : 100;
+  return {
+    version: "standard60-v1",
+    pairedCells,
+    meanExcess,
+    ceiling: Math.min(colorLimit, coverageLimit),
+    reason: coverageLimit <= colorLimit && coverageLimit < 100 ? "coverage" : "color"
+  };
+}
+
 // src/core/verdict.ts
 var CHANNEL_PURITY_POOL_CAP = 15;
 function distanceToMatchScore(energyReg, tauMid) {
@@ -4926,6 +4982,19 @@ function composeFinalScoreFromBase(params) {
       });
     }
   }
+  const support = params.standardScore;
+  const supportBinds = !!support && runningScore > support.ceiling && support.ceiling < 100;
+  if (supportBinds) {
+    runningScore = support.ceiling;
+    const sparse = support.reason === "coverage";
+    adjustments.push({
+      code: sparse ? "standard60_coverage" : "standard60_color",
+      category: "confidence",
+      delta: 0,
+      cap: support.ceiling,
+      label: sparse ? zh ? `\u53CC\u8FB9\u6709\u6548\u9898\u7EC4\u4EC5 ${support.pairedCells}/20` : `Only ${support.pairedCells}/20 well-sampled groups` : zh ? "\u591A\u7EC4\u56DE\u7B54\u7684\u989C\u8272\u5DEE\u5F02\u8F83\u5927" : "Wide color differences across answers"
+    });
+  }
   let channelPenaltyRaw = 0;
   let channelPenaltyApplied = 0;
   if (!isSelfAudit) {
@@ -4999,7 +5068,7 @@ function composeFinalScoreFromBase(params) {
     }
     runningScore -= channelPenaltyApplied;
   }
-  let effectiveCap = null;
+  let effectiveCap = supportBinds ? support.ceiling : null;
   if (hardCaps.length > 0) {
     hardCaps.sort((a, b) => a.cap - b.cap);
     const binding = hardCaps[0];
@@ -5031,6 +5100,7 @@ function composeFinalScoreFromBase(params) {
   return {
     scoringMode,
     channelSignalsExcluded: isSelfAudit,
+    ...support ? { standardScore: support } : {},
     baseColorScore,
     primaryColorScore,
     hybridColorScore,
@@ -5056,6 +5126,7 @@ function applySignatureCheckToReport(report, signatureCheck) {
     locale: report.locale,
     verdict: report.verdict,
     baseColorScore: existing.baseColorScore,
+    standardScore: existing.standardScore,
     primaryColorScore: existing.primaryColorScore,
     hybridColorScore: existing.hybridColorScore,
     anomalies: report.anomalies,
@@ -5324,6 +5395,7 @@ function countAlignedCells(cellMetrics, tauEnergy, tauHybrid, tauU) {
   }
   return aligned;
 }
+var DEFAULT_STANDARD_SCORE_POLICY = "legacy";
 async function verifyEndpoint(options) {
   const locale = options.locale ?? "en-US";
   const dict = getDictionary(locale);
@@ -6030,7 +6102,10 @@ async function verifyEndpoint(options) {
       );
     }
     const isQuickBudget = queryCellKeys.length <= 12 && thresh.stageUsed !== "stage2";
+    const scoreRef = claimedCandidate && modelCellsCache.get(claimedCandidate.modelId);
+    const standardScore = (options.standardScorePolicy ?? DEFAULT_STANDARD_SCORE_POLICY) === "standard60-v1" && scoringMode === "endpoint" && verdict === "match" && thresh.stageUsed === "stage1" && effectiveProtocol === "B3v3" && scoreRef && !claimedCandidate?.agentEnrollment && !sameBaseAgentMatch && !anomalies.some((a) => a.code === "probe_interception_pong") && isStandard60(options.samples, plannedCalls) ? standardScoreEvidence(queryCells, scoreRef) : void 0;
     scoreBreakdown = composeFinalScoreFromBase({
+      standardScore,
       scoringMode,
       locale,
       verdict,

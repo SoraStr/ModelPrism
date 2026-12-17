@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import {
+  applySignatureCheckToReport,
+  groupSamplesByCell,
+  parseColorResponse,
+  samplesToReferenceModel,
+  verifyEndpoint,
+  type ProbeSample,
+  type ThinkingSignatureCheckResult,
+} from "../src/core/index.js";
+import { isStandard60, standardScoreEvidence } from "../src/core/standardScore.js";
+import { tasks } from "../scripts/score-lab/selection.js";
+import thresholds from "../public/data/thresholds.json";
+import prompts from "../public/data/prompts.json";
+
+function fixture(colors = [0, 0, 255]) {
+  const samples: ProbeSample[] = [];
+  for (const task_id of tasks)
+    for (const lang of ["en", "zh"]) {
+      for (const [i, v] of colors.entries()) {
+        const format = task_id.startsWith("hex") ? "hex" : "rgb_triplet";
+        const raw_text = format === "hex" ? (v === 0 ? "#000000" : "#FFFFFF") : [v, v, v].join(",");
+        samples.push({
+          task_id,
+          lang,
+          rep: i + 1,
+          trial_key: [task_id, lang, i + 1].join("|"),
+          format,
+          raw_text,
+          parsed: parseColorResponse(raw_text, format),
+        });
+      }
+    }
+  const model = samplesToReferenceModel(samples, { id: "vendor/m", isCustom: false });
+  const library = {
+    models: [model],
+    modelCount: 1,
+    version: "test",
+    protocol: "rgb100",
+    generatedAt: "",
+  };
+  return {
+    library,
+    samples,
+    thresholds,
+    claimedModel: model.id,
+    stage: "stage1" as const,
+    plannedCalls: 60,
+    standardScorePolicy: "standard60-v1" as const,
+  };
+}
+
+describe("standard endpoint score", () => {
+  it("checks the bilingual canonical grid, tolerating missing calls but not duplicates", () => {
+    const { samples } = fixture();
+    expect(Object.keys(prompts.standard.tasks).sort()).toEqual([...tasks]);
+    expect(isStandard60(samples, 60)).toBe(true);
+    expect(isStandard60(samples.slice(2), 60)).toBe(true);
+    expect(isStandard60(samples, 61)).toBe(false);
+    expect(isStandard60([...samples.slice(1), samples[1]], 60)).toBe(false);
+    for (const replacement of [
+      { lang: "ru" },
+      { task_id: "imp_other" },
+      { rep: 4 },
+      { temperature: 0 },
+      { camouflage_variant: "paraphrase:p1" },
+      { format: "rgb_triplet" as const },
+    ]) {
+      expect(isStandard60([{ ...samples[0], ...replacement }, ...samples.slice(1)], 60)).toBe(
+        false,
+      );
+    }
+    expect(
+      isStandard60(
+        samples.filter((s) => s.lang === "en"),
+        60,
+      ),
+    ).toBe(false);
+  });
+
+  it("pairs cells with sufficient samples, weighting each cell equally", () => {
+    const black = groupSamplesByCell(fixture([0, 0, 0]).samples);
+    const white = groupSamplesByCell(fixture([255, 255, 255]).samples);
+    expect(standardScoreEvidence(black, black).ceiling).toBe(100);
+    expect(standardScoreEvidence(black, white).ceiling).toBe(80);
+    for (const [n, limit] of [
+      [0, 79],
+      [11, 79],
+      [12, 84],
+      [15, 84],
+      [16, 100],
+      [20, 100],
+    ]) {
+      const subset = Object.fromEntries(Object.entries(black).slice(0, n));
+      expect(standardScoreEvidence(black, subset)).toMatchObject({
+        pairedCells: n,
+        ceiling: limit,
+      });
+    }
+    const key = Object.keys(white)[0];
+    const one = standardScoreEvidence(black, { ...black, [key]: white[key] });
+    const repeated = { ...white[key], rgb_arr: [...white[key].rgb_arr, ...white[key].rgb_arr] };
+    expect(one.meanExcess).toBeCloseTo((0.8 - Math.exp(-30000 / 4050)) / 20, 12);
+    expect(standardScoreEvidence(black, { ...black, [key]: repeated }).meanExcess).toBeCloseTo(
+      one.meanExcess,
+      12,
+    );
+    const single = { ...white[key], rgb_arr: white[key].rgb_arr.slice(0, 1) };
+    expect(standardScoreEvidence(black, { ...black, [key]: single }).pairedCells).toBe(19);
+  });
+
+  it("leaves the verdict, base and ranking intact and preserves the ceiling after signature checks", async () => {
+    const opts = fixture();
+    const a = await verifyEndpoint({ ...opts, standardScorePolicy: "legacy" });
+    const b = await verifyEndpoint(opts);
+    expect(a.verdict).toBe("match");
+    expect(b.verdict).toBe(a.verdict);
+    expect(b.scoreBreakdown?.baseColorScore).toBe(a.scoreBreakdown?.baseColorScore);
+    expect(b.topCandidates).toEqual(a.topCandidates);
+    expect(b.attributionGate).toEqual(a.attributionGate);
+    expect(a.matchScore).toBeGreaterThan(b.matchScore);
+    expect(b.matchScore).toBe(80);
+    expect(b.headline).toContain("80");
+    expect(b.scoreBreakdown?.effectiveCap).toBe(80);
+    expect(b.scoreBreakdown?.adjustments.filter((a) => a.code === "standard60_color")).toHaveLength(
+      1,
+    );
+    const sig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const checked = applySignatureCheckToReport(b, sig);
+    expect(checked.matchScore).toBe(80);
+    expect(checked).toEqual(applySignatureCheckToReport(checked, sig));
+    expect(checked).toEqual(await verifyEndpoint({ ...opts, signatureCheck: sig }));
+    const conflict = await verifyEndpoint({
+      ...opts,
+      samples: opts.samples.map((s) => ({ ...s, reported_model: "other/id" })),
+    });
+    expect(conflict.matchScore).toBe(70);
+    expect(conflict.scoreBreakdown?.channelPenaltyApplied).toBe(10);
+  });
+
+  it("avoids a near-perfect score from eight overlapping cells", async () => {
+    const opts = fixture([0, 0, 0]);
+    const ref = opts.library.models[0];
+    ref.cells = Object.fromEntries(Object.entries(ref.cells).slice(0, 8));
+    ref.cellCount = 8;
+    const r = await verifyEndpoint({ ...opts, locale: "zh-CN" });
+    expect(r.verdict).toBe("match");
+    expect(r.scoreBreakdown?.standardScore).toMatchObject({ reason: "coverage", pairedCells: 8 });
+    expect(r.matchScore).toBe(79);
+    expect(r.scoreBreakdown?.adjustments.at(-1)?.label).toContain("8/20");
+  });
+
+  it("does not affect blind, self audit, stage two, quick or camouflaged reports", async () => {
+    const opts = fixture();
+    for (const patch of [
+      { claimedModel: "" },
+      { scoringMode: "subagent_self_audit" as const },
+      { stage: "stage2" as const },
+      { samples: opts.samples.filter((s) => s.lang === "en"), plannedCalls: 30 },
+      { samples: opts.samples.map((s) => ({ ...s, camouflage_variant: "multiturn:ts" })) },
+    ]) {
+      const result = await verifyEndpoint({ ...opts, ...patch });
+      expect(result).toEqual(
+        await verifyEndpoint({ ...opts, ...patch, standardScorePolicy: "legacy" }),
+      );
+      expect(result.scoreBreakdown?.standardScore).toBeUndefined();
+    }
+  });
+});

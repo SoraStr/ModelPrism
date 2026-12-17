@@ -136,6 +136,8 @@ export interface ProbeSample {
   explicit_reasoning?: string;
   /** Mandatory per-sample provenance tag for subagent-enrolled baselines (model, agent, subscription). */
   agent_enrollment?: AgentEnrollmentMeta;
+  /** Optional camouflage variant tag (e.g. "canonical", "paraphrase:p1", "code_todo:css", "multiturn:ts"). */
+  camouflage_variant?: string;
   parsed: ParsedColorResponse;
 }
 
@@ -533,7 +535,19 @@ export interface CompositeScoreAdjustment {
   label: string;
 }
 
+export interface StandardScoreEvidence {
+  version: "standard60-v1";
+  /** Out of 20 task-language cells, each with at least two valid colors per side. */
+  pairedCells: number;
+  meanExcess: number;
+  /** Limit on color and confidence combined, before channel deductions. */
+  ceiling: number;
+  reason: "coverage" | "color";
+}
+
 export interface CompositeScoreBreakdown {
+  /** Absent in legacy reports, non-standard schedules and non-match verdicts. */
+  standardScore?: StandardScoreEvidence;
   scoringMode: ScoringMode;
   /** True when API channel/signature/token telemetry signals are excluded (e.g. subagent self-audit). */
   channelSignalsExcluded: boolean;

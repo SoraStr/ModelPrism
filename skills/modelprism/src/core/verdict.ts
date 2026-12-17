@@ -18,6 +18,7 @@ import {
 } from "./i18n.js";
 import { loadReferenceLibrary, loadThresholds, mergeGptTiers, resolveReferenceModel } from "./library.js";
 import { isSameBaseModelPair, type ModelBinding } from "./modelBinding.js";
+import { isStandard60, standardScoreEvidence } from "./standardScore.js";
 import { getPresetScheduleSpec, resolveStage2Preset } from "./prompts.js";
 import {
   computeAggregateDistance,
@@ -53,6 +54,7 @@ import type {
   ReferenceModel,
   ScoringMode,
   Stage2Recommendation,
+  StandardScoreEvidence,
   ThinkingSignatureCheckResult,
   ThresholdsData,
   VerificationReport,
@@ -118,6 +120,7 @@ function composeFinalScoreFromBase(params: {
   permutationPValue: number | null;
   signatureCheck?: ThinkingSignatureCheckResult | null;
   isQuickBudget: boolean;
+  standardScore?: StandardScoreEvidence;
   extraHardCap?: { code: string; cap: number; labelZh: string; labelEn: string } | null;
   extraAdjustments?: readonly CompositeScoreAdjustment[];
 }): CompositeScoreBreakdown {
@@ -235,6 +238,24 @@ function composeFinalScoreFromBase(params: {
     }
   }
 
+  // Limit positive support before applying channel deductions. Re-scoring a
+  // signature must use the same evidence even if the initial limit did not bind.
+  const support = params.standardScore;
+  const supportBinds = !!support && runningScore > support.ceiling && support.ceiling < 100;
+  if (supportBinds) {
+    runningScore = support.ceiling;
+    const sparse = support.reason === "coverage";
+    adjustments.push({
+      code: sparse ? "standard60_coverage" : "standard60_color",
+      category: "confidence",
+      delta: 0,
+      cap: support.ceiling,
+      label: sparse
+        ? zh ? `双边有效题组仅 ${support.pairedCells}/20` : `Only ${support.pairedCells}/20 well-sampled groups`
+        : zh ? "多组回答的颜色差异较大" : "Wide color differences across answers",
+    });
+  }
+
   // 3. Capped channel-purity deduction pool (endpoint mode ONLY; excluded in subagent self-audit)
   let channelPenaltyRaw = 0;
   let channelPenaltyApplied = 0;
@@ -328,7 +349,7 @@ function composeFinalScoreFromBase(params: {
   }
 
   // 4. Apply caps (hard integrity caps + quick-budget soft ceiling)
-  let effectiveCap: number | null = null;
+  let effectiveCap: number | null = supportBinds ? support.ceiling : null;
   if (hardCaps.length > 0) {
     hardCaps.sort((a, b) => a.cap - b.cap);
     const binding = hardCaps[0];
@@ -365,6 +386,7 @@ function composeFinalScoreFromBase(params: {
   return {
     scoringMode,
     channelSignalsExcluded: isSelfAudit,
+    ...(support ? { standardScore: support } : {}),
     baseColorScore,
     primaryColorScore,
     hybridColorScore,
@@ -399,6 +421,7 @@ export function applySignatureCheckToReport(
     locale: report.locale,
     verdict: report.verdict,
     baseColorScore: existing.baseColorScore,
+    standardScore: existing.standardScore,
     primaryColorScore: existing.primaryColorScore,
     hybridColorScore: existing.hybridColorScore,
     anomalies: report.anomalies,
@@ -973,7 +996,12 @@ function countAlignedCells(
   return aligned;
 }
 
+export type StandardScorePolicy = "legacy" | "standard60-v1";
+export const DEFAULT_STANDARD_SCORE_POLICY: StandardScorePolicy = "legacy";
+
 export interface VerifyOptions {
+  /** Select the endpoint main score for the standard 60-call schedule only. */
+  standardScorePolicy?: StandardScorePolicy;
   claimedModel: string;
   /** Optional binding between the request model ID sent to the endpoint and the claimed baseline. */
   modelBinding?: ModelBinding;
@@ -1978,7 +2006,18 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     }
 
     const isQuickBudget = queryCellKeys.length <= 12 && thresh.stageUsed !== "stage2";
+    const scoreRef = claimedCandidate && modelCellsCache.get(claimedCandidate.modelId);
+    const standardScore =
+      (options.standardScorePolicy ?? DEFAULT_STANDARD_SCORE_POLICY) === "standard60-v1" &&
+      scoringMode === "endpoint" && verdict === "match" &&
+      thresh.stageUsed === "stage1" && effectiveProtocol === "B3v3" &&
+      scoreRef && !claimedCandidate?.agentEnrollment && !sameBaseAgentMatch &&
+      !anomalies.some(a => a.code === "probe_interception_pong") &&
+      isStandard60(options.samples, plannedCalls)
+        ? standardScoreEvidence(queryCells, scoreRef)
+        : undefined;
     scoreBreakdown = composeFinalScoreFromBase({
+      standardScore,
       scoringMode,
       locale,
       verdict,
