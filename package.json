@@ -19,6 +19,7 @@
     "score:round4": "vite-node --config vitest.config.ts scripts/score-lab/round4.ts",
     "score:round6": "vite-node --config vitest.config.ts scripts/score-lab/round6/run.ts",
     "score:round7": "vite-node --config vitest.config.ts scripts/score-lab/round7/run.ts",
+    "score:round10": "vite-node --config vitest.config.ts scripts/score-lab/round10/run.ts",
     "score:round9": "vite-node --config vitest.config.ts scripts/score-lab/round9/run.ts",
     "score:round8": "vite-node --config vitest.config.ts scripts/score-lab/round8/run.ts",
     "score:round5": "vite-node --config vitest.config.ts scripts/score-lab/round5/run.ts",

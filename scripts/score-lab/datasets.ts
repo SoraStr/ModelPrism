@@ -110,7 +110,7 @@ export function loadCorpora(root: string, hashes: Record<string, string>) {
     "Test ID in development set",
   );
   const s6Routes: Corpus = new Map(complete.map((id) => [id, rawS6.get(id)!]));
-  return { s3, s5, s6, s6Routes, dev, test };
+  return { s3, s5, s6, s6Routes, rawS6, dev, test };
 }
 
 // Split on repetition before building any pair. Never move an answer to fill a missing slot.

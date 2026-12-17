@@ -1,0 +1,9 @@
+study,fold,route,claim,current,bounded,plusTwo,plusOne,downOnly
+"builtin","123","google/gemini-3.1-flash-lite-preview","google/gemini-3.1-flash-lite",88,91,90,89,88
+"builtin","456","google/gemma-3-27b-it","aisingapore/gemma-sea-lion-v4-27b-it",96,96,96,96,96
+"builtin","456","mistralai/devstral-2512","mistralai/mistral-medium-3-5",91,88,88,88,88
+"builtin","123","mistralai/mistral-medium-3-5","mistralai/devstral-2512",95,92,92,92,92
+"builtin","123","mistralai/mistral-saba","mistralai/mistral-small-2603",90,84,84,84,84
+"builtin","123","qwen/qwen3.7-flash","qwen/qwen3.6-flash",93,89,89,89,89
+"builtin","123","qwen/qwen3.7-plus","qwen/qwen3.6-plus",88,91,90,89,88
+"builtin","456","qwen/qwen3.8-2.4t-a95b","qwen/qwen3.8-max",95,94,94,94,94

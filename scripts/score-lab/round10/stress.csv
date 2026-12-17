@@ -1,0 +1,11 @@
+study,method,windows,unscored,same,same90,gained90,lost90,comparisons,open90,newOpen90,removedOpen90
+"partial","current",40,2,0,0,0,0,2660,0,0,0
+"partial","bounded",40,2,0,0,0,0,2660,0,0,0
+"partial","plusTwo",40,2,0,0,0,0,2660,0,0,0
+"partial","plusOne",40,2,0,0,0,0,2660,0,0,0
+"partial","downOnly",40,2,0,0,0,0,2660,0,0,0
+"builtin","current",142,0,140,139,0,0,30388,6,0,0
+"builtin","bounded",142,0,140,139,0,0,30388,5,2,3
+"builtin","plusTwo",142,0,140,139,0,0,30388,5,2,3
+"builtin","plusOne",142,0,140,139,0,0,30388,3,0,3
+"builtin","downOnly",142,0,140,139,0,0,30388,3,0,3
