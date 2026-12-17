@@ -22,6 +22,8 @@
 
 第十二轮的[固定公式与额外切分](round12.md)用 `npm run score:round12` 复算。
 
+第十三轮的[多尺度颜色证据](round13.md)用 `npm run score:round13` 复算，需要第十二轮的本地结果。
+
 ## GPT 档位合并后的回放
 
 第八轮后，版本和代号相同的 GPT Base 与 Pro 共用一个身份。[第八轮复算](round8-gpt.md)记录了新结果。原有各轮的表格与 CSV 保留当时的定义，可在提交 `79253aa` 上复现。
