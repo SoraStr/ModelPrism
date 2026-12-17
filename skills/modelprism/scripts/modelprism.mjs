@@ -5473,7 +5473,7 @@ function countAlignedCells(cellMetrics, tauEnergy, tauHybrid, tauU) {
   }
   return aligned;
 }
-var DEFAULT_STANDARD_SCORE_POLICY = "legacy";
+var DEFAULT_STANDARD_SCORE_POLICY = "standard60-v3";
 async function verifyEndpoint(options) {
   const locale = options.locale ?? "en-US";
   const dict = getDictionary(locale);

@@ -1025,7 +1025,7 @@ function countAlignedCells(
 }
 
 export type StandardScorePolicy = "legacy" | StandardScoreEvidence["version"];
-export const DEFAULT_STANDARD_SCORE_POLICY: StandardScorePolicy = "legacy";
+export const DEFAULT_STANDARD_SCORE_POLICY: StandardScorePolicy = "standard60-v3";
 
 export interface VerifyOptions {
   /** Select the endpoint main score for the standard 60-call schedule only. */
