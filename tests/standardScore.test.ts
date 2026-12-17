@@ -8,7 +8,13 @@ import {
   type ProbeSample,
   type ThinkingSignatureCheckResult,
 } from "../src/core/index.js";
-import { isStandard60, standardScoreEvidence } from "../src/core/standardScore.js";
+import { diagnostics } from "../scripts/score-lab/round13/candidate.js";
+import { boundedSupport } from "../scripts/score-lab/round14/candidate.js";
+import {
+  isStandard60,
+  standardScoreDeduction,
+  standardScoreEvidence,
+} from "../src/core/standardScore.js";
 import { tasks } from "../scripts/score-lab/selection.js";
 import thresholds from "../public/data/thresholds.json";
 import prompts from "../public/data/prompts.json";
@@ -150,8 +156,64 @@ describe("standard endpoint score", () => {
     expect(r.scoreBreakdown?.adjustments.at(-1)?.label).toContain("8/20");
   });
 
+  it("reproduces the frozen rule and caps the loss at four for a dense reference", () => {
+    const panels = [
+      [0, 0, 255],
+      [255, 0, 255],
+      [255, 255, 255],
+      [0, 0, 0, 255, 255, 255],
+    ].map((colors) => groupSamplesByCell(fixture(colors).samples));
+    let cases = 0;
+    for (const q of panels)
+      for (const ref of panels)
+        for (const n of [8, 12, 15, 16, 20]) {
+          const r = Object.fromEntries(Object.entries(ref).slice(0, n));
+          const e = standardScoreEvidence(q, r, "standard60-v3");
+          const d = diagnostics(q, r);
+          for (const channel of [0, 5, 10, 15])
+            for (let before = 75 - channel; before <= 100 - channel; before++) {
+              const capped = Math.min(before, e.ceiling - channel);
+              const after = capped - standardScoreDeduction(capped, channel, e);
+              if (
+                after !== boundedSupport(before, channel, d) ||
+                after > before ||
+                (n >= 16 && before - after > 4)
+              )
+                throw Error("score invariant");
+              cases++;
+            }
+        }
+    expect(cases).toBe(8320);
+  });
+  it("keeps v3 deductions bounded, visible and stable when a signature is rechecked", async () => {
+    const opts = { ...fixture(), standardScorePolicy: "standard60-v3" as const };
+    const legacy = await verifyEndpoint({ ...opts, standardScorePolicy: "legacy" });
+    const next = await verifyEndpoint(opts);
+    const loss = legacy.matchScore - next.matchScore;
+    expect(loss).toBeGreaterThan(0);
+    expect(loss).toBeLessThanOrEqual(4);
+    expect(next.scoreBreakdown?.standardScore?.version).toBe("standard60-v3");
+    expect(next.scoreBreakdown?.adjustments).toContainEqual(
+      expect.objectContaining({ code: "standard60_agreement", delta: -loss }),
+    );
+    expect(next.headline).toContain(String(next.matchScore));
+    expect(next.attributionGate).toEqual(legacy.attributionGate);
+    const conflict = await verifyEndpoint({
+      ...opts,
+      samples: opts.samples.map((s) => ({ ...s, reported_model: "other/id" })),
+    });
+    expect(conflict.scoreBreakdown?.channelPenaltyApplied).toBe(10);
+    const sig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const checked = applySignatureCheckToReport(next, sig);
+    expect(checked).toEqual(await verifyEndpoint({ ...opts, signatureCheck: sig }));
+    expect(checked).toEqual(applySignatureCheckToReport(checked, sig));
+    expect(
+      checked.scoreBreakdown?.adjustments.filter((a) => a.code === "standard60_agreement"),
+    ).toHaveLength(1);
+  });
+
   it("does not affect blind, self audit, stage two, quick or camouflaged reports", async () => {
-    const opts = fixture();
+    const opts = { ...fixture(), standardScorePolicy: "standard60-v3" as const };
     for (const patch of [
       { claimedModel: "" },
       { scoringMode: "subagent_self_audit" as const },

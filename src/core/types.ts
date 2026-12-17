@@ -545,15 +545,17 @@ export interface CompositeScoreAdjustment {
   label: string;
 }
 
-export interface StandardScoreEvidence {
-  version: "standard60-v1";
+export type StandardScoreEvidence = {
   /** Out of 20 task-language cells, each with at least two valid colors per side. */
   pairedCells: number;
   meanExcess: number;
   /** Limit on color and confidence combined, before channel deductions. */
   ceiling: number;
-  reason: "coverage" | "color";
-}
+  reason: "coverage" | "color" | "exact";
+} & (
+  | { version: "standard60-v1" }
+  | { version: "standard60-v3"; target: number }
+);
 
 export interface CompositeScoreBreakdown {
   /** Absent in legacy reports, non-standard schedules and non-match verdicts. */

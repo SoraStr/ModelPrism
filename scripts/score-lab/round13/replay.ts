@@ -35,7 +35,12 @@ function cells(ref: ReferenceModel, cot = false): Cells {
   );
 }
 export type RecordSet = { rows: Window[]; info: Map<Result, Diagnostic> };
-export function load(directory = scoreLabOut, extra = true): RecordSet {
+export function load(
+  directory = scoreLabOut,
+  extra = true,
+  includeHoldout = false,
+  verify?: (q: Cells, r: Cells, result: Result, d: Diagnostic) => void,
+): RecordSet {
   const root = process.env.HUEPRINT_ROOT || join(homedir(), "pi/HuePrint");
   const bytes = readFileSync("public/data/reference-library.json");
   const library: ReferenceLibraryData = JSON.parse(bytes.toString());
@@ -50,16 +55,28 @@ export function load(directory = scoreLabOut, extra = true): RecordSet {
     JSON.parse(readFileSync(join(directory, name + ".json"), "utf8"));
   const original = source("round12/results");
   const rows = original.rows;
-  if (extra) {
-    for (const [name, corpus, end] of [
-      ["challenge", s6Routes, 70],
-      ["rebuild", all, 40],
-    ] as const) {
-      const s = source("round13/" + name);
-      assert.deepEqual(hashes, s.hashes);
-      rows.push(...s.rows);
-      groups.push([...resample(corpus, 30, end)].map((f) => ({ ...f, study: name })));
+  function append(path: string, name: string, corpus: typeof s6Routes, start: number, end: number) {
+    const s = source(path);
+    assert.deepEqual(hashes, s.hashes);
+    assert.equal(s.rows.length, corpus.size * 2 * (end - start));
+    for (const r of s.rows) {
+      assert.equal(r.study, path.split("/").pop());
+      rows.push({ ...r, study: name });
     }
+    groups.push(
+      (function* () {
+        for (const f of resample(corpus, start, end)) yield { ...f, study: name };
+      })(),
+    );
+  }
+  if (extra) {
+    append("round13/challenge", "challenge", s6Routes, 30, 70);
+    append("round13/rebuild", "rebuild", all, 30, 40);
+  }
+  if (includeHoldout) {
+    append("round14/holdA", "holdout", s6Routes, 70, 120);
+    append("round14/holdB", "holdout", s6Routes, 120, 170);
+    append("round14/gallery", "gallery", all, 40, 60);
   }
   const { routes } = development(root, hashes, s6Routes);
   groups.push(
@@ -88,6 +105,7 @@ export function load(directory = scoreLabOut, extra = true): RecordSet {
       const prepared = new Map<string, Cells>();
       const selected = rows.filter((r) => r.study === f.study && r.fold === f.fold);
       assert.equal(selected.length, f.queries.size);
+      assert.equal(new Set(selected.map((r) => r.route)).size, f.queries.size);
       for (const row of selected) {
         assert(pending.delete(row));
         const q = groupSamplesByCell(asWindow(f.queries.get(row.route)!));
@@ -109,6 +127,7 @@ export function load(directory = scoreLabOut, extra = true): RecordSet {
           assert(agrees(r));
           const obs = diagnostics(q, r);
           assert.equal(obs.paired, result.paired);
+          verify?.(q, r, result, obs);
           info.set(result, obs);
         };
         const claim =

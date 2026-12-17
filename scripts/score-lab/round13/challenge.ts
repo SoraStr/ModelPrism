@@ -6,7 +6,8 @@ import type { ReferenceLibraryData, ThresholdsData } from "../../../src/core/ind
 import { loadCorpora, scoreLabOut, sha } from "../datasets.js";
 import { catalog, evaluate, resample, type Window } from "../round12/collect.js";
 
-const dir = join(scoreLabOut, "round13");
+const next = process.env.SCORE_LAB_ROUND === "14";
+const dir = join(scoreLabOut, next ? "round14" : "round13");
 mkdirSync(dir, { recursive: true });
 const bytes = readFileSync("public/data/reference-library.json");
 const library: ReferenceLibraryData = JSON.parse(bytes.toString());
@@ -18,16 +19,24 @@ const { s6Routes } = loadCorpora(
   hashes,
 );
 const group = process.env.SCORE_LAB_GROUP;
-assert(!group || ["challenge", "rebuild"].includes(group));
-for (const [study, data, end] of [
-  ["challenge", s6Routes, 70],
-  ["rebuild", catalog(library), 40],
-] as const) {
+const items = catalog(library);
+const schedules = next
+  ? ([
+      ["holdA", s6Routes, 70, 120],
+      ["holdB", s6Routes, 120, 170],
+      ["gallery", items, 40, 60],
+    ] as const)
+  : ([
+      ["challenge", s6Routes, 30, 70],
+      ["rebuild", items, 30, 40],
+    ] as const);
+assert(!group || schedules.some(([name]) => name === group));
+for (const [study, data, start, end] of schedules) {
   if (group && group !== study) continue;
   const rows: Window[] = [];
-  for (const f of resample(data, 30, end)) {
+  for (const f of resample(data, start, end)) {
     const batch = await evaluate({ ...f, study }, thresholds, new Set(data.keys()));
-    assert.equal(batch.length, study === "challenge" ? 71 : 123);
+    assert.equal(batch.length, data === s6Routes ? 71 : 123);
     rows.push(...batch);
     console.log(study, f.fold, rows.length);
   }

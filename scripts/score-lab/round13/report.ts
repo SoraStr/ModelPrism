@@ -8,6 +8,7 @@ export function summarize(
   dir: string,
   dataset: RecordSet,
   policies: Record<string, (d: Diagnostic) => number> = { v2: candidate },
+  scores: Record<string, (r: Result) => number> = {},
 ) {
   const { rows, info } = dataset;
   const measures = [],
@@ -21,6 +22,7 @@ export function summarize(
   };
   for (const [name, fn] of Object.entries(policies))
     methods[name] = (r) => limited(r, info.get(r), fn);
+  Object.assign(methods, scores);
   const groups = [...new Set(rows.map((r) => r.study)), "other"].sort();
   const last = Object.values(methods).at(-1)!;
   for (const study of groups) {
@@ -28,9 +30,16 @@ export function summarize(
       study === "other" ? r.study === "catalog" && r.fresh : r.study === study,
     );
     if (!subset.length) continue;
-    const eligible = ["S6a", "stagger", "reserve", "challenge", "catalog", "rebuild"].includes(
-      study,
-    );
+    const eligible = [
+      "S6a",
+      "stagger",
+      "reserve",
+      "challenge",
+      "catalog",
+      "rebuild",
+      "holdout",
+      "gallery",
+    ].includes(study);
     const byRoute = new Map<string, Window[]>();
     for (const row of subset) {
       const g = byRoute.get(row.route) ?? [];
@@ -41,7 +50,9 @@ export function summarize(
       const stats = measure(subset, score);
       measures.push({ study, method, ...stats });
       if (eligible) {
-        for (const target of study === "catalog" || study === "rebuild" ? [24, 38] : [14, 22])
+        for (const target of study === "catalog" || study === "rebuild" || study === "gallery"
+          ? [24, 38]
+          : [14, 22])
           cuts.push({ study, method, ...coverage(subset, score, target) });
         for (let cut = 80; cut <= 100; cut++) {
           const same = subset.filter((r) => score(r.same!) >= cut).length;
@@ -98,7 +109,11 @@ export function summarize(
   csv(dir, "thresholds", bins);
   console.table(
     measures
-      .filter((r) => ["S6a", "stagger", "reserve", "challenge", "rebuild"].includes(r.study))
+      .filter((r) =>
+        ["S6a", "stagger", "reserve", "challenge", "rebuild", "holdout", "gallery"].includes(
+          r.study,
+        ),
+      )
       .map((r) => ({
         study: r.study,
         method: r.method,

@@ -41,36 +41,97 @@ export function isStandard60(samples: readonly ProbeSample[], plannedCalls: numb
 
 type Cells = Record<string, CellSummary>;
 
-/**
- * Bound high scores using the agreement of independent draws from each side.
- * Compare all color pairs within one task/language first, then weight cells
- * equally. A denser pooled reference does not get more votes.
- */
-export function standardScoreEvidence(query: Cells, reference: Cells): StandardScoreEvidence {
-  let excess = 0;
-  let pairedCells = 0;
+type Colors = CellSummary["rgb_arr"];
+
+/** All pairs contribute to the kernels. Only exact recurrence excludes the
+ * diagonal within a group. Two equal RGB values from different draws count. */
+function similarity(a: Colors, b: Colors, within = false) {
+  let fine = 0,
+    wide = 0,
+    hits = 0;
+  const pairs = a.length * b.length;
+  for (const x of a)
+    for (const y of b) {
+      const squared = (x[0] - y[0]) ** 2 + (x[1] - y[1]) ** 2 + (x[2] - y[2]) ** 2;
+      fine += Math.exp(-squared / (2 * 3 ** 2));
+      if (!within) wide += Math.exp(-squared / (2 * 45 ** 2));
+      if (!squared) hits++;
+    }
+  const diagonal = within ? a.length : 0;
+  return { fine: fine / pairs, wide: wide / pairs, exact: (hits - diagonal) / (pairs - diagonal) };
+}
+
+/** Weight task-language cells equally, regardless of reference depth.
+ * v1 is retained solely for reproducing the earlier offline control. */
+export function standardScoreEvidence(
+  query: Cells,
+  reference: Cells,
+  version: StandardScoreEvidence["version"] = "standard60-v1",
+): StandardScoreEvidence {
+  let excess = 0,
+    pairedCells = 0;
+  let hexCells = 0,
+    hexTail = 0,
+    distance = 0,
+    gaps = 0,
+    exact = 0;
   for (const key of Object.keys(query).sort()) {
     const x = query[key].rgb_arr;
     const y = reference[key]?.rgb_arr;
     if (!y || x.length < 2 || y.length < 2) continue;
-    let similarity = 0;
-    for (const a of x) {
-      for (const b of y) {
-        const d2 = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
-        similarity += Math.exp(-d2 / (2 * 45 ** 2));
-      }
-    }
-    excess += Math.max(0, 0.8 - similarity / (x.length * y.length));
+    const cross = similarity(x, y);
+    const tail = Math.max(0, 0.8 - cross.wide);
+    excess += tail;
     pairedCells++;
+    if (version === "standard60-v1") continue;
+    const xx = similarity(x, x, true),
+      yy = similarity(y, y, true);
+    distance += Math.max(0, (xx.fine + yy.fine) / 2 - cross.fine);
+    gaps += 1 - cross.fine;
+    exact += (xx.exact + yy.exact) / 2 - cross.exact;
+    if (key.startsWith("hex_")) {
+      hexTail += tail;
+      hexCells++;
+    }
   }
-  const meanExcess = pairedCells ? excess / pairedCells : 0;
-  const colorLimit = Math.max(80, Math.round(100 - 90 * meanExcess));
+  const count = Math.max(1, pairedCells);
+  const meanExcess = excess / count;
   const coverageLimit = pairedCells < 12 ? 79 : pairedCells < 16 ? 84 : 100;
+  if (version === "standard60-v1") {
+    const colorLimit = Math.max(80, Math.round(100 - 90 * meanExcess));
+    return {
+      version,
+      pairedCells,
+      meanExcess,
+      ceiling: Math.min(colorLimit, coverageLimit),
+      reason: coverageLimit <= colorLimit && coverageLimit < 100 ? "coverage" : "color",
+    };
+  }
+
+  // HEX and RGB triplets have different broad color variability. Use both
+  // formats for the fine-scale distance and the exact recurrence contrast.
+  const shape = hexTail / Math.max(1, hexCells) + 0.8 * (distance / count) + 0.2 * (gaps / count);
+  const shapeTarget = 110 - 60 * shape;
+  const exactTarget = 100 - 200 * (exact / count);
   return {
-    version: "standard60-v1",
+    version,
     pairedCells,
     meanExcess,
-    ceiling: Math.min(colorLimit, coverageLimit),
-    reason: coverageLimit <= colorLimit && coverageLimit < 100 ? "coverage" : "color",
+    ceiling: coverageLimit,
+    target: Math.max(80, Math.min(100, shapeTarget, exactTarget)),
+    reason: coverageLimit < 100 ? "coverage" : exactTarget < shapeTarget ? "exact" : "color",
   };
+}
+
+/** A soft adjustment only. The sparse-reference ceiling is applied separately.
+ * Use the visible score with channel charges added back so these deductions
+ * cannot cancel one another. A signed or noisy sample never earns new points. */
+export function standardScoreDeduction(
+  visible: number,
+  channel: number,
+  evidence: StandardScoreEvidence,
+) {
+  if (evidence.version !== "standard60-v3" || evidence.pairedCells < 16 || evidence.target >= 100)
+    return 0;
+  return Math.min(4, Math.max(0, Math.round(0.8 * (visible + channel - evidence.target))));
 }

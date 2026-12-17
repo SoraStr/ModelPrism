@@ -18,7 +18,7 @@ import {
 } from "./i18n.js";
 import { loadReferenceLibrary, loadThresholds, mergeGptTiers, resolveReferenceModel } from "./library.js";
 import { isSameBaseModelPair, type ModelBinding } from "./modelBinding.js";
-import { isStandard60, standardScoreEvidence } from "./standardScore.js";
+import { isStandard60, standardScoreDeduction, standardScoreEvidence } from "./standardScore.js";
 import { getPresetScheduleSpec, resolveStage2Preset } from "./prompts.js";
 import {
   computeAggregateDistance,
@@ -251,7 +251,7 @@ function composeFinalScoreFromBase(params: {
       delta: 0,
       cap: support.ceiling,
       label: sparse
-        ? zh ? `双边有效题组仅 ${support.pairedCells}/20` : `Only ${support.pairedCells}/20 well-sampled groups`
+        ? zh ? `双方可比较题组仅 ${support.pairedCells}/20` : `Only ${support.pairedCells}/20 well-sampled groups`
         : zh ? "多组回答的颜色差异较大" : "Wide color differences across answers",
     });
   }
@@ -382,7 +382,19 @@ function composeFinalScoreFromBase(params: {
     });
   }
 
-  const finalScore = Math.max(0, Math.min(100, Math.round(runningScore)));
+  const visible = Math.max(0, Math.min(100, Math.round(runningScore)));
+  const deduction = support ? standardScoreDeduction(visible, channelPenaltyApplied, support) : 0;
+  if (deduction > 0) {
+    adjustments.push({
+      code: "standard60_agreement",
+      category: "confidence",
+      delta: -deduction,
+      label: support?.reason === "exact"
+        ? zh ? "重复出现的颜色与参考有差异" : "Recurring colors differ from the reference"
+        : zh ? "颜色分布与参考有差异" : "Color distribution differs from the reference",
+    });
+  }
+  const finalScore = visible - deduction;
   return {
     scoringMode,
     channelSignalsExcluded: isSelfAudit,
@@ -996,7 +1008,7 @@ function countAlignedCells(
   return aligned;
 }
 
-export type StandardScorePolicy = "legacy" | "standard60-v1";
+export type StandardScorePolicy = "legacy" | StandardScoreEvidence["version"];
 export const DEFAULT_STANDARD_SCORE_POLICY: StandardScorePolicy = "legacy";
 
 export interface VerifyOptions {
@@ -2007,14 +2019,15 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
 
     const isQuickBudget = queryCellKeys.length <= 12 && thresh.stageUsed !== "stage2";
     const scoreRef = claimedCandidate && modelCellsCache.get(claimedCandidate.modelId);
+    const policy = options.standardScorePolicy ?? DEFAULT_STANDARD_SCORE_POLICY;
     const standardScore =
-      (options.standardScorePolicy ?? DEFAULT_STANDARD_SCORE_POLICY) === "standard60-v1" &&
+      policy !== "legacy" &&
       scoringMode === "endpoint" && verdict === "match" &&
       thresh.stageUsed === "stage1" && effectiveProtocol === "B3v3" &&
       scoreRef && !claimedCandidate?.agentEnrollment && !sameBaseAgentMatch &&
       !anomalies.some(a => a.code === "probe_interception_pong") &&
       isStandard60(options.samples, plannedCalls)
-        ? standardScoreEvidence(queryCells, scoreRef)
+        ? standardScoreEvidence(queryCells, scoreRef, policy)
         : undefined;
     scoreBreakdown = composeFinalScoreFromBase({
       standardScore,
