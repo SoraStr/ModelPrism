@@ -903,11 +903,25 @@ export function evaluateSuspicionChecklist(params: {
     ? "所选模型均未收录于模型库，无法比对底层模型，仅可查看接口附加现象。"
     : "None of the checked models is in the library, so only endpoint signals are available.";
 
+  const limitedModels = weightEvidence
+    .filter(m => m.scoreBreakdown?.standardScore?.reason === "coverage")
+    .map(m => m.requestModelId);
   const gatedChecklist = running
     ? checklist
     : checklist.map((item) => {
         const needsWeight = item.id === "cheap_swap" || item.id === "unsure";
         const evidence = needsWeight ? weightEvidence : finished;
+        if (needsWeight && item.status === "clear" && limitedModels.length > 0) {
+          return {
+            ...item,
+            status: "inconclusive" as const,
+            summary: zh
+              ? `${limitedModels.join("、")} 的可比题组有限，现有分数不足以排除相近型号替换。`
+              : `Limited coverage for ${limitedModels.join(", ")}. The scores cannot rule out similar models.`,
+            affectedModels: limitedModels,
+            note: undefined,
+          };
+        }
         if (evidence.length > 0) return item;
         return {
           ...item,

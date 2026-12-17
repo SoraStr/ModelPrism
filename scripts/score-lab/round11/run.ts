@@ -1,9 +1,9 @@
+import { verifyLegacy } from "../legacy.js";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import {
-  verifyEndpoint,
   type ReferenceLibraryData,
   type ThresholdsData,
 } from "../../../src/core/index.js";
@@ -68,7 +68,7 @@ for (const folds of [
       );
       rows.push({ ...e, study, fold, expected: repeatability(v) });
       if (e.open || e.full.score >= 60) continue;
-      const r = await verifyEndpoint({
+      const r = await verifyLegacy({
         library,
         thresholds,
         samples: queries.get(e.route)!,
@@ -138,8 +138,8 @@ async function replay(path: string) {
       };
       // The old mismatch screen used the claimed name alone, without the
       // request binding. Only known, non-blind records are compared here.
-      const before = await verifyEndpoint(opts);
-      const after = await verifyEndpoint({ ...opts, modelBinding: binding });
+      const before = await verifyLegacy(opts);
+      const after = await verifyLegacy({ ...opts, modelBinding: binding });
       assert.equal(before.verdict, after.verdict);
       assert.equal(before.scoreBreakdown?.baseColorScore, after.scoreBreakdown?.baseColorScore);
       const notice = after.anomalies.some((x) => x.code === "awq_deployment_label");

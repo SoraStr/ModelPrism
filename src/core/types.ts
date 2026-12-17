@@ -554,7 +554,7 @@ export type StandardScoreEvidence = {
   reason: "coverage" | "color" | "exact";
 } & (
   | { version: "standard60-v1" }
-  | { version: "standard60-v3"; target: number }
+  | { version: "standard60-v3" | "standard60-v4"; target: number }
 );
 
 export interface CompositeScoreBreakdown {

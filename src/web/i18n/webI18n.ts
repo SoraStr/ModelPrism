@@ -128,6 +128,7 @@ export interface WebStrings {
     matchScoreLabel: string;
     screeningLabel: string;
     screeningMatch: string;
+    limitedCoverage: string;
     scoreBaseLabel: string;
     similarityScoreLabel: string;
     stage2Btn: (extraCalls: number) => string;
@@ -596,6 +597,7 @@ const ZH_CN: WebStrings = {
     matchScoreLabel: "综合匹配度",
     screeningLabel: "初筛",
     screeningMatch: "初筛一致",
+    limitedCoverage: "可比题组有限",
     scoreBaseLabel: "色彩基底",
     similarityScoreLabel: "综合相似度",
     stage2Btn: (extraCalls) => `加测复核 (+${extraCalls} 题)`,
@@ -1119,6 +1121,7 @@ const EN_US: WebStrings = {
     matchScoreLabel: "Composite Match",
     screeningLabel: "Screening",
     screeningMatch: "Screening match",
+    limitedCoverage: "Limited coverage",
     scoreBaseLabel: "Color Base",
     similarityScoreLabel: "Similarity",
     stage2Btn: (extraCalls) => `Re-check (+${extraCalls})`,

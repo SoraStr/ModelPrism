@@ -385,6 +385,15 @@ function composeFinalScoreFromBase(params: {
   const visible = Math.max(0, Math.min(100, Math.round(runningScore)));
   const deduction = support ? standardScoreDeduction(visible, channelPenaltyApplied, support) : 0;
   if (deduction > 0) {
+    if (runningScore > 100) {
+      adjustments.push({
+        code: "standard60_maximum",
+        category: "confidence",
+        delta: 0,
+        cap: 100,
+        label: zh ? "调整前满分" : "Maximum before adjustment",
+      });
+    }
     adjustments.push({
       code: "standard60_agreement",
       category: "confidence",
@@ -409,6 +418,21 @@ function composeFinalScoreFromBase(params: {
     effectiveCap,
     finalScore,
   };
+}
+
+function matchHeadline(
+  dict: ReturnType<typeof getDictionary>,
+  claimed: string,
+  breakdown: CompositeScoreBreakdown,
+  hasSurfaceDrift: boolean,
+) {
+  const { standardScore, finalScore } = breakdown;
+  if (standardScore?.reason === "coverage") {
+    return dict.verdictHeadlines.limitedCoverage(claimed, finalScore, standardScore.pairedCells);
+  }
+  return hasSurfaceDrift
+    ? dict.verdictHeadlines.matchWithSurfaceDrift(claimed, finalScore)
+    : dict.verdictHeadlines.match(claimed, finalScore);
 }
 
 /**
@@ -461,15 +485,7 @@ export function applySignatureCheckToReport(
       report.claimedModelResolved.modelId,
       report.claimedModelResolved.agentEnrollment
     );
-    headline = hasSurfaceDrift
-      ? dict.verdictHeadlines.matchWithSurfaceDrift(
-          claimedDisplay,
-          nextBreakdown.finalScore
-        )
-      : dict.verdictHeadlines.match(
-          claimedDisplay,
-          nextBreakdown.finalScore
-        );
+    headline = matchHeadline(dict, claimedDisplay, nextBreakdown, hasSurfaceDrift);
   }
 
   return {
@@ -2049,9 +2065,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       const matchedCandidate =
         sameBaseAgentMatch !== null && topCandidate ? topCandidate : claimedCandidate;
       const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
-      headline = hasSurfaceDrift
-        ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedDisplay, matchScore)
-        : dict.verdictHeadlines.match(claimedDisplay, matchScore);
+      headline = matchHeadline(dict, claimedDisplay, scoreBreakdown, hasSurfaceDrift);
     }
   }
 

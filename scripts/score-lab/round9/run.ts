@@ -1,9 +1,10 @@
+import { verifyLegacy } from "../legacy.js";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  verifyEndpoint, type ReferenceLibraryData, type ThresholdsData, type VerifyOptions,
+  type ReferenceLibraryData, type ThresholdsData, type VerifyOptions,
 } from "../../../src/core/index.js";
 import { atCoverage } from "../analysis.js";
 import { archives } from "../archive.js";
@@ -59,7 +60,7 @@ function tally(plan: string, cohort: string, condition: string, method: string, 
 
 async function compare(options: VerifyOptions) {
   const a = await before(options);
-  const b = await verifyEndpoint(options);
+  const b = await verifyLegacy(options);
   assert.equal(a.verdict, b.verdict);
   assert.equal(a.topCandidate?.modelId, b.topCandidate?.modelId);
   assert.equal(a.attributionGate?.passed, b.attributionGate?.passed);
@@ -94,7 +95,7 @@ for (const p of plans) {
       const same = calculate(p, index);
       for (const [method, value] of Object.entries({ ...actual, uniformBlend: same.uniformBlend }))
         observe(method, "same", value);
-      const full = await verifyEndpoint({ ...opts, claimedModel: "", permutations: 0, topK: ids.length });
+      const full = await verifyLegacy({ ...opts, claimedModel: "", permutations: 0, topK: ids.length });
       assert.equal(full.topCandidates.length, ids.length);
       const reduced = withoutSource(library, source);
       for (const c of full.topCandidates) {
@@ -122,7 +123,7 @@ for (const p of plans) {
       // wrapper profiles as an alternative. Only report fully scorable direct API IDs.
       if (long.has(route) && p.name !== "weight30") {
         const gallery = withoutSource(lib, route);
-        const blind = await verifyEndpoint({
+        const blind = await verifyLegacy({
           ...opts, library: gallery, claimedModel: "", permutations: 0, topK: gallery.models.length,
         });
         for (const c of blind.topCandidates) {

@@ -1,7 +1,7 @@
+import { verifyLegacy } from "./legacy.js";
 import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
-  verifyEndpoint,
   summarizeReferenceCell,
   type ReferenceModel,
   isSameBaseModelPair,
@@ -140,7 +140,7 @@ export async function replayArchive(
       stage: r.stageUsed === "stage2" ? ("stage2" as const) : ("stage1" as const),
       stage2Mode: r.stage2Mode,
     };
-    const main = await verifyEndpoint({
+    const main = await verifyLegacy({
       ...options,
       claimedModel: r.claimedModelInput ?? "",
       modelBinding: r.modelBinding,
@@ -162,7 +162,7 @@ export async function replayArchive(
       for (const m of library.models) {
         if (m.id === claim.modelId || isSameBaseModelPair(claim, m)) continue;
         // Isolate each reference. No gallery-dependent verdict bonus or query name penalty.
-        const other = await verifyEndpoint({
+        const other = await verifyLegacy({
           ...options,
           claimedModel: m.id,
           permutations: 0,

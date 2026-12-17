@@ -1,10 +1,10 @@
+import { verifyLegacy } from "../legacy.js";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
   isSameBaseModelPair,
   resolveReferenceModel,
-  verifyEndpoint,
   type ReferenceLibraryData,
   type ProbeSample,
   type ThresholdsData,
@@ -88,7 +88,7 @@ export async function replayUnknown(
       const candidates = [];
       for (const m of lib.models) {
         if (m.id !== claim.id && isSameBaseModelPair(claim, m)) continue;
-        const r = await verifyEndpoint({
+        const r = await verifyLegacy({
           library: { ...lib, models: [m], modelCount: 1 },
           thresholds,
           samples: query,

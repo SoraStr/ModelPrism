@@ -1,6 +1,6 @@
+import { verifyLegacy } from "./legacy.js";
 import assert from "node:assert/strict";
 import {
-  verifyEndpoint,
   type VerificationReport,
   type ThresholdsData,
 } from "../../src/core/index.js";
@@ -91,12 +91,12 @@ export async function labeled(
           };
           const batch: Pair[] = [];
           for (const claim of ids) {
-            const main = await verifyEndpoint({ ...query, claimedModel: claim });
+            const main = await verifyLegacy({ ...query, claimedModel: claim });
             const f = features(main);
             assert(f && main.claimedModelResolved?.modelId === claim);
             let absent: number | null = null;
             if (!isDev && claim !== source) {
-              const open = await verifyEndpoint({
+              const open = await verifyLegacy({
                 ...query,
                 claimedModel: claim,
                 library: reduced,

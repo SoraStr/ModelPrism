@@ -53,6 +53,7 @@ export interface I18nDictionary {
   verdictHeadlines: {
     match: (claimed: string, score: number) => string;
     matchWithSurfaceDrift: (claimed: string, score: number) => string;
+    limitedCoverage: (claimed: string, score: number, groups: number) => string;
     stealthTentativeMatch: (claimed: string) => string;
     suspicious: (claimed: string, top: string) => string;
     suspiciousLowNeighbors: (claimed: string) => string;
@@ -238,6 +239,8 @@ const EN_US: I18nDictionary = {
     insufficient_data: "Insufficient Data",
   },
   verdictHeadlines: {
+    limitedCoverage: (claimed, score, groups) =>
+      `Limited coverage for ${claimed} (${groups}/20 comparable groups, ${score}/100)`,
     match: (claimed, score) => `Matches ${claimed} (${score}/100)`,
     matchWithSurfaceDrift: (claimed, score) =>
       `Matches ${claimed} — output format differs slightly (${score}/100)`,
@@ -535,6 +538,8 @@ const ZH_CN: I18nDictionary = {
     insufficient_data: "数据不足",
   },
   verdictHeadlines: {
+    limitedCoverage: (claimed, score, groups) =>
+      `与 ${claimed} 可比较的题组仅 ${groups}/20（${score}/100）`,
     match: (claimed, score) => `与 ${claimed} 一致（${score}/100）`,
     matchWithSurfaceDrift: (claimed, score) =>
       `与 ${claimed} 一致，仅输出格式略有差异（${score}/100）`,

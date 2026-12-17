@@ -49,6 +49,10 @@ export function renderForensicsMarkdownReport(options: {
   const hardCount = f.findings.filter((x) => x.severity === "hard_evidence").length;
   const mismatchCount = f.endpoints.filter((e) => e.verdict.verdict === "mismatch").length;
   const insufCount = f.endpoints.filter((e) => e.verdict.insufficientData).length;
+  const standardReports = f.endpoints.filter((e) => e.verdict.scoreBreakdown?.standardScore);
+  const limitedCount = standardReports.filter(
+    (e) => e.verdict.scoreBreakdown?.standardScore?.reason === "coverage"
+  ).length;
   const matchCount = f.endpoints.filter(
     (e) => !e.verdict.insufficientData && e.verdict.verdict === "match"
   ).length;
@@ -84,6 +88,18 @@ export function renderForensicsMarkdownReport(options: {
           : `> **Significant deviation**: ${mismatchCount}/${f.endpointCount} model(s) significantly diverged from their claimed baselines.`
       );
     }
+  } else if (limitedCount > 0) {
+    lines.push(
+      isZh
+        ? `> **可比题组有限**。有 ${limitedCount} 个模型缺少足够的可比题组，现有分数不足以排除相近型号替换。`
+        : `> **Limited coverage**. Scores for ${limitedCount} model(s) cannot rule out similar versions.`
+    );
+  } else if (matchCount === f.endpointCount && standardReports.length > 0) {
+    lines.push(
+      isZh
+        ? "> **与参考样本相符**。分数反映回答与参考样本的匹配程度。相近型号也可能拿到高分。"
+        : "> **Matches the references**. Similar models may also score highly."
+    );
   } else if (matchCount === f.endpointCount && f.endpointCount > 0) {
     lines.push(
       isZh

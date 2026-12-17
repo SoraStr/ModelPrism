@@ -1,7 +1,7 @@
+import { verifyLegacy } from "../legacy.js";
 import assert from "node:assert/strict";
 import {
   resolveReferenceModel,
-  verifyEndpoint,
   type ReferenceLibraryData,
   type ThresholdsData,
   type ProbeSample,
@@ -84,7 +84,7 @@ export async function historical(
       !resolveReferenceModel(library, old.claimedModelInput ?? "")
     )
       continue;
-    const r = await verifyEndpoint({
+    const r = await verifyLegacy({
       samples,
       library,
       thresholds,
@@ -131,7 +131,7 @@ export async function pressure(
   ) {
     assert.equal(samples.length, 60);
     const opts = { samples, library, thresholds, plannedCalls: 60, stage: "stage1" as const };
-    const blind = await verifyEndpoint({
+    const blind = await verifyLegacy({
       ...opts,
       claimedModel: "",
       permutations: 0,
@@ -157,7 +157,7 @@ export async function pressure(
     const claim = study === "builtin" ? resolveReferenceModel(lib, route) : null;
     const same = claim
       ? rescore(
-          await verifyEndpoint({ ...opts, library: lib, claimedModel: claim.id }),
+          await verifyLegacy({ ...opts, library: lib, claimedModel: claim.id }),
           window,
           lib,
           bg,
@@ -173,7 +173,7 @@ export async function pressure(
       // 76 and the experimental correction cannot apply.
       if (blind.thresholdUsed.metric === "u_reg_clipped" && upperScore(c, thresholds) < 80)
         continue;
-      const r = await verifyEndpoint({ ...opts, claimedModel: c.modelId });
+      const r = await verifyLegacy({ ...opts, claimedModel: c.modelId });
       assert.equal(r.claimedModelResolved?.modelId, c.modelId);
       const scores = rescore(r, window, library, bg, cutoff);
       const { current: old, bounded: next } = scores;

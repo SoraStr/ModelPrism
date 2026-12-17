@@ -1,6 +1,6 @@
+import { verifyLegacy } from "../legacy.js";
 import assert from "node:assert/strict";
 import {
-  verifyEndpoint,
   type ReferenceLibraryData,
   type ThresholdsData,
   type VerificationReport,
@@ -55,7 +55,7 @@ export async function collect(f: Fold, thresholds: ThresholdsData, bg: Backgroun
     assert.equal(samples.length, 60);
     const source = identity(route);
     const opts = { thresholds, samples, plannedCalls: 60, stage: "stage1" as const };
-    const main = await verifyEndpoint({
+    const main = await verifyLegacy({
       ...opts,
       library,
       claimedModel: source,
@@ -80,7 +80,7 @@ export async function collect(f: Fold, thresholds: ThresholdsData, bg: Backgroun
       )
         continue;
       const evaluate = async (lib: ReferenceLibraryData) => {
-        const r = await verifyEndpoint({ ...opts, library: lib, claimedModel: c.modelId });
+        const r = await verifyLegacy({ ...opts, library: lib, claimedModel: c.modelId });
         assert.equal(r.claimedModelResolved?.modelId, c.modelId);
         assert.equal(r.thresholdUsed.protocol, "B3v3");
         assert.equal(r.claimedModelResolved.metrics.u_reg_clipped, u);

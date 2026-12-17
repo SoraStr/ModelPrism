@@ -285,6 +285,9 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
           ? { text: "样本不足", cls: "stamped" }
           : { text: "INSUFFICIENT", cls: "stamped" };
       }
+      if (verifyReport.scoreBreakdown?.standardScore?.reason === "coverage") {
+        return { text: strings.results.limitedCoverage, cls: "warn stamped" };
+      }
       if (verifyReport.tentativeMatch) {
         return locale === "zh-CN"
           ? { text: "暂定吻合", cls: "warn stamped" }
@@ -327,7 +330,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
       return map[compareReport.verdict];
     }
     return { text: locale === "zh-CN" ? "待命" : "Idle", cls: "" };
-  }, [phase, mode, locale, verifyReport, compareReport]);
+  }, [phase, mode, locale, verifyReport, compareReport, strings.results.limitedCoverage]);
 
   // Distance & cutoff for linear ruler
   const rulerData = useMemo(() => {
@@ -671,6 +674,8 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
               : "Samples collected"
             : mode === "compare"
               ? strings.results.similarityScoreLabel
+              : phase === "done" && verifyReport?.scoreBreakdown?.standardScore?.reason === "coverage"
+                ? strings.results.limitedCoverage
               : phase === "done" && verifyReport?.stageUsed === "stage1" &&
                   verifyReport.attributionGate?.mode === "quick"
                 ? strings.results.screeningLabel

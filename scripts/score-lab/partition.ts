@@ -1,9 +1,9 @@
+import { verifyLegacy } from "./legacy.js";
 import assert from "node:assert/strict";
 import {
   distanceToCompositeColorScore,
   groupSamplesByCell,
   samplesToReferenceModel,
-  verifyEndpoint,
   type ProbeSample,
   type ThresholdsData,
 } from "../../src/core/index.js";
@@ -62,7 +62,7 @@ export async function measure(
   const trials: Measurement[] = [];
   const t = thresholds.cutoffs.B3v3;
   for (const [source, samples] of queries) {
-    const report = await verifyEndpoint({
+    const report = await verifyLegacy({
       library,
       thresholds,
       samples,

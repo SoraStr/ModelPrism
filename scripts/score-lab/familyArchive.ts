@@ -1,8 +1,8 @@
+import { verifyLegacy } from "./legacy.js";
 import {
   isSameBaseModelPair,
   resolveReferenceModel,
   summarizeReferenceCell,
-  verifyEndpoint,
   type ProbeSample,
   type ReferenceLibraryData,
   type ReferenceModel,
@@ -49,7 +49,7 @@ export async function familyArchive(
       const candidates = [];
       for (const m of library.models) {
         if (isSameBaseModelPair(m, claim) && m.id !== claim!.id) continue;
-        const r = await verifyEndpoint({
+        const r = await verifyLegacy({
           samples,
           thresholds,
           library: { ...library, models: [m], modelCount: 1 },

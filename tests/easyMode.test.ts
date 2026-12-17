@@ -1113,6 +1113,42 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     screen.report.stageUsed = "stage2";
     expect(renderMatch()).not.toContain("初筛一致");
 
+    // A single 60-call score has one visible score chip. A sparse reference
+    // must not produce an all-clear cover or a green per-model badge.
+    plan.primaryPreset = "standard";
+    plan.estimatedCalls = 60;
+    screen.report.stageUsed = "stage1";
+    screen.report.scoreBreakdown = {
+      scoringMode: "endpoint", channelSignalsExcluded: false, baseColorScore: 92,
+      primaryColorScore: 92, hybridColorScore: 92, channelPenaltyRaw: 0, channelPenaltyApplied: 0,
+      channelPenaltyCap: 15, adjustments: [], effectiveCap: null, finalScore: 92,
+      standardScore: { version: "standard60-v3", pairedCells: 20, meanExcess: 0, ceiling: 100, reason: "color", target: 100 },
+    };
+    const standardHtml = renderMatch();
+    expect(standardHtml.match(/class="easy-score-chip/g)).toHaveLength(1);
+    expect(standardHtml).toContain("相近型号也可能拿到高分");
+    expect(standardHtml).not.toContain("初筛一致");
+    screen.report.matchScore = 84;
+    screen.report.headline = "与 openai/gpt-4o 可比较的题组仅 14/20（84/100）";
+    screen.report.scoreBreakdown = {
+      ...screen.report.scoreBreakdown, effectiveCap: 84, finalScore: 84,
+      standardScore: { version: "standard60-v3", pairedCells: 14, meanExcess: 0, ceiling: 84, reason: "coverage", target: 100 },
+    };
+    const limitedHtml = renderMatch();
+    expect(limitedHtml).toContain('class="easy-verdict is-warn"');
+    expect(limitedHtml).toContain('class="easy-pill is-warn">可比题组有限');
+    expect(limitedHtml).not.toContain("全部验证一致");
+    expect(limitedHtml).not.toContain("未发现模型替换");
+    expect(limitedHtml).toContain('class="v">84</span>');
+    const sparseExpert = renderToStaticMarkup(React.createElement(ProofSheet, {
+      mode: "verify", phase: "done", locale: "zh-CN", strings: zhStrings,
+      libraryCount: 220, samples: [], totalExpected: 60, verifyReport: screen.report,
+    }));
+    expect(sparseExpert).toContain('class="stamp warn stamped">可比题组有限');
+    expect(sparseExpert).toContain("14/20");
+    plan.primaryPreset = "quick";
+    plan.estimatedCalls = 30;
+
     // 2b. Zero-key demo replay Stage-1 mismatch guides user to offline "回放追加 30 题"
     const demoSwapOutcome: EasyModelOutcome = {
       requestModelId: "anthropic/claude-opus-5.5",

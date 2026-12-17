@@ -1,8 +1,8 @@
+import { verifyLegacy } from "../legacy.js";
 import {
   isSameBaseModelPair,
   resolveReferenceModel,
   summarizeReferenceCell,
-  verifyEndpoint,
   type ReferenceLibraryData,
   type ReferenceModel,
   type ProbeSample,
@@ -87,7 +87,7 @@ export async function scoreClaim(
     cot = false;
   for (const model of library.models) {
     if (model.id !== claim.id && isSameBaseModelPair(model, claim)) continue;
-    const result = await verifyEndpoint({
+    const result = await verifyLegacy({
       claimedModel: model.id,
       library: { ...library, models: [model], modelCount: 1 },
       samples: query,

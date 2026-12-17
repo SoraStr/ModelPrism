@@ -1,7 +1,7 @@
+import { verifyLegacy } from "../legacy.js";
 import assert from "node:assert/strict";
 import {
   samplesToReferenceModel,
-  verifyEndpoint,
   type ReferenceLibraryData,
   type ThresholdsData,
   type VerificationReport,
@@ -182,7 +182,7 @@ export async function depth(
         for (const [route, samples] of queries) {
           assert.equal(samples.length, 60);
           const opts = { samples, thresholds, stage: "stage1" as const, plannedCalls: 60 };
-          const report = await verifyEndpoint({
+          const report = await verifyLegacy({
             ...opts,
             library,
             claimedModel: route,
@@ -208,8 +208,8 @@ export async function depth(
               upperScore(candidate, thresholds) < 80
             )
               continue;
-            const full = await verifyEndpoint({ ...opts, library, claimedModel: claim });
-            const open = await verifyEndpoint({ ...opts, library: removed, claimedModel: claim });
+            const full = await verifyLegacy({ ...opts, library, claimedModel: claim });
+            const open = await verifyLegacy({ ...opts, library: removed, claimedModel: claim });
             assert.equal(full.claimedModelResolved?.modelId, claim);
             assert.equal(open.claimedModelResolved?.modelId, claim);
             const metrics = compare(vectors.get(claim)!, qv, bg);

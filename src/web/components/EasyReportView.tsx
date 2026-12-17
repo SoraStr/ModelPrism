@@ -75,7 +75,16 @@ function isQuickScreen(outcome: EasyModelOutcome): boolean {
     (!outcome.jointResult || !!outcome.jointResult.report.insufficientData);
 }
 
+function hasLimitedCoverage(outcome: EasyModelOutcome): boolean {
+  return outcome.scoreBreakdown?.standardScore?.reason === "coverage";
+}
+
+function outcomeTone(outcome: EasyModelOutcome): Tone {
+  return hasLimitedCoverage(outcome) ? "warn" : statusTone(outcome.status);
+}
+
 function statusLabel(outcome: EasyModelOutcome, strings: WebStrings): string {
+  if (hasLimitedCoverage(outcome)) return strings.results.limitedCoverage;
   if (outcome.status === "verified_match" && isQuickScreen(outcome)) {
     return strings.results.screeningMatch;
   }
@@ -199,7 +208,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
     const claimedResolvedId =
       payload.targetModelId ?? payload.report.claimedModelResolved?.modelId ?? "";
     const isCandSameAsClaimed = Boolean(topCandidateId && topCandidateId === claimedResolvedId);
-    const tone = statusTone(outcome.status);
+    const tone = outcomeTone(outcome);
     const isStealthRound = payload === outcome.stealthResult;
 
     const claimedSwatches = payload.report.claimedModelResolved?.signatureSwatches ?? [];
@@ -383,8 +392,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   );
   const insufficientCount = modelOutcomes.filter((m) => m.status === "insufficient_data").length;
   const matches = completedModels.filter((m) => m.status === "verified_match");
-  const screenCount = matches.filter(isQuickScreen).length;
-  const matchCount = matches.length - screenCount;
+  const limitedCount = matches.filter(hasLimitedCoverage).length;
+  const screenCount = matches.filter(m => isQuickScreen(m) && !hasLimitedCoverage(m)).length;
+  const matchCount = matches.length - screenCount - limitedCount;
   const promptOffsetCount = completedModels.filter(
     (m) => m.status === "base_match_with_prompt_offset"
   ).length;
@@ -419,6 +429,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
     return "ok";
   }, [modelOutcomes, completedModels.length, mismatchCount, failedCount, insufficientCount]);
 
+  const coverTone = limitedCount > 0 && siteTone === "ok" ? "warn" : siteTone;
   const siteVerdict = useMemo(() => {
     const n = modelOutcomes.length;
     if (n === 0) return null;
@@ -542,6 +553,17 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
             : "Check endpoint stability, rate limits, or reply formatting before retrying.",
       };
     }
+    if (limitedCount > 0) {
+      return {
+        badge: strings.results.limitedCoverage,
+        lede: locale === "zh-CN"
+          ? `有 ${limitedCount} 个模型的可比题组不足 16 组，匹配度设有上限。`
+          : `${limitedCount} model(s) had fewer than 16 comparable groups. Scores are capped.`,
+        note: locale === "zh-CN"
+          ? "现有回答与参考相近，区分具体型号还需要更多有效样本。"
+          : "Available responses resemble the reference. Similar models can still be confused.",
+      };
+    }
     if (screenCount > 0) {
       return {
         badge: strings.results.screeningMatch,
@@ -551,6 +573,17 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
         note: locale === "zh-CN"
           ? "如需区分具体版本，建议用标准档复核。"
           : "Use Standard to check a specific version.",
+      };
+    }
+    if (modelOutcomes.some(m => m.scoreBreakdown?.standardScore)) {
+      return {
+        badge: locale === "zh-CN" ? "与参考样本相符" : "Matches the reference",
+        lede: locale === "zh-CN"
+          ? `本次检测的 ${n} 个模型均与参考样本相符。`
+          : `All ${n} tested model(s) matched their references.`,
+        note: locale === "zh-CN"
+          ? "分数反映回答与参考样本的匹配程度。相近型号也可能拿到高分。"
+          : "Scores measure agreement with reference samples. Similar models can also score highly.",
       };
     }
     return {
@@ -564,7 +597,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           ? "未发现模型替换。"
           : "No model substitution detected.",
     };
-  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length, isDemoReplay, screenCount, strings.results.screeningMatch]);
+  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length, isDemoReplay, limitedCount, screenCount, strings.results.screeningMatch, strings.results.limitedCoverage]);
 
   /** Running ledger: every planned model with its live state (done / running / queued). */
   const ledger = useMemo(() => {
@@ -604,7 +637,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
       <div className="easy-ledger">
         {ledger.map((row) => {
           if (row.state === "done" && row.outcome) {
-            const tone = statusTone(row.outcome.status);
+            const tone = outcomeTone(row.outcome);
             const score = scoreOf(row.outcome);
             return (
               <div key={row.id} className="easy-ledger-row is-done">
@@ -761,12 +794,18 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           </div>
 
           {scenario !== "compare_two" && siteVerdict && (
-            <section className={`easy-verdict is-${siteTone}`}>
+            <section className={`easy-verdict is-${coverTone}`}>
               <div>
-                <span className={`badge ${siteTone}`}>{siteVerdict.badge}</span>
+                <span className={`badge ${coverTone}`}>{siteVerdict.badge}</span>
                 <p className="easy-verdict-lede">{siteVerdict.lede}</p>
                 <p className="easy-verdict-note">{siteVerdict.note}</p>
                 <div className="easy-summary-pills">
+                  {limitedCount > 0 && (
+                    <span className="easy-pill is-warn">
+                      {strings.results.limitedCoverage}
+                      <span className="n">{limitedCount}</span>
+                    </span>
+                  )}
                   {screenCount > 0 && (
                     <span className="easy-pill is-ok">
                       {strings.results.screeningMatch}
@@ -819,7 +858,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                           {shortName}
                         </span>
                         <span className="hl">{o.headline}</span>
-                        <span className={`easy-pill is-${statusTone(o.status)}`}>
+                        <span className={`easy-pill is-${outcomeTone(o)}`}>
                           {statusLabel(o, strings)}
                         </span>
                         <span className="sc">
@@ -899,9 +938,12 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
               <h3>{strings.easy.modelsSectionTitle}</h3>
               <div className="easy-models-stack">
                 {modelOutcomes.map((outcome) => {
-                  const tone = statusTone(outcome.status);
+                  const tone = outcomeTone(outcome);
                   const stdRep = outcome.standardResult?.report;
                   const stlRep = outcome.stealthResult?.report;
+                  const singleScore = stdRep && (!stlRep || stlRep.insufficientData) &&
+                    (!outcome.jointResult || outcome.jointResult.report.insufficientData) &&
+                    outcome.compositeScore === stdRep.matchScore;
                   const primaryPayload = primaryPayloadOf(outcome);
                   const isExpanded = Boolean(expandedIds[outcome.requestModelId]);
                   const isFailed = outcome.status === "failed";
@@ -926,12 +968,13 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                             outcome.status !== "insufficient_data" &&
                             outcome.status !== "failed" && (
                               <span className={`easy-score-chip is-primary is-${tone}`}>
-                                <span className="k">{isQuickScreen(outcome) ? strings.results.screeningLabel : strings.easy.scoreCompositeLabel}</span>
+                                <span className="k">{isQuickScreen(outcome) ? strings.results.screeningLabel
+                                  : singleScore ? strings.results.matchScoreLabel : strings.easy.scoreCompositeLabel}</span>
                                 <span className="v">{outcome.compositeScore}</span>
                                 <small>/100</small>
                               </span>
                             )}
-                          {stdRep && !stdRep.insufficientData && (!isQuickScreen(outcome) || outcome.compositeScore == null) && (
+                          {stdRep && !stdRep.insufficientData && !singleScore && (!isQuickScreen(outcome) || outcome.compositeScore == null) && (
                             <span className="easy-score-chip">
                               <span className="k">{strings.easy.scoreStandardLabel}</span>
                               <span className="v">{stdRep.matchScore}</span>

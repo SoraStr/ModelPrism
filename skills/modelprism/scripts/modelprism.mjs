@@ -90,6 +90,7 @@ var EN_US = {
     insufficient_data: "Insufficient Data"
   },
   verdictHeadlines: {
+    limitedCoverage: (claimed, score, groups) => `Limited coverage for ${claimed} (${groups}/20 comparable groups, ${score}/100)`,
     match: (claimed, score) => `Matches ${claimed} (${score}/100)`,
     matchWithSurfaceDrift: (claimed, score) => `Matches ${claimed} \u2014 output format differs slightly (${score}/100)`,
     stealthTentativeMatch: (claimed) => `Tentative match for ${claimed} \u2014 sparse Stealth reference (explicit confirmation required)`,
@@ -283,6 +284,7 @@ var ZH_CN = {
     insufficient_data: "\u6570\u636E\u4E0D\u8DB3"
   },
   verdictHeadlines: {
+    limitedCoverage: (claimed, score, groups) => `\u4E0E ${claimed} \u53EF\u6BD4\u8F83\u7684\u9898\u7EC4\u4EC5 ${groups}/20\uFF08${score}/100\uFF09`,
     match: (claimed, score) => `\u4E0E ${claimed} \u4E00\u81F4\uFF08${score}/100\uFF09`,
     matchWithSurfaceDrift: (claimed, score) => `\u4E0E ${claimed} \u4E00\u81F4\uFF0C\u4EC5\u8F93\u51FA\u683C\u5F0F\u7565\u6709\u5DEE\u5F02\uFF08${score}/100\uFF09`,
     stealthTentativeMatch: (claimed) => `\u6682\u5B9A\u543B\u5408 ${claimed}\uFF08\u4F2A\u88C5\u53C2\u8003\u6837\u672C\u8FC7\u5C11\uFF0C\u987B\u8865\u663E\u5F0F\u9898\u590D\u6838\uFF09`,
@@ -4827,33 +4829,89 @@ function isStandard60(samples, plannedCalls) {
   }
   return langs.size === 2;
 }
-function standardScoreEvidence(query, reference) {
-  let excess = 0;
-  let pairedCells = 0;
+function similarity(a, b, within = false) {
+  let fine = 0, wide = 0, hits = 0;
+  const pairs = a.length * b.length;
+  for (const x of a)
+    for (const y of b) {
+      const squared = (x[0] - y[0]) ** 2 + (x[1] - y[1]) ** 2 + (x[2] - y[2]) ** 2;
+      fine += Math.exp(-squared / (2 * 3 ** 2));
+      if (!within) wide += Math.exp(-squared / (2 * 45 ** 2));
+      if (!squared) hits++;
+    }
+  const diagonal = within ? a.length : 0;
+  return { fine: fine / pairs, wide: wide / pairs, exact: (hits - diagonal) / (pairs - diagonal) };
+}
+function recurringDifference(previous, a, b) {
+  const delta = /* @__PURE__ */ new Map();
+  for (const [group, sign] of [[a, 1], [b, -1]]) {
+    const weight = sign / group.length;
+    for (const rgb of group) {
+      const key = rgb.join(",");
+      delta.set(key, (delta.get(key) ?? 0) + weight);
+    }
+  }
+  let sum = 0;
+  for (const [key, difference] of delta) {
+    const earlier = previous.get(key) ?? 0;
+    sum += difference * earlier;
+    previous.set(key, earlier + difference);
+  }
+  return sum;
+}
+function standardScoreEvidence(query, reference, version = "standard60-v1") {
+  let excess = 0, pairedCells = 0;
+  let hexCells = 0, hexTail = 0, distance = 0, gaps = 0, exact = 0;
+  const previous = version === "standard60-v4" ? /* @__PURE__ */ new Map() : void 0;
+  let crossCell = 0;
   for (const key of Object.keys(query).sort()) {
     const x = query[key].rgb_arr;
     const y = reference[key]?.rgb_arr;
     if (!y || x.length < 2 || y.length < 2) continue;
-    let similarity = 0;
-    for (const a of x) {
-      for (const b of y) {
-        const d2 = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
-        similarity += Math.exp(-d2 / (2 * 45 ** 2));
-      }
-    }
-    excess += Math.max(0, 0.8 - similarity / (x.length * y.length));
+    const cross = similarity(x, y);
+    const tail = Math.max(0, 0.8 - cross.wide);
+    excess += tail;
     pairedCells++;
+    if (version === "standard60-v1") continue;
+    const xx = similarity(x, x, true), yy = similarity(y, y, true);
+    distance += Math.max(0, (xx.fine + yy.fine) / 2 - cross.fine);
+    gaps += 1 - cross.fine;
+    exact += (xx.exact + yy.exact) / 2 - cross.exact;
+    if (previous) crossCell += recurringDifference(previous, x, y);
+    if (key.startsWith("hex_")) {
+      hexTail += tail;
+      hexCells++;
+    }
   }
-  const meanExcess = pairedCells ? excess / pairedCells : 0;
-  const colorLimit = Math.max(80, Math.round(100 - 90 * meanExcess));
+  const count = Math.max(1, pairedCells);
+  const meanExcess = excess / count;
   const coverageLimit = pairedCells < 12 ? 79 : pairedCells < 16 ? 84 : 100;
+  if (version === "standard60-v1") {
+    const colorLimit = Math.max(80, Math.round(100 - 90 * meanExcess));
+    return {
+      version,
+      pairedCells,
+      meanExcess,
+      ceiling: Math.min(colorLimit, coverageLimit),
+      reason: coverageLimit <= colorLimit && coverageLimit < 100 ? "coverage" : "color"
+    };
+  }
+  const shape = hexTail / Math.max(1, hexCells) + 0.8 * (distance / count) + 0.2 * (gaps / count);
+  const shapeTarget = 110 - 60 * shape;
+  const exactTarget = 100 - 200 * (exact / count + 0.75 * crossCell / count);
   return {
-    version: "standard60-v1",
+    version,
     pairedCells,
     meanExcess,
-    ceiling: Math.min(colorLimit, coverageLimit),
-    reason: coverageLimit <= colorLimit && coverageLimit < 100 ? "coverage" : "color"
+    ceiling: coverageLimit,
+    target: Math.max(80, Math.min(100, shapeTarget, exactTarget)),
+    reason: coverageLimit < 100 ? "coverage" : exactTarget < shapeTarget ? "exact" : "color"
   };
+}
+function standardScoreDeduction(visible, channel, evidence) {
+  if (evidence.version === "standard60-v1" || evidence.pairedCells < 16 || evidence.target >= 100)
+    return 0;
+  return Math.min(4, Math.max(0, Math.round(0.8 * (visible + channel - evidence.target))));
 }
 
 // src/core/verdict.ts
@@ -4992,7 +5050,7 @@ function composeFinalScoreFromBase(params) {
       category: "confidence",
       delta: 0,
       cap: support.ceiling,
-      label: sparse ? zh ? `\u53CC\u8FB9\u6709\u6548\u9898\u7EC4\u4EC5 ${support.pairedCells}/20` : `Only ${support.pairedCells}/20 well-sampled groups` : zh ? "\u591A\u7EC4\u56DE\u7B54\u7684\u989C\u8272\u5DEE\u5F02\u8F83\u5927" : "Wide color differences across answers"
+      label: sparse ? zh ? `\u53CC\u65B9\u53EF\u6BD4\u8F83\u9898\u7EC4\u4EC5 ${support.pairedCells}/20` : `Only ${support.pairedCells}/20 well-sampled groups` : zh ? "\u591A\u7EC4\u56DE\u7B54\u7684\u989C\u8272\u5DEE\u5F02\u8F83\u5927" : "Wide color differences across answers"
     });
   }
   let channelPenaltyRaw = 0;
@@ -5096,7 +5154,26 @@ function composeFinalScoreFromBase(params) {
       label: zh ? "\u5FEB\u901F\u91C7\u6837\u7F6E\u4FE1\u4E0A\u9650" : "Quick-sampling confidence cap"
     });
   }
-  const finalScore = Math.max(0, Math.min(100, Math.round(runningScore)));
+  const visible = Math.max(0, Math.min(100, Math.round(runningScore)));
+  const deduction = support ? standardScoreDeduction(visible, channelPenaltyApplied, support) : 0;
+  if (deduction > 0) {
+    if (runningScore > 100) {
+      adjustments.push({
+        code: "standard60_maximum",
+        category: "confidence",
+        delta: 0,
+        cap: 100,
+        label: zh ? "\u8C03\u6574\u524D\u6EE1\u5206" : "Maximum before adjustment"
+      });
+    }
+    adjustments.push({
+      code: "standard60_agreement",
+      category: "confidence",
+      delta: -deduction,
+      label: support?.reason === "exact" ? zh ? "\u91CD\u590D\u51FA\u73B0\u7684\u989C\u8272\u4E0E\u53C2\u8003\u6709\u5DEE\u5F02" : "Recurring colors differ from the reference" : zh ? "\u989C\u8272\u5206\u5E03\u4E0E\u53C2\u8003\u6709\u5DEE\u5F02" : "Color distribution differs from the reference"
+    });
+  }
+  const finalScore = visible - deduction;
   return {
     scoringMode,
     channelSignalsExcluded: isSelfAudit,
@@ -5111,6 +5188,13 @@ function composeFinalScoreFromBase(params) {
     effectiveCap,
     finalScore
   };
+}
+function matchHeadline(dict, claimed, breakdown, hasSurfaceDrift) {
+  const { standardScore, finalScore } = breakdown;
+  if (standardScore?.reason === "coverage") {
+    return dict.verdictHeadlines.limitedCoverage(claimed, finalScore, standardScore.pairedCells);
+  }
+  return hasSurfaceDrift ? dict.verdictHeadlines.matchWithSurfaceDrift(claimed, finalScore) : dict.verdictHeadlines.match(claimed, finalScore);
 }
 function applySignatureCheckToReport(report, signatureCheck) {
   if (!signatureCheck || report.insufficientData || report.insufficientReference) {
@@ -5145,13 +5229,7 @@ function applySignatureCheckToReport(report, signatureCheck) {
       report.claimedModelResolved.modelId,
       report.claimedModelResolved.agentEnrollment
     );
-    headline = hasSurfaceDrift ? dict.verdictHeadlines.matchWithSurfaceDrift(
-      claimedDisplay,
-      nextBreakdown.finalScore
-    ) : dict.verdictHeadlines.match(
-      claimedDisplay,
-      nextBreakdown.finalScore
-    );
+    headline = matchHeadline(dict, claimedDisplay, nextBreakdown, hasSurfaceDrift);
   }
   return {
     ...report,
@@ -6103,7 +6181,8 @@ async function verifyEndpoint(options) {
     }
     const isQuickBudget = queryCellKeys.length <= 12 && thresh.stageUsed !== "stage2";
     const scoreRef = claimedCandidate && modelCellsCache.get(claimedCandidate.modelId);
-    const standardScore = (options.standardScorePolicy ?? DEFAULT_STANDARD_SCORE_POLICY) === "standard60-v1" && scoringMode === "endpoint" && verdict === "match" && thresh.stageUsed === "stage1" && effectiveProtocol === "B3v3" && scoreRef && !claimedCandidate?.agentEnrollment && !sameBaseAgentMatch && !anomalies.some((a) => a.code === "probe_interception_pong") && isStandard60(options.samples, plannedCalls) ? standardScoreEvidence(queryCells, scoreRef) : void 0;
+    const policy = options.standardScorePolicy ?? DEFAULT_STANDARD_SCORE_POLICY;
+    const standardScore = policy !== "legacy" && scoringMode === "endpoint" && verdict === "match" && thresh.stageUsed === "stage1" && effectiveProtocol === "B3v3" && scoreRef && !claimedCandidate?.agentEnrollment && !sameBaseAgentMatch && !anomalies.some((a) => a.code === "probe_interception_pong") && isStandard60(options.samples, plannedCalls) ? standardScoreEvidence(queryCells, scoreRef, policy) : void 0;
     scoreBreakdown = composeFinalScoreFromBase({
       standardScore,
       scoringMode,
@@ -6122,7 +6201,7 @@ async function verifyEndpoint(options) {
     if (verdict === "match" && claimedRef && claimedCandidate) {
       const matchedCandidate = sameBaseAgentMatch !== null && topCandidate ? topCandidate : claimedCandidate;
       const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
-      headline = hasSurfaceDrift ? dict.verdictHeadlines.matchWithSurfaceDrift(claimedDisplay, matchScore) : dict.verdictHeadlines.match(claimedDisplay, matchScore);
+      headline = matchHeadline(dict, claimedDisplay, scoreBreakdown, hasSurfaceDrift);
     }
   }
   const corroboratedModelId = insufficientData ? null : verdict === "match" && claimedRef ? claimedRef.id : verdict === "mismatch" && attributionConfirmed && topCandidate ? topCandidate.modelId : verdict === "unknown" && attributionGate.passed && topCandidate ? topCandidate.modelId : null;
@@ -8250,6 +8329,13 @@ function explainVerdictPlain(report, locale = "zh-CN") {
     return isZh ? `**\u65E0\u6CD5\u5224\u65AD\uFF08\u6837\u672C\u4E0D\u8DB3\uFF09**\uFF1A\u8BA1\u5212\u8C03\u7528 ${planned} \u6B21\uFF0C\u4EC5\u62FF\u5230 ${valid} \u6761\u6709\u6548\u989C\u8272\u56DE\u7B54\uFF0C\u8FBE\u6807\u683C\u70B9\u592A\u5C11\uFF0C\u4E0D\u80FD\u636E\u6B64\u7ED9\u6A21\u578B\u5B9A\u6027\u771F\u5047\u3002` : `**Inconclusive (insufficient data)**: Only ${valid} of ${planned} planned calls produced valid color responses; cannot verify authenticity.`;
   }
   if (report.verdict === "match") {
+    const support = report.scoreBreakdown?.standardScore;
+    if (support?.reason === "coverage") {
+      return isZh ? `**\u53EF\u6BD4\u9898\u7EC4\u6709\u9650\uFF08${report.matchScore}/100\uFF09**\u3002\u53CC\u65B9\u4EC5\u6709 ${support.pairedCells}/20 \u4E2A\u9898\u7EC4\u5404\u542B\u81F3\u5C11\u4E24\u4EFD\u6709\u6548\u56DE\u7B54\uFF0C\u533A\u5206\u5177\u4F53\u578B\u53F7\u8FD8\u9700\u8981\u66F4\u591A\u6837\u672C\u3002` : `**Limited coverage (${report.matchScore}/100)**. Only ${support.pairedCells}/20 groups have two or more valid answers on both sides. More samples are needed to distinguish versions.`;
+    }
+    if (support) {
+      return isZh ? `**\u4E0E\u53C2\u8003\u6837\u672C\u76F8\u7B26\uFF08${report.matchScore}/100\uFF09**\u3002\u5206\u6570\u53CD\u6620\u56DE\u7B54\u4E0E\u53C2\u8003\u6837\u672C\u7684\u5339\u914D\u7A0B\u5EA6\u3002\u76F8\u8FD1\u578B\u53F7\u4E5F\u53EF\u80FD\u62FF\u5230\u9AD8\u5206\u3002` : `**Matches the reference (${report.matchScore}/100)**. This measures agreement with sample responses. Similar models may also score highly.`;
+    }
     if (report.stageUsed === "stage1" && report.attributionGate?.mode === "quick") {
       return isZh ? `**\u521D\u7B5B\u4E00\u81F4\uFF08${report.matchScore}/100\uFF09**\u3002\u76F8\u8FD1\u578B\u53F7\u4E5F\u53EF\u80FD\u83B7\u5F97\u9AD8\u5206\uFF0C\u533A\u5206\u5177\u4F53\u7248\u672C\u5EFA\u8BAE\u7528\u6807\u51C6\u6863\u590D\u6838\u3002` : `**Screening match (${report.matchScore}/100)**. Similar models can also score highly. Use Standard for version checks.`;
     }
@@ -8400,6 +8486,10 @@ function renderForensicsMarkdownReport(options) {
   const hardCount = f.findings.filter((x) => x.severity === "hard_evidence").length;
   const mismatchCount = f.endpoints.filter((e) => e.verdict.verdict === "mismatch").length;
   const insufCount = f.endpoints.filter((e) => e.verdict.insufficientData).length;
+  const standardReports = f.endpoints.filter((e) => e.verdict.scoreBreakdown?.standardScore);
+  const limitedCount = standardReports.filter(
+    (e) => e.verdict.scoreBreakdown?.standardScore?.reason === "coverage"
+  ).length;
   const matchCount = f.endpoints.filter(
     (e) => !e.verdict.insufficientData && e.verdict.verdict === "match"
   ).length;
@@ -8426,6 +8516,14 @@ function renderForensicsMarkdownReport(options) {
         isZh ? `> **\u5B58\u5728\u663E\u8457\u504F\u79BB**\uFF1A${mismatchCount}/${f.endpointCount} \u4E2A\u6A21\u578B\u660E\u663E\u504F\u79BB\u5BF9\u5E94\u771F\u54C1\u57FA\u7EBF\uFF0C\u5EFA\u8BAE\u7ED3\u5408\u4E0B\u65B9\u8BC1\u636E\u4E0E\u590D\u6838\u5EFA\u8BAE\u505A\u8FDB\u4E00\u6B65\u786E\u8BA4\u3002` : `> **Significant deviation**: ${mismatchCount}/${f.endpointCount} model(s) significantly diverged from their claimed baselines.`
       );
     }
+  } else if (limitedCount > 0) {
+    lines.push(
+      isZh ? `> **\u53EF\u6BD4\u9898\u7EC4\u6709\u9650**\u3002\u6709 ${limitedCount} \u4E2A\u6A21\u578B\u7F3A\u5C11\u8DB3\u591F\u7684\u53EF\u6BD4\u9898\u7EC4\uFF0C\u73B0\u6709\u5206\u6570\u4E0D\u8DB3\u4EE5\u6392\u9664\u76F8\u8FD1\u578B\u53F7\u66FF\u6362\u3002` : `> **Limited coverage**. Scores for ${limitedCount} model(s) cannot rule out similar versions.`
+    );
+  } else if (matchCount === f.endpointCount && standardReports.length > 0) {
+    lines.push(
+      isZh ? "> **\u4E0E\u53C2\u8003\u6837\u672C\u76F8\u7B26**\u3002\u5206\u6570\u53CD\u6620\u56DE\u7B54\u4E0E\u53C2\u8003\u6837\u672C\u7684\u5339\u914D\u7A0B\u5EA6\u3002\u76F8\u8FD1\u578B\u53F7\u4E5F\u53EF\u80FD\u62FF\u5230\u9AD8\u5206\u3002" : "> **Matches the references**. Similar models may also score highly."
+    );
   } else if (matchCount === f.endpointCount && f.endpointCount > 0) {
     lines.push(
       isZh ? `> **\u6574\u4F53\u8868\u73B0\u6B63\u5E38**\uFF1A\u5168\u90E8 ${matchCount} \u4E2A\u6A21\u578B\u7684\u8272\u5F69\u6307\u7EB9\u5747\u843D\u5728\u5BF9\u5E94\u771F\u54C1\u7684\u6B63\u5E38\u6CE2\u52A8\u533A\u95F4\u5185\uFF0C\u672A\u53D1\u73B0\u6362\u82AF\u6216\u660E\u663E\u4EE3\u7406\u5F02\u5E38\u3002` : `> **Looks consistent**: All ${matchCount} tested model(s) fell within expected genuine color-fingerprint ranges.`

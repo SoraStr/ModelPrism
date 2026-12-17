@@ -146,7 +146,12 @@ export type Window = {
   fresh: boolean;
 };
 
-export async function evaluate(f: Fold, thresholds: ThresholdsData, seen: Set<string>) {
+export async function evaluate(
+  f: Fold,
+  thresholds: ThresholdsData,
+  seen: Set<string>,
+  compareScores: typeof compare = compare,
+) {
   const { study, fold, queries, library } = f;
   const out: Window[] = [];
   for (const [route, rows] of queries) {
@@ -156,7 +161,7 @@ export async function evaluate(f: Fold, thresholds: ThresholdsData, seen: Set<st
     const builtin = study === "builtin";
     const ref = builtin ? resolveReferenceModel(library, route)?.id : source;
     const same = ref
-      ? await compare({ ...opts, library, claimedModel: ref, topK: library.modelCount })
+      ? await compareScores({ ...opts, library, claimedModel: ref, topK: library.modelCount })
       : null;
     if (same?.legacy.claimedModelResolved)
       assert.equal(same.legacy.claimedModelResolved.modelId, ref);
@@ -182,7 +187,7 @@ export async function evaluate(f: Fold, thresholds: ThresholdsData, seen: Set<st
       if (ranking.thresholdUsed.metric === "u_reg_clipped" && upperScore(c, thresholds) < 80)
         continue;
       const probe = async (lib: ReferenceLibraryData) => {
-        const r = await compare({ ...opts, library: lib, claimedModel: c.modelId });
+        const r = await compareScores({ ...opts, library: lib, claimedModel: c.modelId });
         assert.equal(r.legacy.claimedModelResolved?.modelId, c.modelId);
         return r.result;
       };

@@ -25,6 +25,17 @@ export function explainVerdictPlain(report: VerificationReport, locale: Locale =
   }
 
   if (report.verdict === "match") {
+    const support = report.scoreBreakdown?.standardScore;
+    if (support?.reason === "coverage") {
+      return isZh
+        ? `**可比题组有限（${report.matchScore}/100）**。双方仅有 ${support.pairedCells}/20 个题组各含至少两份有效回答，区分具体型号还需要更多样本。`
+        : `**Limited coverage (${report.matchScore}/100)**. Only ${support.pairedCells}/20 groups have two or more valid answers on both sides. More samples are needed to distinguish versions.`;
+    }
+    if (support) {
+      return isZh
+        ? `**与参考样本相符（${report.matchScore}/100）**。分数反映回答与参考样本的匹配程度。相近型号也可能拿到高分。`
+        : `**Matches the reference (${report.matchScore}/100)**. This measures agreement with sample responses. Similar models may also score highly.`;
+    }
     if (report.stageUsed === "stage1" && report.attributionGate?.mode === "quick") {
       return isZh
         ? `**初筛一致（${report.matchScore}/100）**。相近型号也可能获得高分，区分具体版本建议用标准档复核。`

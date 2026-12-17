@@ -61,6 +61,27 @@ function similarity(a: Colors, b: Colors, within = false) {
   return { fine: fine / pairs, wide: wide / pairs, exact: (hits - diagonal) / (pairs - diagonal) };
 }
 
+// Accumulate the dot product against all earlier cells before updating the
+// histogram. A color's frequency is normalized separately on each side.
+// This counts each unordered pair of cells once, even with unequal depths.
+function recurringDifference(previous: Map<string, number>, a: Colors, b: Colors) {
+  const delta = new Map<string, number>();
+  for (const [group, sign] of [[a, 1], [b, -1]] as const) {
+    const weight = sign / group.length;
+    for (const rgb of group) {
+      const key = rgb.join(",");
+      delta.set(key, (delta.get(key) ?? 0) + weight);
+    }
+  }
+  let sum = 0;
+  for (const [key, difference] of delta) {
+    const earlier = previous.get(key) ?? 0;
+    sum += difference * earlier;
+    previous.set(key, earlier + difference);
+  }
+  return sum;
+}
+
 /** Weight task-language cells equally, regardless of reference depth.
  * v1 is retained solely for reproducing the earlier offline control. */
 export function standardScoreEvidence(
@@ -75,6 +96,8 @@ export function standardScoreEvidence(
     distance = 0,
     gaps = 0,
     exact = 0;
+  const previous = version === "standard60-v4" ? new Map<string, number>() : undefined;
+  let crossCell = 0;
   for (const key of Object.keys(query).sort()) {
     const x = query[key].rgb_arr;
     const y = reference[key]?.rgb_arr;
@@ -89,6 +112,7 @@ export function standardScoreEvidence(
     distance += Math.max(0, (xx.fine + yy.fine) / 2 - cross.fine);
     gaps += 1 - cross.fine;
     exact += (xx.exact + yy.exact) / 2 - cross.exact;
+    if (previous) crossCell += recurringDifference(previous, x, y);
     if (key.startsWith("hex_")) {
       hexTail += tail;
       hexCells++;
@@ -112,7 +136,7 @@ export function standardScoreEvidence(
   // formats for the fine-scale distance and the exact recurrence contrast.
   const shape = hexTail / Math.max(1, hexCells) + 0.8 * (distance / count) + 0.2 * (gaps / count);
   const shapeTarget = 110 - 60 * shape;
-  const exactTarget = 100 - 200 * (exact / count);
+  const exactTarget = 100 - 200 * (exact / count + 0.75 * crossCell / count);
   return {
     version,
     pairedCells,
@@ -131,7 +155,7 @@ export function standardScoreDeduction(
   channel: number,
   evidence: StandardScoreEvidence,
 ) {
-  if (evidence.version !== "standard60-v3" || evidence.pairedCells < 16 || evidence.target >= 100)
+  if (evidence.version === "standard60-v1" || evidence.pairedCells < 16 || evidence.target >= 100)
     return 0;
   return Math.min(4, Math.max(0, Math.round(0.8 * (visible + channel - evidence.target))));
 }
