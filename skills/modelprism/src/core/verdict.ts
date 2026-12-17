@@ -400,7 +400,7 @@ function composeFinalScoreFromBase(params: {
       delta: -deduction,
       label: support?.reason === "exact"
         ? zh ? "重复出现的颜色与参考有差异" : "Recurring colors differ from the reference"
-        : zh ? "颜色分布与参考有差异" : "Color distribution differs from the reference",
+        : zh ? "多次回答的颜色一致性有限" : "Limited consistency across color responses",
     });
   }
   const finalScore = visible - deduction;

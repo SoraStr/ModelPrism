@@ -5170,7 +5170,7 @@ function composeFinalScoreFromBase(params) {
       code: "standard60_agreement",
       category: "confidence",
       delta: -deduction,
-      label: support?.reason === "exact" ? zh ? "\u91CD\u590D\u51FA\u73B0\u7684\u989C\u8272\u4E0E\u53C2\u8003\u6709\u5DEE\u5F02" : "Recurring colors differ from the reference" : zh ? "\u989C\u8272\u5206\u5E03\u4E0E\u53C2\u8003\u6709\u5DEE\u5F02" : "Color distribution differs from the reference"
+      label: support?.reason === "exact" ? zh ? "\u91CD\u590D\u51FA\u73B0\u7684\u989C\u8272\u4E0E\u53C2\u8003\u6709\u5DEE\u5F02" : "Recurring colors differ from the reference" : zh ? "\u591A\u6B21\u56DE\u7B54\u7684\u989C\u8272\u4E00\u81F4\u6027\u6709\u9650" : "Limited consistency across color responses"
     });
   }
   const finalScore = visible - deduction;

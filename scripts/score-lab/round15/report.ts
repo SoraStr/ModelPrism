@@ -144,6 +144,58 @@ function check(study: string) {
     changeLow: b.low - legacy.low,
   };
 }
+// Diagnostics on the selected high-score band. Excluding one pair from the
+// counts holds the rankings fixed. This is not a leave-out retraining run.
+const dropped = [];
+const influence = [];
+for (const study of ["s6a", "rebuilt"]) {
+  const group = rows.filter((w) => w.study === study);
+  const wrong = group.flatMap((w) =>
+    w.candidates
+      .filter((c) => c.open.before >= 90)
+      .map((c) => ({
+        pair: [w.route, c.claim].sort().join(" | "),
+        result: c.open,
+      })),
+  );
+  const same = group.flatMap((w) => (w.same && w.same.before >= 90 ? [w.same] : []));
+  for (const pair of [...new Set(wrong.map((w) => w.pair))].sort()) {
+    const rest = wrong.filter((w) => w.pair !== pair);
+    const after = rest.filter((w) => w.result.after >= 90).length;
+    influence.push({
+      study,
+      excluded: pair,
+      legacy: rest.length,
+      v3: after,
+      removed: 1 - after / rest.length,
+    });
+  }
+  for (const [subset, old] of [
+    ["same", same],
+    ["open", wrong.map((w) => w.result)],
+  ] as const) {
+    for (const method of ["v3", "v4"] as const) {
+      const values = old.map(methods[method]);
+      const below = values.filter((s) => s < 90);
+      assert(below.every((s) => s >= 86));
+      dropped.push({
+        study,
+        subset,
+        method,
+        old90: old.length,
+        below90: below.length,
+        at89: below.filter((s) => s === 89).length,
+        at88: below.filter((s) => s === 88).length,
+        at87: below.filter((s) => s === 87).length,
+        at86: below.filter((s) => s === 86).length,
+        meanLoss: old.reduce((n, r) => n + r.before - methods[method](r), 0) / old.length,
+      });
+    }
+  }
+}
+csv(dir, "influence", influence);
+csv(dir, "high-band", dropped);
+
 const s = check("s6a"),
   b = check("rebuilt");
 const selected =
