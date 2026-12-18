@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { coverage, csv, measure } from "../round12/report.js";
-import type { Result, Window } from "../round12/collect.js";
+import type { Result } from "../round12/collect.js";
 import { limited, type RecordSet } from "./replay.js";
 import { candidate, type Diagnostic } from "./candidate.js";
+import { groupByReference } from "./distribution.js";
+
+export { groupByReference };
 
 export function summarize(
   dir: string,
@@ -40,12 +43,7 @@ export function summarize(
       "holdout",
       "gallery",
     ].includes(study);
-    const byRoute = new Map<string, Window[]>();
-    for (const row of subset) {
-      const g = byRoute.get(row.route) ?? [];
-      byRoute.set(row.route, g);
-      g.push(row);
-    }
+    const byRoute = groupByReference(subset);
     for (const [method, score] of Object.entries(methods)) {
       const stats = measure(subset, score);
       measures.push({ study, method, ...stats });
@@ -65,8 +63,7 @@ export function summarize(
       }
     }
     if (study === "other") continue;
-    for (const [route, group] of byRoute) {
-      const pos = group.flatMap((r) => (r.same?.scored ? [r.same] : []));
+    for (const [route, { rows: group, scores: pos }] of byRoute) {
       if (!pos.length) continue;
       assert(pos.every((r) => last(r) <= r.before));
       const count = (cut: number, score: (r: Result) => number) =>

@@ -26,24 +26,30 @@ export function explainVerdictPlain(report: VerificationReport, locale: Locale =
 
   if (report.verdict === "match") {
     const support = report.scoreBreakdown?.standardScore;
+    const hasMixedTelemetry = report.anomalies.some((a) => a.code === "mixed_upstream_telemetry");
+    const routingNote = hasMixedTelemetry
+      ? isZh
+        ? " 本次请求的处理方式可能有变化，仅凭这一点无法判断是否换了模型；若回答质量也时好时坏，可以换个时间再测。"
+        : " Request handling may have varied across calls; this alone does not establish a model swap, and you can test again later if output quality also fluctuates."
+      : "";
     if (support?.reason === "coverage") {
-      return isZh
+      return (isZh
         ? `**可比题组有限（${report.matchScore}/100）**。双方仅有 ${support.pairedCells}/20 个题组各含至少两份有效回答，区分具体型号还需要更多样本。`
-        : `**Limited coverage (${report.matchScore}/100)**. Only ${support.pairedCells}/20 groups have two or more valid answers on both sides. More samples are needed to distinguish versions.`;
+        : `**Limited coverage (${report.matchScore}/100)**. Only ${support.pairedCells}/20 groups have two or more valid answers on both sides. More samples are needed to distinguish versions.`) + routingNote;
     }
     if (support) {
-      return isZh
+      return (isZh
         ? `**与参考样本相符（${report.matchScore}/100）**。分数反映回答与参考样本的匹配程度。相近型号也可能拿到高分。`
-        : `**Matches the reference (${report.matchScore}/100)**. This measures agreement with sample responses. Similar models may also score highly.`;
+        : `**Matches the reference (${report.matchScore}/100)**. This measures agreement with sample responses. Similar models may also score highly.`) + routingNote;
     }
     if (report.stageUsed === "stage1" && report.attributionGate?.mode === "quick") {
-      return isZh
+      return (isZh
         ? `**初筛一致（${report.matchScore}/100）**。相近型号也可能获得高分，区分具体版本建议用标准档复核。`
-        : `**Screening match (${report.matchScore}/100)**. Similar models can also score highly. Use Standard for version checks.`;
+        : `**Screening match (${report.matchScore}/100)**. Similar models can also score highly. Use Standard for version checks.`) + routingNote;
     }
-    return isZh
-      ? `**基本可信（与标称模型吻合）**：颜色指纹落在真品正常波动范围内（综合得分 ${report.matchScore}/100），未见换芯迹象。`
-      : `**Consistent with claimed model**: Color fingerprint falls within expected genuine range (score ${report.matchScore}/100).`;
+    return (isZh
+      ? `**与参考样本相符（${report.matchScore}/100）**。分数反映回答与参考样本的匹配程度，不能换算成真品概率；相近型号也可能拿到高分。`
+      : `**Matches the reference (${report.matchScore}/100)**. This measures color-distribution similarity rather than authenticity probability; similar models may also score highly.`) + routingNote;
   }
 
   const isSelfAudit = report.scoreBreakdown?.scoringMode === "subagent_self_audit";

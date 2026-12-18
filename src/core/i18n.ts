@@ -433,9 +433,9 @@ const EN_US: I18nDictionary = {
         `Identical questions billed different input token counts in ${cellCount}/${totalCells} groups (${examples.join("; ")}), which can reflect differences in templates, system prompts or routing.`,
     },
     mixed_upstream_telemetry: {
-      title: "Multiple upstream response signatures observed",
+      title: "Multiple upstream response or billing patterns observed",
       detail: (reasons) =>
-        `Observed multiple response signature patterns within this run (${reasons.join("; ")}). This may reflect multi-provider load balancing or mixed routing.`,
+        `Observed multiple upstream response or billing patterns within this run (${reasons.join("; ")}). This may reflect multi-provider load balancing or mixed routing.`,
     },
     response_caching_suspect: {
       title: "Cached replies suspected",
@@ -673,7 +673,7 @@ const ZH_CN: I18nDictionary = {
     same_model: (score, lowBudget) =>
       lowBudget
         ? `初筛行为接近，低预算待复核（${score}/100）`
-        : `两个接口行为一致，为同一模型（${score}/100）`,
+        : `两个接口行为一致，倾向为同一模型（${score}/100）`,
     drifted: (score, lowBudget) =>
       lowBudget
         ? `初筛检测到行为漂移，低预算待复核（${score}/100）`
@@ -728,9 +728,9 @@ const ZH_CN: I18nDictionary = {
         `有 ${cellCount}/${totalCells} 组完全相同的题目，账单显示的输入 Token 却上下波动（如 ${examples.join("；")}），可能与模板、系统提示词或渠道变化有关。`,
     },
     mixed_upstream_telemetry: {
-      title: "观测到多种响应特征",
+      title: "观测到多种上游响应或计费特征",
       detail: (reasons) =>
-        `同一次检测中观测到多种上游响应特征（${reasons.join("；")}）。可能存在多供应商负载均衡或混合路由。`,
+        `同一次检测中观测到多种上游响应或计费特征（${reasons.join("；")}）。可能存在多供应商负载均衡或混合路由。`,
     },
     response_caching_suspect: {
       title: "疑似返回固定缓存",

@@ -1,0 +1,9 @@
+study,group,cut,all,withoutRandom,onlyRandom,v5
+"s6a","same",90,8332,8725,8695,8741
+"s6a","same",95,2369,2743,2745,2745
+"s6a","open",90,105,333,286,339
+"s6a","open",95,0,18,12,18
+"rebuilt","same",90,8652,8948,8901,8995
+"rebuilt","same",95,2828,3254,3250,3260
+"rebuilt","open",90,397,540,533,589
+"rebuilt","open",95,24,64,78,78

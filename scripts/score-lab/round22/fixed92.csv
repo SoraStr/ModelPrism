@@ -1,0 +1,14 @@
+study,case,n,v3,v5,v10,v11
+"s6a","sonar [SAME]",200,0.12,0.21,0.21,0.26
+"s6a","sonar -> sonar-pro [WRONG]",200,0.775,0.615,4.97,1.23
+"s6a","devstral [SAME]",200,3.84,0.25,2.86,0.42
+"s6a","devstral -> mistral-med [WRONG]",200,3.66,0.27,4.7,0.29
+"s6a","qwen3.6-fl -> 3.7-fl [WRONG]",200,3.81,0.85,4.395,2.15
+"s6a","ministral-3b [INNOCENT]",200,4,0.28,4.24,0.31
+"s6a","mistral-small-2603 [INNOCENT]",200,4,0.31,4.41,0.35
+"rebuilt","qwen3.6-plus [SAME]",100,0.64,0.44,0.86,0.56
+"rebuilt","3.6-plus -> 3.7-plus [WRONG]",100,1.17,1.4,5.38,2.23
+"rebuilt","argon -> carbon [WRONG]",100,0.28,0.14,1.54,0.21
+"rebuilt","gpt-5.5 -> 5.6-sol [WRONG]",100,2.88,3.86,4.14,3.87
+"rebuilt","claude-haiku-5.5 [INNOCENT]",100,0.32,0.2,2.02,0.2
+"rebuilt","grok-4.20-reasoning [INNOCENT]",100,0.26,0.36,1.42,0.5

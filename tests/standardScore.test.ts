@@ -9,9 +9,30 @@ import {
   type ProbeSample,
   type ThinkingSignatureCheckResult,
 } from "../src/core/index.js";
+import { standardFixture as fixture } from "./fixtures/standardScore.js";
 import { diagnostics } from "../scripts/score-lab/round13/candidate.js";
 import { crossCellContrast } from "../scripts/score-lab/round15/candidate.js";
 import { boundedSupport } from "../scripts/score-lab/round14/candidate.js";
+import {
+  crossCellPairExactMoment,
+  orthogonalDiagnostics,
+  scoreOrthogonal,
+  withinCellExactMoment,
+} from "../scripts/score-lab/round16/candidate.js";
+import {
+  crossPairConsistencyExactMoment,
+  diagnose as diagnoseV11,
+  scoreCandidate as scoreV11,
+  withinCellDispersionExactMoment,
+} from "../scripts/score-lab/round22/candidate.js";
+import {
+  diagnose as diagnoseV12,
+  scoreCandidate as scoreV12,
+} from "../scripts/score-lab/round28/candidate.js";
+import {
+  diagnose as diagnoseV13,
+  scoreCandidate as scoreV13,
+} from "../scripts/score-lab/round29/candidate.js";
 import {
   isStandard60,
   standardScoreDeduction,
@@ -21,52 +42,34 @@ import { tasks } from "../scripts/score-lab/selection.js";
 import thresholds from "../public/data/thresholds.json";
 import prompts from "../public/data/prompts.json";
 
-function fixture(colors = [0, 0, 255]) {
-  const samples: ProbeSample[] = [];
-  for (const task_id of tasks)
-    for (const lang of ["en", "zh"]) {
-      for (const [i, v] of colors.entries()) {
-        const format = task_id.startsWith("hex") ? "hex" : "rgb_triplet";
-        const raw_text = format === "hex" ? (v === 0 ? "#000000" : "#FFFFFF") : [v, v, v].join(",");
-        samples.push({
-          task_id,
-          lang,
-          rep: i + 1,
-          trial_key: [task_id, lang, i + 1].join("|"),
-          format,
-          raw_text,
-          parsed: parseColorResponse(raw_text, format),
-        });
-      }
-    }
-  const model = samplesToReferenceModel(samples, { id: "vendor/m", isCustom: false });
-  const library = {
-    models: [model],
-    modelCount: 1,
-    version: "test",
-    protocol: "rgb100",
-    generatedAt: "",
-  };
-  return {
-    library,
-    samples,
-    thresholds,
-    claimedModel: model.id,
-    stage: "stage1" as const,
-    plannedCalls: 60,
-    standardScorePolicy: "standard60-v1" as const,
-  };
-}
-
 describe("standard endpoint score", () => {
   it("uses the configured policy by default and keeps an explicit legacy override", async () => {
     const { standardScorePolicy, ...options } = fixture();
     const main = await verifyEndpoint(options);
-    const explicit = await verifyEndpoint({ ...options, standardScorePolicy: DEFAULT_STANDARD_SCORE_POLICY });
+    const explicit = await verifyEndpoint({
+      ...options,
+      standardScorePolicy: DEFAULT_STANDARD_SCORE_POLICY,
+    });
     const old = await verifyEndpoint({ ...options, standardScorePolicy: "legacy" });
     expect(main).toEqual(explicit);
     expect(old.scoreBreakdown?.standardScore).toBeUndefined();
-    if (DEFAULT_STANDARD_SCORE_POLICY !== "legacy") {
+    if (
+      [
+        "standard60-v5",
+        "standard60-v6",
+        "standard60-v7",
+        "standard60-v8",
+        "standard60-v9",
+        "standard60-v10",
+        "standard60-v11",
+        "standard60-v12",
+        "standard60-v13",
+      ].includes(DEFAULT_STANDARD_SCORE_POLICY)
+    ) {
+      // Self-identity: identical query and reference must never incur a color deduction.
+      expect(main.scoreBreakdown?.standardScore?.version).toBe(DEFAULT_STANDARD_SCORE_POLICY);
+      expect(main.matchScore).toBe(old.matchScore);
+    } else if (DEFAULT_STANDARD_SCORE_POLICY !== "legacy") {
       expect(main.scoreBreakdown?.standardScore?.version).toBe(DEFAULT_STANDARD_SCORE_POLICY);
       expect(main.matchScore).toBeLessThan(old.matchScore);
     } else {
@@ -89,9 +92,7 @@ describe("standard endpoint score", () => {
       { camouflage_variant: "paraphrase:p1" },
       { format: "rgb_triplet" as const },
     ]) {
-      expect(isStandard60([{ ...samples[0], ...replacement }, ...samples.slice(1)], 60)).toBe(
-        false,
-      );
+      expect(isStandard60([{ ...samples[0], ...replacement }, ...samples.slice(1)], 60)).toBe(false);
     }
     expect(
       isStandard60(
@@ -145,9 +146,7 @@ describe("standard endpoint score", () => {
     expect(b.matchScore).toBe(80);
     expect(b.headline).toContain("80");
     expect(b.scoreBreakdown?.effectiveCap).toBe(80);
-    expect(b.scoreBreakdown?.adjustments.filter((a) => a.code === "standard60_color")).toHaveLength(
-      1,
-    );
+    expect(b.scoreBreakdown?.adjustments.filter((a) => a.code === "standard60_color")).toHaveLength(1);
     const sig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
     const checked = applySignatureCheckToReport(b, sig);
     expect(checked.matchScore).toBe(80);
@@ -268,7 +267,19 @@ describe("standard endpoint score", () => {
     },
   );
 
-  it.each(["standard60-v3", "standard60-v4"] as const)(
+  it.each([
+    "standard60-v3",
+    "standard60-v4",
+    "standard60-v5",
+    "standard60-v6",
+    "standard60-v7",
+    "standard60-v8",
+    "standard60-v9",
+    "standard60-v10",
+    "standard60-v11",
+    "standard60-v12",
+    "standard60-v13",
+  ] as const)(
     "%s cannot relax the coverage ceiling or offset channel penalties on sparse references",
     async (policy) => {
       for (const [n, ceiling] of [
@@ -301,7 +312,19 @@ describe("standard endpoint score", () => {
     },
   );
 
-  it.each(["standard60-v3", "standard60-v4"] as const)(
+  it.each([
+    "standard60-v3",
+    "standard60-v4",
+    "standard60-v5",
+    "standard60-v6",
+    "standard60-v7",
+    "standard60-v8",
+    "standard60-v9",
+    "standard60-v10",
+    "standard60-v11",
+    "standard60-v12",
+    "standard60-v13",
+  ] as const)(
     "%s leaves blind, self audit, stage two, quick or camouflaged reports unchanged",
     async (policy) => {
       const opts = { ...fixture(), standardScorePolicy: policy };
@@ -320,4 +343,935 @@ describe("standard endpoint score", () => {
       }
     },
   );
+
+  it("matches brute-force permutation mean (=0) and variance for standard60-v5 exact moments", () => {
+    type RGB = readonly [number, number, number];
+    const allParts = (pts: RGB[], n: number) => {
+      const out: Array<{ x: RGB[]; y: RGB[] }> = [];
+      const go = (start: number, chosen: number[]) => {
+        if (chosen.length === n) {
+          const set = new Set(chosen);
+          out.push({ x: pts.filter((_, i) => set.has(i)), y: pts.filter((_, i) => !set.has(i)) });
+          return;
+        }
+        for (let i = start; i < pts.length; i++) go(i + 1, [...chosen, i]);
+      };
+      go(0, []);
+      return out;
+    };
+    const x1: RGB[] = [
+      [0, 0, 0],
+      [10, 20, 30],
+      [50, 10, 90],
+    ];
+    const y1: RGB[] = [
+      [5, 5, 5],
+      [10, 20, 30],
+      [80, 40, 10],
+      [20, 80, 10],
+    ];
+    const w = withinCellExactMoment(x1, y1)!;
+    const p1 = allParts([...x1, ...y1], x1.length);
+    const uVals = p1.map((p) => withinCellExactMoment(p.x, p.y)!.u);
+    const uMean = uVals.reduce((s, v) => s + v, 0) / uVals.length;
+    const uVar = uVals.reduce((s, v) => s + (v - uMean) ** 2, 0) / uVals.length;
+    expect(Math.abs(uMean)).toBeLessThan(1e-12);
+    expect(w.variance).toBeCloseTo(uVar, 12);
+
+    const x2: RGB[] = [
+      [1, 2, 3],
+      [10, 20, 30],
+    ];
+    const y2: RGB[] = [
+      [5, 5, 5],
+      [50, 50, 50],
+      [90, 10, 10],
+    ];
+    const c = crossCellPairExactMoment(x1.slice(0, 2), y1.slice(0, 3), x2, y2)!;
+    const pA = allParts([...x1.slice(0, 2), ...y1.slice(0, 3)], 2);
+    const pB = allParts([...x2, ...y2], 2);
+    const dVals: number[] = [];
+    for (const a of pA)
+      for (const b of pB) dVals.push(crossCellPairExactMoment(a.x, a.y, b.x, b.y)!.dot);
+    const dMean = dVals.reduce((s, v) => s + v, 0) / dVals.length;
+    const dVar = dVals.reduce((s, v) => s + (v - dMean) ** 2, 0) / dVals.length;
+    expect(Math.abs(dMean)).toBeLessThan(1e-12);
+    expect(c.variance).toBeCloseTo(dVar, 12);
+  });
+
+  it("reproduces standard60-v5, never penalizes identical high-entropy sets, and detects shifted matches", async () => {
+    const panels = [
+      [0, 0, 255],
+      [0, 255, 255],
+      [255, 255, 255],
+      [0, 0, 0, 255, 255, 255],
+    ].map((colors) => groupSamplesByCell(fixture(colors).samples));
+    // Self-identity: every panel compared against itself must produce normZ = 0 and 0 deduction.
+    for (const p of panels) {
+      const ev = standardScoreEvidence(p, p, "standard60-v5");
+      expect(ev.version).toBe("standard60-v5");
+      if (ev.version === "standard60-v5") {
+        expect(ev.normZ).toBe(0);
+        expect(ev.withinZ).toBeLessThanOrEqual(0);
+        expect(ev.crossZ).toBe(0);
+      }
+      expect(standardScoreDeduction(100, 0, ev)).toBe(0);
+    }
+    // Exact parity between production standardScore.ts and round16/candidate.ts across depths and channel penalties.
+    let checked = 0;
+    for (const q of panels) {
+      for (const ref of panels) {
+        for (const n of [8, 12, 15, 16, 20]) {
+          const r = Object.fromEntries(Object.entries(ref).slice(0, n));
+          const ev = standardScoreEvidence(q, r, "standard60-v5");
+          const d = orthogonalDiagnostics(q, r);
+          for (const channel of [0, 5, 10, 15]) {
+            for (let before = 75 - channel; before <= 100 - channel; before++) {
+              const capped = Math.min(before, ev.ceiling - channel);
+              const after = capped - standardScoreDeduction(capped, channel, ev);
+              expect(after).toBe(scoreOrthogonal(before, channel, d));
+              expect(after).toBeLessThanOrEqual(before);
+              if (n >= 16) {
+                expect(before - after).toBeLessThanOrEqual(6);
+                // Pre-channel 80 floor: never drops a match below 80 - channel when before >= 80 - channel.
+                if (before + channel >= 80) expect(after + channel).toBeGreaterThanOrEqual(80);
+              }
+              checked++;
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(8320);
+
+    // Subtle systematic fine shift that still passes legacy match verdict triggers bounded v5 deduction.
+    const qSamples: ProbeSample[] = [];
+    const rSamples: ProbeSample[] = [];
+    for (const task_id of tasks) {
+      for (const lang of ["en", "zh"] as const) {
+        const format = task_id.startsWith("hex") ? ("hex" as const) : ("rgb_triplet" as const);
+        const mk = (rgb: [number, number, number], rep: number): ProbeSample => {
+          const raw_text =
+            format === "hex"
+              ? "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("")
+              : rgb.join(",");
+          return {
+            task_id,
+            lang,
+            rep,
+            trial_key: [task_id, lang, rep].join("|"),
+            format,
+            raw_text,
+            parsed: parseColorResponse(raw_text, format),
+          };
+        };
+        qSamples.push(mk([100, 100, 100], 1), mk([100, 100, 100], 2), mk([103, 100, 100], 3));
+        rSamples.push(mk([100, 100, 100], 1), mk([103, 100, 100], 2), mk([103, 100, 100], 3));
+      }
+    }
+    const model = samplesToReferenceModel(rSamples, { id: "vendor/shifted", isCustom: false });
+    const opts = {
+      library: { models: [model], modelCount: 1, version: "test", protocol: "rgb100", generatedAt: "" },
+      samples: qSamples,
+      thresholds,
+      claimedModel: model.id,
+      stage: "stage1" as const,
+      plannedCalls: 60,
+      standardScorePolicy: "standard60-v5" as const,
+    };
+    const legacy = await verifyEndpoint({ ...opts, standardScorePolicy: "legacy" });
+    const next = await verifyEndpoint(opts);
+    expect(legacy.verdict).toBe("match");
+    expect(next.verdict).toBe("match");
+    const loss = legacy.matchScore - next.matchScore;
+    expect(loss).toBeGreaterThan(0);
+    expect(loss).toBeLessThanOrEqual(6);
+    expect(next.scoreBreakdown?.standardScore?.version).toBe("standard60-v5");
+    const arithmetic = next.scoreBreakdown!.adjustments.reduce(
+      (s, a) => Math.min(a.cap ?? Infinity, s + a.delta),
+      next.scoreBreakdown!.baseColorScore,
+    );
+    expect(arithmetic).toBe(next.matchScore);
+    const sig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const checkedSig = applySignatureCheckToReport(next, sig);
+    expect(checkedSig).toEqual(await verifyEndpoint({ ...opts, signatureCheck: sig }));
+    expect(checkedSig).toEqual(applySignatureCheckToReport(checkedSig, sig));
+  });
+
+  it("matches brute-force permutation mean (=0) and variance for standard60-v11 exact moments", () => {
+    type RGB = readonly [number, number, number];
+    const allParts = (pts: RGB[], n: number) => {
+      const out: Array<{ x: RGB[]; y: RGB[] }> = [];
+      const go = (start: number, chosen: number[]) => {
+        if (chosen.length === n) {
+          const set = new Set(chosen);
+          out.push({ x: pts.filter((_, i) => set.has(i)), y: pts.filter((_, i) => !set.has(i)) });
+          return;
+        }
+        for (let i = start; i < pts.length; i++) go(i + 1, [...chosen, i]);
+      };
+      go(0, []);
+      return out;
+    };
+    const x1: RGB[] = [
+      [0, 0, 0],
+      [12, 34, 56],
+      [200, 10, 90],
+    ];
+    const y1: RGB[] = [
+      [5, 5, 5],
+      [12, 34, 56],
+      [80, 40, 10],
+      [20, 180, 10],
+    ];
+    // 1. Off-diagonal multiscale dispersion moment (unequal depths 3 vs 4)
+    const disp = withinCellDispersionExactMoment(x1, y1)!;
+    const p1 = allParts([...x1, ...y1], x1.length);
+    const dVals = p1.map((p) => withinCellDispersionExactMoment(p.x, p.y)!.d);
+    const dMean = dVals.reduce((s, v) => s + v, 0) / dVals.length;
+    const dVar = dVals.reduce((s, v) => s + (v - dMean) ** 2, 0) / dVals.length;
+    expect(Math.abs(dMean)).toBeLessThan(1e-12);
+    expect(disp.variance).toBeCloseTo(dVar, 12);
+
+    // 2. Equal-weight cross-cell consistency moment (unequal depths 2v3 x 2v3)
+    const xA: RGB[] = [
+      [10, 20, 30],
+      [40, 50, 60],
+    ];
+    const yA: RGB[] = [
+      [10, 20, 30],
+      [40, 50, 60],
+      [90, 90, 90],
+    ];
+    const xB: RGB[] = [
+      [10, 20, 30],
+      [90, 90, 90],
+    ];
+    const yB: RGB[] = [
+      [40, 50, 60],
+      [40, 50, 60],
+      [10, 20, 30],
+    ];
+    const exactK = (a: RGB, b: RGB) =>
+      a[0] === b[0] && a[1] === b[1] && a[2] === b[2] ? 1 : 0;
+    const cons = crossPairConsistencyExactMoment(xA, yA, xB, yB, exactK)!;
+    const pA = allParts([...xA, ...yA], xA.length);
+    const pB = allParts([...xB, ...yB], xB.length);
+    const cVals: number[] = [];
+    const dotVals: number[] = [];
+    for (const a of pA)
+      for (const b of pB) {
+        const res = crossPairConsistencyExactMoment(a.x, a.y, b.x, b.y, exactK)!;
+        cVals.push(res.delta);
+        dotVals.push(res.dot);
+      }
+    const cMean = cVals.reduce((s, v) => s + v, 0) / cVals.length;
+    const cVar = cVals.reduce((s, v) => s + (v - cMean) ** 2, 0) / cVals.length;
+    const dotMean = dotVals.reduce((s, v) => s + v, 0) / dotVals.length;
+    const dotVar = dotVals.reduce((s, v) => s + (v - dotMean) ** 2, 0) / dotVals.length;
+    expect(Math.abs(cMean)).toBeLessThan(1e-12);
+    expect(cons.varDelta).toBeCloseTo(cVar, 12);
+    expect(Math.abs(dotMean)).toBeLessThan(1e-12);
+    expect(cons.varDot).toBeCloseTo(dotVar, 12);
+  });
+
+  it("keeps deterministic 18+3 and 3+18 unbalanced-depth identical models at 100 for v5 and v11", async () => {
+    const mkSample = (
+      task_id: string,
+      lang: "en" | "zh",
+      rep: number,
+      rgb: [number, number, number],
+    ): ProbeSample => {
+      const format = task_id.startsWith("hex") ? ("hex" as const) : ("rgb_triplet" as const);
+      const raw_text =
+        format === "hex"
+          ? "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("")
+          : rgb.join(",");
+      return {
+        task_id,
+        lang,
+        rep,
+        temperature: 1,
+        trial_key: `${task_id}|${lang}|${rep}`,
+        format,
+        raw_text,
+        parsed: parseColorResponse(raw_text, format),
+      };
+    };
+    const qSamples: ProbeSample[] = [];
+    const rSamples: ProbeSample[] = [];
+    for (const task_id of tasks) {
+      for (const lang of ["en", "zh"] as const) {
+        const isHex = task_id.startsWith("hex");
+        const color: [number, number, number] = isHex ? [0, 0, 255] : [255, 0, 0];
+        for (let rep = 1; rep <= 3; rep++) qSamples.push(mkSample(task_id, lang, rep, color));
+        const refDepth = isHex ? 18 : 3;
+        for (let rep = 1; rep <= refDepth; rep++) rSamples.push(mkSample(task_id, lang, rep, color));
+      }
+    }
+    const model = samplesToReferenceModel(rSamples, { id: "vendor/unbalanced-det", isCustom: false });
+    const baseOpts = {
+      library: { models: [model], modelCount: 1, version: "test", protocol: "rgb100", generatedAt: "" },
+      samples: qSamples,
+      thresholds,
+      claimedModel: model.id,
+      stage: "stage1" as const,
+      plannedCalls: 60,
+    };
+    const r5 = await verifyEndpoint({ ...baseOpts, standardScorePolicy: "standard60-v5" });
+    const r11 = await verifyEndpoint({ ...baseOpts, standardScorePolicy: "standard60-v11" });
+    expect(r5.matchScore).toBe(100);
+    expect(r11.matchScore).toBe(100);
+    expect(r11.scoreBreakdown?.standardScore?.version).toBe("standard60-v11");
+    if (r11.scoreBreakdown?.standardScore?.version === "standard60-v11") {
+      expect(r11.scoreBreakdown.standardScore.structNormZ).toBe(0);
+    }
+  });
+
+  it("reproduces frozen standard60-v11 exactly and preserves invariants on structural mismatch", async () => {
+    const panels = [
+      [0, 0, 255],
+      [0, 255, 255],
+      [255, 255, 255],
+      [0, 0, 0, 255, 255, 255],
+    ].map((colors) => groupSamplesByCell(fixture(colors).samples));
+    // Self-identity and draw-order / cell-order invariance
+    for (const p of panels) {
+      const reversed = Object.fromEntries(
+        Object.entries(p)
+          .reverse()
+          .map(([k, cell]) => [k, { ...cell, rgb_arr: [...cell.rgb_arr].reverse() }]),
+      );
+      for (const rhs of [p, reversed]) {
+        const ev = standardScoreEvidence(p, rhs, "standard60-v11");
+        expect(ev.version).toBe("standard60-v11");
+        if (ev.version === "standard60-v11") {
+          expect(ev.normZ).toBeCloseTo(0, 12);
+          expect(ev.structNormZ).toBeCloseTo(0, 12);
+        }
+        expect(standardScoreDeduction(100, 0, ev)).toBe(0);
+      }
+    }
+    // Exact parity between production standardScore.ts and round22/candidate.ts + Q<->R symmetry
+    let checked = 0;
+    for (const q of panels) {
+      for (const ref of panels) {
+        for (const n of [8, 12, 15, 16, 20]) {
+          const r = Object.fromEntries(Object.entries(ref).slice(0, n));
+          const ev = standardScoreEvidence(q, r, "standard60-v11");
+          const evFlip = standardScoreEvidence(r, q, "standard60-v11");
+          const d = diagnoseV11(q, r);
+          if (ev.version === "standard60-v11" && evFlip.version === "standard60-v11") {
+            expect(ev.structNormZ).toBeCloseTo(evFlip.structNormZ, 12);
+          }
+          for (const channel of [0, 5, 10, 15]) {
+            for (let before = 75 - channel; before <= 100 - channel; before++) {
+              const capped = Math.min(before, ev.ceiling - channel);
+              const after = capped - standardScoreDeduction(capped, channel, ev);
+              expect(after).toBe(scoreV11(before, channel, d));
+              expect(after).toBeLessThanOrEqual(before);
+              if (n >= 16) {
+                expect(before - after).toBeLessThanOrEqual(6);
+                if (before + channel >= 80) expect(after + channel).toBeGreaterThanOrEqual(80);
+              }
+              checked++;
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(8320);
+
+    // Pure dispersion shift (zero mean shift in every cell, fine RGB jitter) -> v11 catches while preserving verdict & signature replay
+    const qSamples: ProbeSample[] = [];
+    const rSamples: ProbeSample[] = [];
+    for (const task_id of tasks) {
+      for (const lang of ["en", "zh"] as const) {
+        const format = task_id.startsWith("hex") ? ("hex" as const) : ("rgb_triplet" as const);
+        const mk = (rgb: [number, number, number], rep: number): ProbeSample => {
+          const raw_text =
+            format === "hex"
+              ? "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("")
+              : rgb.join(",");
+          return {
+            task_id,
+            lang,
+            rep,
+            temperature: 1,
+            trial_key: [task_id, lang, rep].join("|"),
+            format,
+            raw_text,
+            parsed: parseColorResponse(raw_text, format),
+          };
+        };
+        // Query is tightly clustered at [100,100,100]; Reference has subtle symmetric spread around [100,100,100]
+        qSamples.push(mk([100, 100, 100], 1), mk([100, 100, 100], 2), mk([100, 100, 100], 3));
+        rSamples.push(
+          mk([97, 100, 100], 1),
+          mk([100, 103, 100], 2),
+          mk([103, 97, 100], 3),
+          mk([97, 100, 103], 4),
+          mk([100, 97, 97], 5),
+          mk([103, 103, 100], 6),
+        );
+      }
+    }
+    const model = samplesToReferenceModel(rSamples, { id: "vendor/disp-shift", isCustom: false });
+    const opts = {
+      library: { models: [model], modelCount: 1, version: "test", protocol: "rgb100", generatedAt: "" },
+      samples: qSamples,
+      thresholds,
+      claimedModel: model.id,
+      stage: "stage1" as const,
+      plannedCalls: 60,
+      standardScorePolicy: "standard60-v11" as const,
+    };
+    const legacy = await verifyEndpoint({ ...opts, standardScorePolicy: "legacy" });
+    const next = await verifyEndpoint(opts);
+    expect(legacy.verdict).toBe("match");
+    expect(next.verdict).toBe("match");
+    expect(next.topCandidates).toEqual(legacy.topCandidates);
+    expect(next.attributionGate).toEqual(legacy.attributionGate);
+    expect(next.recommendStage2).toBe(legacy.recommendStage2);
+    expect(next.scoreBreakdown?.standardScore?.version).toBe("standard60-v11");
+    expect(next.matchScore).toBeLessThan(legacy.matchScore);
+    const arithmetic = next.scoreBreakdown!.adjustments.reduce(
+      (s, a) => Math.min(a.cap ?? Infinity, s + a.delta),
+      next.scoreBreakdown!.baseColorScore,
+    );
+    expect(arithmetic).toBe(next.matchScore);
+    const sig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const checkedSig = applySignatureCheckToReport(next, sig);
+    expect(checkedSig).toEqual(await verifyEndpoint({ ...opts, signatureCheck: sig }));
+    expect(checkedSig).toEqual(applySignatureCheckToReport(checkedSig, sig));
+  });
+
+  it("reproduces frozen standard60-v12 exactly and enforces symmetry, 18+3 invariance, and E2E bounds", async () => {
+    const panels = [
+      [0, 0, 255],
+      [0, 255, 255],
+      [255, 255, 255],
+      [0, 0, 0, 255, 255, 255],
+    ].map((colors) => groupSamplesByCell(fixture(colors).samples));
+
+    // Self-identity and draw-order / cell-order invariance
+    for (const p of panels) {
+      const reversed = Object.fromEntries(
+        Object.entries(p)
+          .reverse()
+          .map(([k, cell]) => [k, { ...cell, rgb_arr: [...cell.rgb_arr].reverse() }]),
+      );
+      for (const rhs of [p, reversed]) {
+        const ev = standardScoreEvidence(p, rhs, "standard60-v12");
+        expect(ev.version).toBe("standard60-v12");
+        if (ev.version === "standard60-v12") {
+          expect(ev.omnibusP).toBe(1);
+          expect(ev.truncScore).toBe(0);
+        }
+        expect(standardScoreDeduction(100, 0, ev)).toBe(0);
+      }
+    }
+
+    // Exact 18+3 deterministic unbalanced-depth invariance
+    const qDet: ProbeSample[] = [];
+    const rDet: ProbeSample[] = [];
+    for (const task_id of tasks) {
+      const format = task_id.startsWith("hex_") ? ("hex" as const) : ("rgb_triplet" as const);
+      const rgb: [number, number, number] = task_id.startsWith("hex_") ? [0, 0, 255] : [255, 0, 0];
+      const raw_text = format === "hex" ? "#0000ff" : "255,0,0";
+      const parsed = parseColorResponse(raw_text, format);
+      for (const lang of ["en", "zh"] as const) {
+        for (let rep = 1; rep <= 3; rep++) {
+          qDet.push({ task_id, lang, rep, temperature: 1, trial_key: `${task_id}|${lang}|${rep}`, format, raw_text, parsed });
+        }
+        const nR = task_id.startsWith("hex_") ? 18 : 3;
+        for (let rep = 1; rep <= nR; rep++) {
+          rDet.push({ task_id, lang, rep, temperature: 1, trial_key: `${task_id}|${lang}|${rep}`, format, raw_text, parsed });
+        }
+      }
+    }
+    const detModel = samplesToReferenceModel(rDet, { id: "vendor/det-18-3", isCustom: false });
+    const detRep = await verifyEndpoint({
+      library: { models: [detModel], modelCount: 1, version: "test", protocol: "rgb100", generatedAt: "" },
+      samples: qDet,
+      thresholds,
+      claimedModel: detModel.id,
+      stage: "stage1",
+      plannedCalls: 60,
+      standardScorePolicy: "standard60-v12",
+    });
+    expect(detRep.matchScore).toBe(100);
+    expect(detRep.scoreBreakdown?.standardScore?.version).toBe("standard60-v12");
+    if (detRep.scoreBreakdown?.standardScore?.version === "standard60-v12") {
+      expect(detRep.scoreBreakdown.standardScore.omnibusP).toBe(1);
+    }
+
+    // Exact bit-for-bit parity vs frozen round28/candidate.ts + Q<->R symmetry across unequal depths
+    let checked = 0;
+    for (const q of panels) {
+      for (const ref of panels) {
+        for (const n of [8, 12, 15, 16, 20]) {
+          const r = Object.fromEntries(Object.entries(ref).slice(0, n));
+          const ev = standardScoreEvidence(q, r, "standard60-v12");
+          const evFlip = standardScoreEvidence(r, q, "standard60-v12");
+          const d = diagnoseV12(q, r);
+          expect(ev.version).toBe("standard60-v12");
+          if (ev.version === "standard60-v12" && evFlip.version === "standard60-v12") {
+            expect(ev.omnibusP).toBe(d.omnibusP);
+            expect(ev.omnibusP).toBe(evFlip.omnibusP);
+            expect(ev.truncScore).toBe(evFlip.truncScore);
+          }
+          for (const channel of [0, 5, 10, 15]) {
+            for (let before = 75 - channel; before <= 100 - channel; before++) {
+              const capped = Math.min(before, ev.ceiling - channel);
+              const after = capped - standardScoreDeduction(capped, channel, ev);
+              expect(after).toBe(scoreV12(before, channel, d));
+              expect(after).toBeLessThanOrEqual(before);
+              if (n >= 16) {
+                expect(before - after).toBeLessThanOrEqual(10);
+                if (before + channel >= 80) expect(after + channel).toBeGreaterThanOrEqual(80);
+              }
+              checked++;
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(8320);
+
+    // End-to-end dispersion shift: catches shift while keeping verdict, attribution, ranking & signature replay invariant
+    const qSamples: ProbeSample[] = [];
+    const rSamples: ProbeSample[] = [];
+    for (const task_id of tasks) {
+      for (const lang of ["en", "zh"] as const) {
+        const format = task_id.startsWith("hex") ? ("hex" as const) : ("rgb_triplet" as const);
+        const mk = (rgb: [number, number, number], rep: number): ProbeSample => {
+          const raw_text =
+            format === "hex"
+              ? "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("")
+              : rgb.join(",");
+          return {
+            task_id,
+            lang,
+            rep,
+            temperature: 1,
+            trial_key: [task_id, lang, rep].join("|"),
+            format,
+            raw_text,
+            parsed: parseColorResponse(raw_text, format),
+          };
+        };
+        qSamples.push(mk([100, 100, 100], 1), mk([100, 100, 100], 2), mk([100, 100, 100], 3));
+        rSamples.push(
+          mk([97, 100, 100], 1),
+          mk([100, 103, 100], 2),
+          mk([103, 97, 100], 3),
+          mk([97, 100, 103], 4),
+          mk([100, 97, 97], 5),
+          mk([103, 103, 100], 6),
+        );
+      }
+    }
+    const model = samplesToReferenceModel(rSamples, { id: "vendor/disp-shift-v12", isCustom: false });
+    const opts = {
+      library: { models: [model], modelCount: 1, version: "test", protocol: "rgb100", generatedAt: "" },
+      samples: qSamples,
+      thresholds,
+      claimedModel: model.id,
+      stage: "stage1" as const,
+      plannedCalls: 60,
+      standardScorePolicy: "standard60-v12" as const,
+    };
+    const legacy = await verifyEndpoint({ ...opts, standardScorePolicy: "legacy" });
+    const next = await verifyEndpoint(opts);
+    expect(legacy.verdict).toBe("match");
+    expect(next.verdict).toBe("match");
+    expect(next.topCandidates).toEqual(legacy.topCandidates);
+    expect(next.attributionGate).toEqual(legacy.attributionGate);
+    expect(next.recommendStage2).toBe(legacy.recommendStage2);
+    expect(next.scoreBreakdown?.standardScore?.version).toBe("standard60-v12");
+    expect(next.matchScore).toBeLessThan(legacy.matchScore);
+    const arithmetic = next.scoreBreakdown!.adjustments.reduce(
+      (s, a) => Math.min(a.cap ?? Infinity, s + a.delta),
+      next.scoreBreakdown!.baseColorScore,
+    );
+    expect(arithmetic).toBe(next.matchScore);
+    const sig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const checkedSig = applySignatureCheckToReport(next, sig);
+    expect(checkedSig).toEqual(await verifyEndpoint({ ...opts, signatureCheck: sig }));
+    expect(checkedSig).toEqual(applySignatureCheckToReport(checkedSig, sig));
+  });
+
+  it("excludes non-standard keys from standard60-v12 coverage and ceiling checks", () => {
+    const black = groupSamplesByCell(fixture([0, 0, 0]).samples);
+    const stdEntries = Object.entries(black).slice(0, 15);
+    const sampleCell = stdEntries[0][1];
+    const query = Object.fromEntries([...stdEntries, ["unknown|en", sampleCell]]);
+    const ev = standardScoreEvidence(query, query, "standard60-v12");
+    expect(ev).toMatchObject({
+      version: "standard60-v12",
+      pairedCells: 15,
+      ceiling: 84,
+      reason: "coverage",
+      permutations: 0,
+      omnibusP: 1,
+    });
+    expect(standardScoreDeduction(100, 0, ev)).toBe(0);
+    expect(standardScoreDeduction(84, 0, ev)).toBe(0);
+  });
+
+  it("preserves permutation bonus before channel penalties and replays signature checks idempotently under standard60-v12", async () => {
+    const opts = { ...fixture([0, 0, 0]), standardScorePolicy: "standard60-v12" as const };
+    const ignoredSig = { status: "ignored_by_proxy" } as ThinkingSignatureCheckResult;
+    const legacyIgnored = await verifyEndpoint({
+      ...opts,
+      standardScorePolicy: "legacy",
+      signatureCheck: ignoredSig,
+    });
+    const v12Ignored = await verifyEndpoint({ ...opts, signatureCheck: ignoredSig });
+    expect(v12Ignored.verdict).toBe("match");
+    expect(v12Ignored.scoreBreakdown?.baseColorScore).toBe(100);
+    expect(v12Ignored.scoreBreakdown?.channelPenaltyApplied).toBe(8);
+    expect(v12Ignored.matchScore).toBe(95);
+    expect(v12Ignored.matchScore).toBe(legacyIgnored.matchScore);
+
+    const v12Base = await verifyEndpoint(opts);
+    const statuses = [
+      "verified_strict",
+      "forged_uuid_signature",
+      "ignored_by_proxy",
+    ] as const;
+    for (const status of statuses) {
+      const sig = { status } as ThinkingSignatureCheckResult;
+      const direct = await verifyEndpoint({ ...opts, signatureCheck: sig });
+      const replayed = applySignatureCheckToReport(v12Base, sig);
+      expect(replayed).toEqual(direct);
+      expect(applySignatureCheckToReport(replayed, sig)).toEqual(direct);
+    }
+    const forgedSig = { status: "forged_uuid_signature" } as ThinkingSignatureCheckResult;
+    const strictSig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const cycled = applySignatureCheckToReport(
+      applySignatureCheckToReport(applySignatureCheckToReport(v12Ignored, strictSig), forgedSig),
+      ignoredSig,
+    );
+    expect(cycled).toEqual(v12Ignored);
+  });
+
+  it("enforces exact histogram enumeration, invariances, parity, channel contracts, and replay fidelity for standard60-v13", async () => {
+    // (a) Exact weighted histogram enumeration on Codex's 19-black-1-cell 3v6 IID counterexample
+    // Identical 1/84 exact p-value across distinct cell positions (hex_calm|zh and hex_calm|en).
+    const black3 = groupSamplesByCell(fixture([0, 0, 0]).samples);
+    const black6 = groupSamplesByCell(fixture([0, 0, 0, 0, 0, 0]).samples);
+    for (const activeKey of ["hex_calm|zh", "hex_calm|en"] as const) {
+      const qCe = {
+        ...black3,
+        [activeKey]: {
+          ...black3[activeKey],
+          rgb_arr: [
+            [255, 0, 0],
+            [255, 0, 0],
+            [255, 0, 0],
+          ] as [number, number, number][],
+        },
+      };
+      const rCe = { ...black6 };
+      const evCe = standardScoreEvidence(qCe, rCe, "standard60-v13", { seed: 42 });
+      const dCe = diagnoseV13(qCe, rCe, { seed: 42 });
+      expect(evCe).toMatchObject({
+        version: "standard60-v13",
+        method: "exact-histogram",
+        seed: null,
+        pNumerator: "1",
+        pDenominator: "84",
+        pairedCells: 20,
+        ceiling: 100,
+      });
+      if (evCe.version === "standard60-v13") {
+        expect(evCe.omnibusP).toBeCloseTo(1 / 84, 12);
+        expect(evCe.pNumerator).toBe(dCe.pNumerator);
+        expect(evCe.pDenominator).toBe(dCe.pDenominator);
+      }
+      expect(92 - standardScoreDeduction(92, 0, evCe)).toBe(scoreV13(92, 0, dCe));
+    }
+
+    // (b) Self-identity & draw-order / cell-order invariance
+    const panels = [
+      [0, 0, 255],
+      [0, 255, 255],
+      [255, 255, 255],
+      [0, 0, 0, 255, 255, 255],
+    ].map((colors) => groupSamplesByCell(fixture(colors).samples));
+    for (const p of panels) {
+      const reversed = Object.fromEntries(
+        Object.entries(p)
+          .reverse()
+          .map(([k, cell]) => [k, { ...cell, rgb_arr: [...cell.rgb_arr].reverse() }]),
+      );
+      for (const rhs of [p, reversed]) {
+        const ev = standardScoreEvidence(p, rhs, "standard60-v13", { seed: 2029 });
+        expect(ev.version).toBe("standard60-v13");
+        if (ev.version === "standard60-v13") {
+          expect(ev.omnibusP).toBe(1);
+        }
+        expect(standardScoreDeduction(100, 0, ev)).toBe(0);
+      }
+    }
+
+    // (c) Deterministic 18+3 unbalanced-depth invariance
+    const qDet: ProbeSample[] = [];
+    const rDet: ProbeSample[] = [];
+    for (const task_id of tasks) {
+      const format = task_id.startsWith("hex_") ? ("hex" as const) : ("rgb_triplet" as const);
+      const raw_text = format === "hex" ? "#0000ff" : "255,0,0";
+      const parsed = parseColorResponse(raw_text, format);
+      for (const lang of ["en", "zh"] as const) {
+        for (let rep = 1; rep <= 3; rep++) {
+          qDet.push({
+            task_id,
+            lang,
+            rep,
+            temperature: 1,
+            trial_key: `${task_id}|${lang}|${rep}`,
+            format,
+            raw_text,
+            parsed,
+          });
+        }
+        const nR = task_id.startsWith("hex_") ? 18 : 3;
+        for (let rep = 1; rep <= nR; rep++) {
+          rDet.push({
+            task_id,
+            lang,
+            rep,
+            temperature: 1,
+            trial_key: `${task_id}|${lang}|${rep}`,
+            format,
+            raw_text,
+            parsed,
+          });
+        }
+      }
+    }
+    const detModel = samplesToReferenceModel(rDet, { id: "vendor/det-18-3-v13", isCustom: false });
+    const detRep = await verifyEndpoint({
+      library: { models: [detModel], modelCount: 1, version: "test", protocol: "rgb100", generatedAt: "" },
+      samples: qDet,
+      thresholds,
+      claimedModel: detModel.id,
+      stage: "stage1",
+      plannedCalls: 60,
+      standardScorePolicy: "standard60-v13",
+    });
+    expect(detRep.matchScore).toBe(100);
+    expect(detRep.scoreBreakdown?.standardScore).toMatchObject({
+      version: "standard60-v13",
+      method: "exact-histogram",
+      omnibusP: 1,
+    });
+
+    // (d) Non-standard extra key filtering (15 standard + 1 "unknown|en" -> coverage ceiling 84)
+    const stdEntries = Object.entries(black3).slice(0, 15);
+    const nonStdQuery = Object.fromEntries([...stdEntries, ["unknown|en", stdEntries[0][1]]]);
+    const evNonStd = standardScoreEvidence(nonStdQuery, nonStdQuery, "standard60-v13", { seed: 42 });
+    expect(evNonStd).toMatchObject({
+      version: "standard60-v13",
+      pairedCells: 15,
+      ceiling: 84,
+      reason: "coverage",
+      permutations: 0,
+      method: "exact-histogram",
+      seed: null,
+      omnibusP: 1,
+      pNumerator: "1",
+      pDenominator: "1",
+    });
+    expect(standardScoreDeduction(100, 0, evNonStd)).toBe(0);
+    expect(standardScoreDeduction(84, 0, evNonStd)).toBe(0);
+
+    // (e) Exact Q <-> R symmetry under explicit seed + bit-for-bit parity vs frozen candidate.ts
+    // plus explicit 4-case channel-penalty contract check.
+    let checked = 0;
+    for (const q of panels) {
+      for (const ref of panels) {
+        for (const n of [12, 15, 16, 20]) {
+          const r = Object.fromEntries(Object.entries(ref).slice(0, n));
+          const ev = standardScoreEvidence(q, r, "standard60-v13", { seed: 777 });
+          const evFlip = standardScoreEvidence(r, q, "standard60-v13", { seed: 777 });
+          const d = diagnoseV13(q, r, { seed: 777 });
+          expect(ev.version).toBe("standard60-v13");
+          if (ev.version === "standard60-v13" && evFlip.version === "standard60-v13") {
+            expect(ev.method).toBe(d.method);
+            expect(ev.pNumerator).toBe(d.pNumerator);
+            expect(ev.pDenominator).toBe(d.pDenominator);
+            expect(ev.omnibusP).toBe(d.omnibusP);
+            expect(ev.pNumerator).toBe(evFlip.pNumerator);
+            expect(ev.pDenominator).toBe(evFlip.pDenominator);
+            expect(ev.truncScore).toBe(evFlip.truncScore);
+          }
+          for (const channel of [0, 8, 10]) {
+            for (const before of [72, 84, 90, 95, 100]) {
+              const capped = ev.ceiling < 100 ? Math.min(before, ev.ceiling - channel) : before;
+              const after = capped - standardScoreDeduction(capped, channel, ev);
+              expect(after).toBe(scoreV13(before, channel, d));
+              expect(after).toBeLessThanOrEqual(before);
+              if (n >= 16) {
+                expect(before - after).toBeLessThanOrEqual(6);
+                if (before + channel >= 80) expect(after + channel).toBeGreaterThanOrEqual(80);
+              }
+              checked++;
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(960);
+
+    // Explicit 4-case channel-penalty contract on ceiling=100 (ded=0 / ded=6) and ceiling=84
+    const baseEv = standardScoreEvidence(black3, black3, "standard60-v13", { seed: 42 });
+    if (baseEv.version !== "standard60-v13") throw Error("policy mismatch");
+    const evDed0 = { ...baseEv, ceiling: 100, pNumerator: "1", pDenominator: "1", omnibusP: 1 };
+    const evDed6 = { ...baseEv, ceiling: 100, pNumerator: "1", pDenominator: "4000", omnibusP: 1 / 4000 };
+    const evCap84 = { ...baseEv, pairedCells: 15, ceiling: 84, reason: "coverage" as const, pNumerator: "1", pDenominator: "1", omnibusP: 1 };
+    const applyChannelContract = (before: number, ch: number, ev: typeof baseEv) => {
+      const capped = ev.ceiling < 100 ? Math.min(before, ev.ceiling - ch) : before;
+      return capped - standardScoreDeduction(capped, ch, ev);
+    };
+    expect(applyChannelContract(95, 8, evDed0)).toBe(95);
+    expect(applyChannelContract(95, 8, evDed6)).toBe(89);
+    expect(applyChannelContract(90, 8, evCap84)).toBe(76);
+    expect(applyChannelContract(72, 10, evDed6)).toBe(70);
+
+    // (f) Live random-seed generation (seed !== null on large state space) + zero-repermutation replay idempotence
+    const qSamples: ProbeSample[] = [];
+    const rSamples: ProbeSample[] = [];
+    for (const task_id of tasks) {
+      for (const lang of ["en", "zh"] as const) {
+        const format = task_id.startsWith("hex") ? ("hex" as const) : ("rgb_triplet" as const);
+        const mk = (rgb: [number, number, number], rep: number): ProbeSample => {
+          const raw_text =
+            format === "hex"
+              ? "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("")
+              : rgb.join(",");
+          return {
+            task_id,
+            lang,
+            rep,
+            temperature: 1,
+            trial_key: [task_id, lang, rep].join("|"),
+            format,
+            raw_text,
+            parsed: parseColorResponse(raw_text, format),
+          };
+        };
+        qSamples.push(mk([100, 100, 100], 1), mk([100, 100, 100], 2), mk([100, 100, 100], 3));
+        rSamples.push(
+          mk([97, 100, 100], 1),
+          mk([100, 103, 100], 2),
+          mk([103, 97, 100], 3),
+          mk([97, 100, 103], 4),
+          mk([100, 97, 97], 5),
+          mk([103, 103, 100], 6),
+        );
+      }
+    }
+    const dispModel = samplesToReferenceModel(rSamples, { id: "vendor/disp-shift-v13", isCustom: false });
+    const dispOpts = {
+      library: { models: [dispModel], modelCount: 1, version: "test", protocol: "rgb100", generatedAt: "" },
+      samples: qSamples,
+      thresholds,
+      claimedModel: dispModel.id,
+      stage: "stage1" as const,
+      plannedCalls: 60,
+      standardScorePolicy: "standard60-v13" as const,
+    };
+    const legacyDisp = await verifyEndpoint({ ...dispOpts, standardScorePolicy: "legacy" });
+    const liveV13 = await verifyEndpoint(dispOpts);
+    expect(legacyDisp.verdict).toBe("match");
+    expect(liveV13.verdict).toBe("match");
+    expect(liveV13.topCandidates).toEqual(legacyDisp.topCandidates);
+    expect(liveV13.attributionGate).toEqual(legacyDisp.attributionGate);
+    expect(liveV13.recommendStage2).toBe(legacyDisp.recommendStage2);
+    expect(liveV13.matchScore).toBeLessThan(legacyDisp.matchScore);
+    const liveEv = liveV13.scoreBreakdown?.standardScore;
+    expect(liveEv?.version).toBe("standard60-v13");
+    if (liveEv?.version !== "standard60-v13") throw Error("policy mismatch");
+    expect(liveEv.method).toBe("mc-stratified");
+    expect(liveEv.permutations).toBe(3999);
+    expect(liveEv.seed).not.toBeNull();
+    expect(typeof liveEv.seed).toBe("number");
+    const arithmetic = liveV13.scoreBreakdown!.adjustments.reduce(
+      (s, a) => Math.min(a.cap ?? Infinity, s + a.delta),
+      liveV13.scoreBreakdown!.baseColorScore,
+    );
+    expect(arithmetic).toBe(liveV13.matchScore);
+
+    // Replay idempotence across signature statuses with ZERO re-permutation (exact deep equality on standardScore)
+    const liveSnapshot = JSON.parse(JSON.stringify(liveV13));
+    const statuses = [
+      "verified_strict",
+      "forged_uuid_signature",
+      "ignored_by_proxy",
+    ] as const;
+    for (const status of statuses) {
+      const sig = { status } as ThinkingSignatureCheckResult;
+      const replayed = applySignatureCheckToReport(liveSnapshot, sig);
+      const replayedTwice = applySignatureCheckToReport(replayed, sig);
+      const directSameSeed = await verifyEndpoint({
+        ...dispOpts,
+        standardScoreSeed: liveEv.seed!,
+        signatureCheck: sig,
+      });
+      expect(replayed.scoreBreakdown?.standardScore).toEqual(liveEv);
+      expect(replayed).toEqual(replayedTwice);
+      expect(replayed).toEqual(directSameSeed);
+    }
+
+    // Confirm permutation bonus + ignored_by_proxy keeps 95 on identical black fixture
+    const blackOpts = {
+      ...fixture([0, 0, 0]),
+      standardScorePolicy: "standard60-v13" as const,
+      standardScoreSeed: 42,
+    };
+    const ignoredSig = { status: "ignored_by_proxy" } as ThinkingSignatureCheckResult;
+    const v13Ignored = await verifyEndpoint({ ...blackOpts, signatureCheck: ignoredSig });
+    expect(v13Ignored.matchScore).toBe(95);
+    const strictSig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const forgedSig = { status: "forged_uuid_signature" } as ThinkingSignatureCheckResult;
+    const cycledV13 = applySignatureCheckToReport(
+      applySignatureCheckToReport(applySignatureCheckToReport(v13Ignored, strictSig), forgedSig),
+      ignoredSig,
+    );
+    expect(cycledV13).toEqual(v13Ignored);
+
+    // (g) K = 3,888 exact-histogram states (4^2 * 3^5): O(K log K) matches frozen O(K^2) candidate bit-for-bit
+    const q3888 = groupSamplesByCell(fixture([0, 0, 0]).samples);
+    const r3888 = groupSamplesByCell(fixture([0, 0, 0, 0, 0, 0]).samples);
+    const allKeys = Object.keys(q3888).sort();
+    const redRgb: [number, number, number] = [100, 0, 0];
+    const blkRgb: [number, number, number] = [0, 0, 0];
+    // 2 cells with 3 red + 6 black => 4 histogram states each (0..3 red in Q)
+    for (let idx = 0; idx < 2; idx++) {
+      const k = allKeys[idx];
+      q3888[k] = { ...q3888[k], n_valid: 3, rgb_arr: [redRgb, redRgb, redRgb] };
+      r3888[k] = { ...r3888[k], n_valid: 6, rgb_arr: [blkRgb, blkRgb, blkRgb, blkRgb, blkRgb, blkRgb] };
+    }
+    // 5 cells with 2 red + 4 black (n=3, m=3) => 3 histogram states each (0..2 red in Q)
+    for (let idx = 2; idx < 7; idx++) {
+      const k = allKeys[idx];
+      q3888[k] = { ...q3888[k], n_valid: 3, rgb_arr: [redRgb, redRgb, blkRgb] };
+      r3888[k] = { ...r3888[k], n_valid: 3, rgb_arr: [blkRgb, blkRgb, blkRgb] };
+    }
+    const ev3888 = standardScoreEvidence(q3888, r3888, "standard60-v13");
+    const cand3888 = diagnoseV13(q3888, r3888);
+    expect(ev3888.version).toBe("standard60-v13");
+    if (ev3888.version === "standard60-v13") {
+      expect(ev3888.method).toBe("exact-histogram");
+      expect(ev3888.permutations).toBe(3888);
+      expect(ev3888.pNumerator).toBe(cand3888.pNumerator);
+      expect(ev3888.pDenominator).toBe(cand3888.pDenominator);
+      expect(ev3888.omnibusP).toBe(cand3888.omnibusP);
+      expect(ev3888.truncScore).toBe(cand3888.truncScore);
+      expect(ev3888.groupP).toEqual(cand3888.groupP);
+    }
+  });
 });

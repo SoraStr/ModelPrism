@@ -1,0 +1,15 @@
+study,omit,same90,open90,same95,open95
+"s6a","none",4176,48,1163,0
+"s6a","spread",4312,144,1163,0
+"s6a","repeat",4184,48,1163,0
+"s6a","target",4176,48,1299,0
+"s6a","contrast",4196,72,1163,0
+"s6a","gapLimit",4150,38,1163,0
+"s6a","recurrenceLimit",4164,42,1161,0
+"rebuilt","none",4382,222,1428,20
+"rebuilt","spread",4494,262,1428,20
+"rebuilt","repeat",4416,244,1428,20
+"rebuilt","target",4382,222,1618,34
+"rebuilt","contrast",4410,248,1428,20
+"rebuilt","gapLimit",4356,214,1428,20
+"rebuilt","recurrenceLimit",4370,222,1428,20

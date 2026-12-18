@@ -1,0 +1,13 @@
+study,omit,same90,open90,same95,open95
+"s6a","none",4154,84,1201,0
+"s6a","spread",4298,174,1201,0
+"s6a","repeat",4174,84,1203,0
+"s6a","target",4154,84,1341,2
+"s6a","contrast",4166,108,1201,2
+"s6a","gapLimit",4126,74,1201,0
+"rebuilt","none",4242,198,1397,18
+"rebuilt","spread",4360,244,1397,18
+"rebuilt","repeat",4292,214,1397,18
+"rebuilt","target",4242,198,1589,36
+"rebuilt","contrast",4276,214,1397,18
+"rebuilt","gapLimit",4226,196,1397,18

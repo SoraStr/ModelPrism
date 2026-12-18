@@ -291,11 +291,11 @@ export function synthesizeModelOutcome(params: {
         status: "verified_match",
         ...comp,
         headline: zh
-          ? `验证一致（综合 ${comp.compositeScore} 分，常规 ${usableStdRep.matchScore} / 伪装 ${usableStlRep.matchScore}）`
-          : `Verified Match (Composite ${comp.compositeScore}, Standard ${usableStdRep.matchScore} / Stealth ${usableStlRep.matchScore})`,
+          ? `与参考相符（综合 ${comp.compositeScore} 分，常规 ${usableStdRep.matchScore} / 隐蔽 ${usableStlRep.matchScore}）`
+          : `Matches Reference (Composite ${comp.compositeScore}, Standard ${usableStdRep.matchScore} / Stealth ${usableStlRep.matchScore})`,
         explanation: zh
-          ? "常规测试与伪装测试均与参考样本一致，未发现替换。"
-          : "Both Standard and Stealth tests align with the reference.",
+          ? "常规与隐蔽两组探测均与参考样本相符，未见明显分布偏离。"
+          : "Both standard and stealth probes align with the reference profile, with no obvious distribution shift observed.",
         standardResult,
         stealthResult,
         ...(jointResult ? { jointResult } : {}),
@@ -664,8 +664,8 @@ export function evaluateSuspicionChecklist(params: {
                 ? `未发现明确替换。${promptOffset.map((m) => m.requestModelId).join("、")} 的伪装测试与参考一致，常规测试有偏移。`
                 : `Stealth matched the reference despite a Standard shift on ${promptOffset.map((m) => m.requestModelId).join(", ")}.`
               : zh
-                ? "已检模型与各自参考样本一致，未发现模型替换。"
-                : "Checked models align with their reference models.";
+                ? "已检模型的回答与各自参考样本相符，未见明显替换偏移。"
+                : "Checked models align with their references, with no clear substitution shift observed.";
       checklist.push({
         id,
         title: zh ? "模型一致性 / 替换" : "Model Identity / Substitution",
@@ -688,45 +688,115 @@ export function evaluateSuspicionChecklist(params: {
           m.jointResult?.report.attributionGate?.reason === "excess_dispersion"
       );
       const lowCutoffMismatches = finished.filter((m) => m.status === "mismatch_unattributed");
+      const mixedTeleModels = Array.from(new Set(mixedTele.map((x) => x.modelId)));
+      const dispRejectedModels = Array.from(new Set(dispRejected.map((m) => m.requestModelId)));
+      const tokenVarModels = Array.from(new Set(tokenVar.map((x) => x.modelId)));
+      const lowCutoffModels = Array.from(new Set(lowCutoffMismatches.map((m) => m.requestModelId)));
       const affected = Array.from(
         new Set([
-          ...mixedTele.map((x) => x.modelId),
-          ...tokenVar.map((x) => x.modelId),
-          ...dispRejected.map((m) => m.requestModelId),
-          ...lowCutoffMismatches.map((m) => m.requestModelId),
+          ...mixedTeleModels,
+          ...tokenVarModels,
+          ...dispRejectedModels,
+          ...lowCutoffModels,
         ])
       );
-      const tokenVarModels = Array.from(new Set(tokenVar.map((x) => x.modelId)));
+      const bothMixedAndDisp = mixedTeleModels.filter((m) => dispRejectedModels.includes(m));
+      const onlyMixedModels = mixedTeleModels.filter((m) => !dispRejectedModels.includes(m));
+      const onlyDispModels = dispRejectedModels.filter((m) => !mixedTeleModels.includes(m));
+      const lowCutoffOnlyModels = lowCutoffModels.filter(
+        (m) =>
+          !mixedTeleModels.includes(m) &&
+          !dispRejectedModels.includes(m) &&
+          !tokenVarModels.includes(m)
+      );
       const hasAnySignal =
-        mixedTele.length > 0 ||
-        dispRejected.length > 0 ||
-        tokenVar.length > 0 ||
-        lowCutoffMismatches.length > 0;
+        mixedTeleModels.length > 0 ||
+        dispRejectedModels.length > 0 ||
+        tokenVarModels.length > 0 ||
+        lowCutoffModels.length > 0;
       const status: SuspicionCheckStatus = hasAnySignal ? "signal" : "clear";
-      const summary =
-        mixedTele.length > 0 && dispRejected.length > 0
-          ? zh
-            ? `在 ${affected.join("、")} 中观测到相同题目出现多种响应标识特征，且颜色分布比参考更分散。可能存在多供应商路由或负载均衡，但不必然代表底层混入了不同模型。`
-            : `Observed multiple response signature formats and wider color dispersion than reference on ${affected.join(", ")}. This may reflect multi-provider routing or load balancing rather than proven mixing of different models.`
-          : mixedTele.length > 0
-            ? zh
-              ? `在 ${affected.join("、")} 中观测到同一次检测出现多种上游响应标识特征。可能存在多供应商路由或渠道负载均衡，尚不能据此确认底层混入不同模型。`
-              : `Observed multiple upstream response signature formats within one run on ${affected.join(", ")}. This may reflect multi-provider load balancing rather than mixed underlying models.`
-            : dispRejected.length > 0
-              ? zh
-                ? `在 ${affected.join("、")} 中观测到相同题目的颜色分布比参考基线更分散。可能存在多供应商路由、参数波动或混合渠道，尚不能单凭此项确认混入不同模型。`
-                : `Observed wider within-prompt color dispersion than reference on ${affected.join(", ")}. This may reflect multi-provider routing, sampling variance, or mixed pools rather than confirmed model mixing.`
-              : tokenVar.length > 0
-                ? zh
-                  ? `在 ${tokenVarModels.join("、")} 中观测到相同题目的输入 Token 账单上下波动。可能存在动态系统提示词或跨渠道路由。`
-                  : `Observed fluctuating input token counts on identical prompts for ${tokenVarModels.join(", ")}. This may indicate dynamic system prompts or multi-channel routing.`
-                : lowCutoffMismatches.length > 0
-                  ? zh
-                    ? `观测到 ${affected.join("、")} 偏离参考样本且未匹配到单一库内模型。可能是未收录模型、系统提示词偏移或多渠道路由。`
-                    : `Observed divergence on ${affected.join(", ")} without a single close library match. This could reflect an unlisted model, prompt offset, or multi-channel routing.`
-                  : zh
-                    ? "响应特征与回答稳定性正常，未观测到明显的渠道分裂迹象。"
-                    : "Response signatures and consistency look normal; no channel-splitting signals observed.";
+
+      const clauses: string[] = [];
+      if (bothMixedAndDisp.length > 0) {
+        clauses.push(
+          zh
+            ? `在 ${bothMixedAndDisp.join("、")} 中观测到多种上游响应或计费特征，且颜色分布比参考更分散。`
+            : `Observed multiple upstream response or billing patterns and wider color dispersion than reference on ${bothMixedAndDisp.join(", ")}.`
+        );
+      }
+      if (onlyMixedModels.length > 0) {
+        clauses.push(
+          zh
+            ? `在 ${onlyMixedModels.join("、")} 中观测到同一次检测出现多种上游响应或计费特征。`
+            : `Observed multiple upstream response or billing patterns within one run on ${onlyMixedModels.join(", ")}.`
+        );
+      }
+      if (onlyDispModels.length > 0) {
+        clauses.push(
+          zh
+            ? `在 ${onlyDispModels.join("、")} 中观测到相同题目的颜色分布比参考基线更分散。`
+            : `Observed wider within-prompt color dispersion than reference on ${onlyDispModels.join(", ")}.`
+        );
+      }
+      if (tokenVarModels.length > 0) {
+        clauses.push(
+          zh
+            ? `在 ${tokenVarModels.join("、")} 中观测到相同题目的输入 Token 账单上下波动。`
+            : `Observed fluctuating input token counts on identical prompts for ${tokenVarModels.join(", ")}.`
+        );
+      }
+      if (lowCutoffOnlyModels.length > 0) {
+        clauses.push(
+          zh
+            ? `观测到 ${lowCutoffOnlyModels.join("、")} 偏离参考样本且未匹配到单一库内模型。`
+            : `Observed divergence on ${lowCutoffOnlyModels.join(", ")} without a single close library match.`
+        );
+      }
+
+      let summary: string;
+      if (clauses.length === 0) {
+        summary = zh
+          ? "响应特征与回答稳定性正常，未观测到明显的渠道分裂迹象。"
+          : "Response signatures and consistency look normal; no channel-splitting signals observed.";
+      } else if (clauses.length === 1) {
+        if (bothMixedAndDisp.length > 0) {
+          summary =
+            clauses[0] +
+            (zh
+              ? "可能存在多供应商路由或负载均衡，但不必然代表底层混入了不同模型。"
+              : " This may reflect multi-provider routing or load balancing rather than proven mixing of different models.");
+        } else if (onlyMixedModels.length > 0) {
+          summary =
+            clauses[0] +
+            (zh
+              ? "可能存在多供应商路由或渠道负载均衡，尚不能据此确认底层混入不同模型。"
+              : " This may reflect multi-provider load balancing rather than mixed underlying models.");
+        } else if (onlyDispModels.length > 0) {
+          summary =
+            clauses[0] +
+            (zh
+              ? "可能存在多供应商路由、参数波动或混合渠道，尚不能单凭此项确认混入不同模型。"
+              : " This may reflect multi-provider routing, sampling variance, or mixed pools rather than confirmed model mixing.");
+        } else if (tokenVarModels.length > 0) {
+          summary =
+            clauses[0] +
+            (zh
+              ? "可能存在动态系统提示词或跨渠道路由。"
+              : " This may indicate dynamic system prompts or multi-channel routing.");
+        } else {
+          summary =
+            clauses[0] +
+            (zh
+              ? "可能是未收录模型、系统提示词偏移或多渠道路由。"
+              : " This could reflect an unlisted model, prompt offset, or multi-channel routing.");
+        }
+      } else {
+        summary =
+          clauses.join(zh ? "" : " ") +
+          (zh
+            ? "这些迹象可能反映多供应商路由、负载均衡、动态提示词或渠道波动，但不必然代表底层混入了不同模型，尚不能据此确认。"
+            : " These signals may reflect multi-provider routing, load balancing, dynamic prompts, or channel variance rather than confirmed mixing of different models.");
+      }
       checklist.push({
         id,
         title: zh ? "多渠道 / 路由分裂迹象" : "Multi-Channel / Routing Signals",
@@ -856,11 +926,11 @@ export function evaluateSuspicionChecklist(params: {
               : `Detected ${unattr.length} unattributed anomaly; see per-model cards below.`
             : notableAnoms.length > 0
               ? zh
-                ? `底层模型暂未发现替换，但观测到渠道异常特征（${notableAnoms[0].anomaly.title}），请结合下方接口附加现象查看。`
-                : `No underlying swap detected, but endpoint anomalies were observed (${notableAnoms[0].anomaly.title}); check the observed notes below.`
+                ? `回答与参考样本相符，但观测到渠道异常特征（${notableAnoms[0].anomaly.title}），请结合下方接口附加现象查看。`
+                : `Responses match the reference, though endpoint anomalies were observed (${notableAnoms[0].anomaly.title}); check the observed notes below.`
               : zh
-                ? "未发现明显的模型替换或混用渠道。"
-                : "No model swap or mixed channels detected.";
+                ? "所选模型的回答与参考样本相符，未见明显的替换偏移或渠道分裂迹象。"
+                : "Responses align with the references, with no clear substitution shift or channel-splitting signals observed.";
       checklist.push({
         id,
         title: zh ? "综合检测结论" : "Overall Summary",
@@ -906,6 +976,8 @@ export function evaluateSuspicionChecklist(params: {
   const limitedModels = weightEvidence
     .filter(m => m.scoreBreakdown?.standardScore?.reason === "coverage")
     .map(m => m.requestModelId);
+  const onlyReferenceMatches = weightEvidence.length > 0 &&
+    weightEvidence.every(m => m.status === "verified_match" && m.scoreBreakdown?.standardScore);
   const gatedChecklist = running
     ? checklist
     : checklist.map((item) => {
@@ -920,6 +992,15 @@ export function evaluateSuspicionChecklist(params: {
               : `Limited coverage for ${limitedModels.join(", ")}. The scores cannot rule out similar models.`,
             affectedModels: limitedModels,
             note: undefined,
+          };
+        }
+        if (needsWeight && item.status === "clear" && onlyReferenceMatches) {
+          return {
+            ...item,
+            summary: zh
+              ? "这批回答与参考样本相符，但仅凭颜色无法排除相近型号替换。"
+              : "The responses match the references. Color alone cannot rule out a switch to a similar model.",
+            note: zh ? "颜色指纹也无法确认思考预算。" : "Color fingerprints cannot verify the reasoning budget either.",
           };
         }
         if (evidence.length > 0) return item;

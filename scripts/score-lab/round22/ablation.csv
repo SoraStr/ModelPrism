@@ -1,0 +1,13 @@
+study,omit,same90,open90,open85,same95,open95
+"s6a","none",8686,312,1750,2713,14
+"s6a","langDotZ",8708,323,1804,2724,14
+"s6a","fmtConsistZ",8714,319,1777,2733,14
+"s6a","langConsistZ",8727,337,1849,2737,16
+"s6a","dispZ",8731,327,1836,2737,14
+"s6a","all_v11_extra",8741,339,1877,2745,18
+"rebuilt","none",8911,558,2086,3231,72
+"rebuilt","langDotZ",8933,571,2129,3247,72
+"rebuilt","fmtConsistZ",8951,573,2135,3244,76
+"rebuilt","langConsistZ",8969,574,2144,3252,72
+"rebuilt","dispZ",8973,588,2169,3257,78
+"rebuilt","all_v11_extra",8995,589,2205,3260,78

@@ -1,0 +1,5 @@
+study,mode,underlyingWindows,above90,above95,withAny90,aboveSame,equalSame,peak,peakSource,peakClaim,peakExample,maxGap,maxGapSame,maxGapWrong,maxGapSource,maxGapClaim,maxGapExample
+"s6a","open",28400,105,0,105,77,6,94,"qwen/qwen3.7-flash","qwen/qwen3.6-flash","840-123",35,55,90,"radixark/daisyrose-27b","moonshotai/kimi-k3","727-123"
+"s6a","full",28400,104,0,104,77,6,94,"qwen/qwen3.7-flash","qwen/qwen3.6-flash","840-123",35,55,90,"radixark/daisyrose-27b","moonshotai/kimi-k3","727-123"
+"rebuilt","open",24600,397,24,396,247,34,97,"qwen/qwen3.7-plus","qwen/qwen3.6-plus","385-123",41,55,96,"google/gemini-4-argon","google/gemini-4-carbon","403-123"
+"rebuilt","full",24600,393,24,392,247,34,97,"qwen/qwen3.7-plus","qwen/qwen3.6-plus","385-123",41,55,96,"google/gemini-4-argon","google/gemini-4-carbon","403-123"

@@ -1,0 +1,11 @@
+cohort,method,models,pairsGt80,same90,open90,open88,open85,meanDrop
+"blind_openset_30","legacy",30,10,"",2,2,3,0
+"blind_openset_30","v5",30,10,"",2,2,3,0.9
+"blind_openset_30","v11",30,10,"",2,2,3,0.9
+"blind_openset_30","v12",30,10,"",2,2,3,0.9
+"blind_openset_30","v13",30,10,"",2,2,3,0.6
+"blind_tail_6","legacy",6,6,2,0,0,0,0
+"blind_tail_6","v5",6,6,2,0,0,0,1.5
+"blind_tail_6","v11",6,6,2,0,0,0,1.667
+"blind_tail_6","v12",6,6,2,0,0,0,1.333
+"blind_tail_6","v13",6,6,2,0,0,0,0.833

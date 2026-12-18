@@ -103,8 +103,8 @@ export function renderForensicsMarkdownReport(options: {
   } else if (matchCount === f.endpointCount && f.endpointCount > 0) {
     lines.push(
       isZh
-        ? `> **整体表现正常**：全部 ${matchCount} 个模型的色彩指纹均落在对应真品的正常波动区间内，未发现换芯或明显代理异常。`
-        : `> **Looks consistent**: All ${matchCount} tested model(s) fell within expected genuine color-fingerprint ranges.`
+        ? "> **与参考样本相符**。本次回答的颜色分布与参考样本相符。相近型号也可能获得高分，分数不能换算成真品概率。"
+        : "> **Matches the references**. Response color distributions align with the reference profile. Closely related models can also score high; scores are not authenticity probabilities."
     );
   } else {
     lines.push(

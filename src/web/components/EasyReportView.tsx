@@ -79,6 +79,24 @@ function hasLimitedCoverage(outcome: EasyModelOutcome): boolean {
   return outcome.scoreBreakdown?.standardScore?.reason === "coverage";
 }
 
+function isReferenceMatch(outcome: EasyModelOutcome): boolean {
+  return outcome.status === "verified_match" && !!outcome.scoreBreakdown?.standardScore &&
+    !hasLimitedCoverage(outcome) && !isQuickScreen(outcome);
+}
+
+function hasRoutingChangeNotice(outcome: EasyModelOutcome): boolean {
+  if (outcome.status !== "verified_match") return false;
+  return [outcome.jointResult, outcome.standardResult, outcome.stealthResult].some((res) => {
+    const rep = res?.report;
+    return (
+      !!rep &&
+      !rep.insufficientData &&
+      rep.verdict === "match" &&
+      rep.anomalies.some((a) => a.code === "mixed_upstream_telemetry")
+    );
+  });
+}
+
 function outcomeTone(outcome: EasyModelOutcome): Tone {
   return hasLimitedCoverage(outcome) ? "warn" : statusTone(outcome.status);
 }
@@ -88,6 +106,7 @@ function statusLabel(outcome: EasyModelOutcome, strings: WebStrings): string {
   if (outcome.status === "verified_match" && isQuickScreen(outcome)) {
     return strings.results.screeningMatch;
   }
+  if (isReferenceMatch(outcome)) return strings.results.referenceMatch;
   return strings.easy.statusLabels[outcome.status];
 }
 
@@ -394,7 +413,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   const matches = completedModels.filter((m) => m.status === "verified_match");
   const limitedCount = matches.filter(hasLimitedCoverage).length;
   const screenCount = matches.filter(m => isQuickScreen(m) && !hasLimitedCoverage(m)).length;
-  const matchCount = matches.length - screenCount - limitedCount;
+  const referenceCount = matches.filter(isReferenceMatch).length;
+  const singleReference = referenceCount === 1 && modelOutcomes.length === 1;
+  const matchCount = matches.length - screenCount - limitedCount - referenceCount;
   const promptOffsetCount = completedModels.filter(
     (m) => m.status === "base_match_with_prompt_offset"
   ).length;
@@ -575,29 +596,33 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
           : "Use Standard to check a specific version.",
       };
     }
-    if (modelOutcomes.some(m => m.scoreBreakdown?.standardScore)) {
+    if (referenceCount > 0) {
       return {
-        badge: locale === "zh-CN" ? "与参考样本相符" : "Matches the reference",
+        badge: strings.results.referenceMatch,
         lede: locale === "zh-CN"
-          ? `本次检测的 ${n} 个模型均与参考样本相符。`
-          : `All ${n} tested model(s) matched their references.`,
+          ? n === 1 ? "本次回答的颜色分布与参考样本接近。" : `${n} 个模型的回答均与各自的参考样本相符。`
+          : n === 1 ? "The colors in these responses follow the reference pattern." : `Responses from all ${n} models match their references.`,
         note: locale === "zh-CN"
-          ? "分数反映回答与参考样本的匹配程度。相近型号也可能拿到高分。"
-          : "Scores measure agreement with reference samples. Similar models can also score highly.",
+          ? "匹配分衡量回答的相似程度，不能换算成真品概率。"
+          : "The score measures similarity. It cannot tell you the probability that a model is genuine.",
       };
     }
     return {
-      badge: locale === "zh-CN" ? "全部验证一致" : "All models verified",
+      badge: strings.results.referenceMatch,
       lede:
         locale === "zh-CN"
-          ? `全部 ${n} 个模型均与参考样本一致${insufficientCount > 0 ? `（另有 ${insufficientCount} 个样本不足）` : ""}。`
-          : `All ${n} model(s) matched their references${insufficientCount > 0 ? ` (${insufficientCount} insufficient)` : ""}.`,
+          ? n === 1
+            ? "本次回答的颜色分布与参考样本接近。"
+            : `${n} 个模型的回答均与各自的参考样本相符${insufficientCount > 0 ? `（另有 ${insufficientCount} 个样本不足）` : ""}。`
+          : n === 1
+            ? "The colors in these responses follow the reference pattern."
+            : `Responses from all ${n} model(s) match their references${insufficientCount > 0 ? ` (${insufficientCount} insufficient)` : ""}.`,
       note:
         locale === "zh-CN"
-          ? "未发现模型替换。"
-          : "No model substitution detected.",
+          ? "匹配分衡量回答的相似程度，不能换算成真品概率。"
+          : "The score measures similarity. It cannot tell you the probability that a model is genuine.",
     };
-  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length, isDemoReplay, limitedCount, screenCount, strings.results.screeningMatch, strings.results.limitedCoverage]);
+  }, [modelOutcomes, siteTone, locale, insufficientCount, mismatchCount, failedCount, completedModels.length, isDemoReplay, limitedCount, screenCount, referenceCount, strings.results.referenceMatch, strings.results.screeningMatch, strings.results.limitedCoverage]);
 
   /** Running ledger: every planned model with its live state (done / running / queued). */
   const ledger = useMemo(() => {
@@ -799,50 +824,58 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                 <span className={`badge ${coverTone}`}>{siteVerdict.badge}</span>
                 <p className="easy-verdict-lede">{siteVerdict.lede}</p>
                 <p className="easy-verdict-note">{siteVerdict.note}</p>
-                <div className="easy-summary-pills">
-                  {limitedCount > 0 && (
-                    <span className="easy-pill is-warn">
-                      {strings.results.limitedCoverage}
-                      <span className="n">{limitedCount}</span>
-                    </span>
-                  )}
-                  {screenCount > 0 && (
-                    <span className="easy-pill is-ok">
-                      {strings.results.screeningMatch}
-                      <span className="n">{screenCount}</span>
-                    </span>
-                  )}
-                  {matchCount > 0 && (
-                    <span className="easy-pill is-ok">
-                      {strings.easy.statusLabels.verified_match}
-                      <span className="n">{matchCount}</span>
-                    </span>
-                  )}
-                  {promptOffsetCount > 0 && (
-                    <span className="easy-pill is-warn">
-                      {strings.easy.statusLabels.base_match_with_prompt_offset}
-                      <span className="n">{promptOffsetCount}</span>
-                    </span>
-                  )}
-                  {mismatchCount > 0 && (
-                    <span className="easy-pill is-bad">
-                      {locale === "zh-CN" ? "不符或异常" : "Mismatch / Issue"}
-                      <span className="n">{mismatchCount}</span>
-                    </span>
-                  )}
-                  {failedCount > 0 && (
-                    <span className="easy-pill is-warn">
-                      {strings.easy.statusLabels.failed}
-                      <span className="n">{failedCount}</span>
-                    </span>
-                  )}
-                  {insufficientCount > 0 && (
-                    <span className="easy-pill">
-                      {strings.easy.statusLabels.insufficient_data}
-                      <span className="n">{insufficientCount}</span>
-                    </span>
-                  )}
-                </div>
+                {!singleReference && (
+                  <div className="easy-summary-pills">
+                    {limitedCount > 0 && (
+                      <span className="easy-pill is-warn">
+                        {strings.results.limitedCoverage}
+                        <span className="n">{limitedCount}</span>
+                      </span>
+                    )}
+                    {screenCount > 0 && (
+                      <span className="easy-pill is-ok">
+                        {strings.results.screeningMatch}
+                        <span className="n">{screenCount}</span>
+                      </span>
+                    )}
+                    {referenceCount > 0 && (
+                      <span className="easy-pill is-ok">
+                        {strings.results.referenceMatch}
+                        <span className="n">{referenceCount}</span>
+                      </span>
+                    )}
+                    {matchCount > 0 && (
+                      <span className="easy-pill is-ok">
+                        {strings.easy.statusLabels.verified_match}
+                        <span className="n">{matchCount}</span>
+                      </span>
+                    )}
+                    {promptOffsetCount > 0 && (
+                      <span className="easy-pill is-warn">
+                        {strings.easy.statusLabels.base_match_with_prompt_offset}
+                        <span className="n">{promptOffsetCount}</span>
+                      </span>
+                    )}
+                    {mismatchCount > 0 && (
+                      <span className="easy-pill is-bad">
+                        {locale === "zh-CN" ? "不符或异常" : "Mismatch / Issue"}
+                        <span className="n">{mismatchCount}</span>
+                      </span>
+                    )}
+                    {failedCount > 0 && (
+                      <span className="easy-pill is-warn">
+                        {strings.easy.statusLabels.failed}
+                        <span className="n">{failedCount}</span>
+                      </span>
+                    )}
+                    {insufficientCount > 0 && (
+                      <span className="easy-pill">
+                        {strings.easy.statusLabels.insufficient_data}
+                        <span className="n">{insufficientCount}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <ol className="cover-index" aria-label={strings.easy.coverIndexLabel}>
@@ -851,16 +884,20 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                   const score = scoreOf(o);
                   return (
                     <li key={o.requestModelId}>
-                      <a href={`#easy-model-${o.requestModelId}`}>
+                      <a href={`#easy-model-${o.requestModelId}`} className={singleReference ? "single-reference" : undefined}>
                         <span className="no">{String(i + 1).padStart(2, "0")}</span>
                         <span className="id">
                           {vendor && <span className="vp">{vendor}/</span>}
                           {shortName}
                         </span>
-                        <span className="hl">{o.headline}</span>
-                        <span className={`easy-pill is-${outcomeTone(o)}`}>
-                          {statusLabel(o, strings)}
+                        <span className="hl">
+                          {isReferenceMatch(o) ? strings.results.scoreScope : o.headline}
                         </span>
+                        {!singleReference && (
+                          <span className={`easy-pill is-${outcomeTone(o)}`}>
+                            {statusLabel(o, strings)}
+                          </span>
+                        )}
                         <span className="sc">
                           {score ?? "—"}
                           <small>/100</small>
@@ -879,6 +916,8 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
               <div className="easy-checklist grid-2">
                 {evaluation.checklist.map((item) => {
                   const isCheckingClear = running && item.status === "clear";
+                  const referenceOnly = item.status === "clear" && (item.id === "cheap_swap" || item.id === "unsure") &&
+                    referenceCount > 0 && referenceCount === completedModels.length;
                   const tone = checkTone(item.status);
                   return (
                     <div
@@ -890,7 +929,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                         <span className={isCheckingClear ? "easy-pill" : `easy-pill is-${tone}`}>
                           {isCheckingClear
                             ? strings.easy.checkingClearLabel
-                            : strings.easy.checkStatusLabels[item.status]}
+                            : referenceOnly
+                              ? strings.results.referenceMatch
+                              : strings.easy.checkStatusLabels[item.status]}
                         </span>
                       </div>
                       <p>{item.summary}</p>
@@ -993,6 +1034,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
 
                       <div className="easy-model-headline">{outcome.headline}</div>
                       <p className="easy-model-desc">{outcome.explanation}</p>
+                      {hasRoutingChangeNotice(outcome) && (
+                        <div className="easy-caveat">{strings.results.routingChangeNotice}</div>
+                      )}
                       {outcome.scoreBreakdown &&
                         outcome.status !== "insufficient_data" &&
                         outcome.status !== "failed" && (

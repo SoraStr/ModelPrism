@@ -128,6 +128,9 @@ export interface WebStrings {
     matchScoreLabel: string;
     screeningLabel: string;
     screeningMatch: string;
+    referenceMatch: string;
+    scoreScope: string;
+    routingChangeNotice: string;
     limitedCoverage: string;
     scoreBaseLabel: string;
     similarityScoreLabel: string;
@@ -597,6 +600,10 @@ const ZH_CN: WebStrings = {
     matchScoreLabel: "综合匹配度",
     screeningLabel: "初筛",
     screeningMatch: "初筛一致",
+    referenceMatch: "与参考相符",
+    scoreScope: "相近型号也可能拿到高分",
+    routingChangeNotice:
+      "回答与参考样本相符，但这次请求的处理方式可能有变化。仅凭这一点无法判断是否换了模型。若回答质量也时好时坏，可以换个时间再测。",
     limitedCoverage: "可比题组有限",
     scoreBaseLabel: "色彩基底",
     similarityScoreLabel: "综合相似度",
@@ -956,7 +963,7 @@ const ZH_CN: WebStrings = {
     scoreStandardLabel: "常规分",
     scoreStealthLabel: "隐蔽分",
     statusLabels: {
-      verified_match: "验证一致",
+      verified_match: "与参考相符",
       base_match_with_prompt_offset: "伪装一致，常规有偏移",
       suspected_anti_probe: "疑似反侦察",
       mismatch_confirmed: "模型不符",
@@ -1121,6 +1128,10 @@ const EN_US: WebStrings = {
     matchScoreLabel: "Composite Match",
     screeningLabel: "Screening",
     screeningMatch: "Screening match",
+    referenceMatch: "Reference match",
+    scoreScope: "Similar models can also score highly",
+    routingChangeNotice:
+      "Responses match the reference, though request handling may have varied across calls. This alone does not establish a model swap; if output quality also fluctuates, try testing again later.",
     limitedCoverage: "Limited coverage",
     scoreBaseLabel: "Color Base",
     similarityScoreLabel: "Similarity",
@@ -1480,7 +1491,7 @@ const EN_US: WebStrings = {
     scoreStandardLabel: "Standard",
     scoreStealthLabel: "Stealth",
     statusLabels: {
-      verified_match: "Verified Match",
+      verified_match: "Matches Reference",
       base_match_with_prompt_offset: "Stealth Match, Standard Drift",
       suspected_anti_probe: "Suspected Anti-Probe Routing",
       mismatch_confirmed: "Mismatch Detected",

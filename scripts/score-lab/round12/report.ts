@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atCoverage } from "../analysis.js";
+import { groupByReference } from "../round13/distribution.js";
 import type { Window, Result } from "./collect.js";
 
 const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / a.length;
@@ -35,10 +36,9 @@ export function measure(group: Window[], score: Score) {
   const wrong = group.flatMap((r) => r.candidates);
   const full = wrong.flatMap((c) => (c.full ? [score(c.full)] : []));
   const open = wrong.map((c) => score(c.open));
-  const routes = unique(same.map((r) => r.route));
-  const perRoute = routes.map((route) =>
-    same.filter((r) => r.route === route).map((r) => score(r.same!)),
-  );
+  const groups = groupByReference(same);
+  const routes = [...groups.keys()].sort();
+  const perRoute = routes.map((route) => groups.get(route)!.scores.map((r) => score(r)));
   const attr = (r: Window) => r.candidates.some((x) => score(x.open) >= 90);
   const hasFull = group[0].study !== "builtin";
   return {
@@ -131,8 +131,9 @@ export function summarize(dir: string, rows: Window[], other: Record<string, Sco
         }
     }
     if (study === "other") continue;
-    for (const route of unique(group.map((r) => r.route))) {
-      const pos = group.filter((r) => r.route === route && r.same?.scored).map((r) => r.same!);
+    const groups = groupByReference(group);
+    for (const route of [...groups.keys()].sort()) {
+      const pos = groups.get(route)!.scores;
       if (!pos.length) continue;
       const before = pos.map((r) => r.before),
         after = pos.map((r) => r.after);

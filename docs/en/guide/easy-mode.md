@@ -12,6 +12,8 @@
 ::: warning Interpreting the score
 **Quick screening** measures how closely this sample matches the reference. Similar models can also score highly. Use Standard to check a specific version. Color fingerprints cannot authenticate model weights, service tiers or reasoning budgets.
 
+**Standard** collects 60 answers when all requests succeed. A result can still say “Match” at 85 points. Check the breakdown for differences in color patterns, limited coverage and channel issues. See [how to interpret the score](../notice/qa.md#why-is-the-match-score-relatively-low-even-when-i-already-know-for-sure-which-model-it-is).
+
 **High input token count** is an observation. Templates, extra context and billing conventions can affect input length. Length alone cannot establish prompt injection, reduce the score or change how Standard, Stealth and joint results are selected. The report separately flags variation across identical prompts, routing changes and possible replay.
 :::
 

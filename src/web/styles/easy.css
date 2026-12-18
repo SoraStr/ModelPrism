@@ -418,6 +418,17 @@ a.easy-eyebrow.is-preview:focus-visible {
   grid-template-areas: "no id hl pill sc";
   color: inherit; text-decoration: none;
 }
+.cover-index a.single-reference {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "id sc" "hl sc";
+  column-gap: 0;
+  row-gap: 6px;
+  align-items: center;
+}
+.cover-index .single-reference .no { display: none; }
+.cover-index .single-reference .id,
+.cover-index .single-reference .hl { white-space: normal; overflow-wrap: anywhere; }
+.cover-index .single-reference .sc { padding-left: 10px; }
 .cover-index .no { grid-area: no; }
 .cover-index .id { grid-area: id; }
 .cover-index .hl { grid-area: hl; }

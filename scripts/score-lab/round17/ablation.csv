@@ -1,0 +1,9 @@
+study,omit,same90,open90,same95,open95
+"s6a","none",4125,94,1211,0
+"s6a","spread",4351,208,1215,0
+"s6a","repeat",4150,94,1211,0
+"s6a","target",4125,94,1341,6
+"rebuilt","none",4244,233,1470,30
+"rebuilt","spread",4396,285,1470,30
+"rebuilt","repeat",4274,243,1472,30
+"rebuilt","target",4244,233,1623,38

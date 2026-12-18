@@ -1,0 +1,7 @@
+gate,pass,detail
+"gate1_invariants",0,"protocolN=214, selfPenalizedV5=0/194 (v3=14)"
+"gate2_depth",1,"sameDropDrift=-0.060, wrongNormZ=9.98->19.70"
+"gate3_fresh",0,"Strict reduction impossible from zero. ret=97.75%, open90=0->0, rem85=50.00%, margin=+0.689, acc=66.80->70.49%, wiped10=0, cov=0.000->0.000"
+"gate3_rebuilt",1,"ret=98.15%, open90=356->302 (-15.17%), rem85=19.51%, margin=+0.712, acc=64.76->67.92%, wiped10=0, cov=2.355->2.058"
+"gate3_s6a",1,"ret=98.49%, open90=205->202 (-1.46%), rem85=14.18%, margin=+0.473, acc=59.35->61.45%, wiped10=0, cov=0.931->0.923"
+"gate4_controls",0,"builtinSame90=139/139, builtinSameAltered=1 (v3=57), builtinOpen90=6->5, builtinOpen85=30->19, transferOk=true"

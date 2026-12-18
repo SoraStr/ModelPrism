@@ -1,0 +1,5 @@
+metric,n,mae,diff2Pct,bnd1Pct,flip90Pct,medMs,p95Ms
+"mc_stability_vs_9999",300,0.0633,0,2,0,"",""
+"runtime_d3_U120",11,"","","","",28.13,30.1
+"runtime_d20_U460",11,"","","","",29.6,33.46
+"runtime_d50_U1060",11,"","","","",53.01,76.82

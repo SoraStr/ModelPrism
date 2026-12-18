@@ -1091,14 +1091,15 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(htmlMismatch).toContain("独立复核（+60 题）");
 
     const screen = makeFakeAuditPayload({ matchScore: 92 });
-    const renderMatch = () => {
-      const result = synthesizeModelOutcome({ plan, standardResult: screen, locale: "zh-CN" });
+    const renderMatch = (locale: "zh-CN" | "en-US" = "zh-CN", other: EasyModelOutcome[] = []) => {
+      const result = synthesizeModelOutcome({ plan, standardResult: screen, locale });
+      const modelOutcomes = [result, ...other];
       return renderToStaticMarkup(React.createElement(EasyReportView, {
-        scenario: "third_party_relay", locale: "zh-CN", libraryCount: 220,
+        scenario: "third_party_relay", locale, libraryCount: 220,
         running: false, aborted: false, progressText: "", progressCurrent: 30, progressTotal: 30,
-        modelOutcomes: [result], compareOutcome: null, prompts: null, strings: zhStrings,
+        modelOutcomes, compareOutcome: null, prompts: null, strings: getWebStrings(locale),
         evaluation: evaluateSuspicionChecklist({
-          scenario: "third_party_relay", suspicions: ["cheap_swap"], modelOutcomes: [result], locale: "zh-CN",
+          scenario: "third_party_relay", suspicions: ["cheap_swap"], modelOutcomes, locale,
         }),
         onAbort: () => {}, onRetryModel: () => {}, onInspectModel: () => {},
         onOpenAuditInExpert: () => {}, onOpenCompareInExpert: () => {},
@@ -1128,6 +1129,34 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(standardHtml.match(/class="easy-score-chip/g)).toHaveLength(1);
     expect(standardHtml).toContain("相近型号也可能拿到高分");
     expect(standardHtml).not.toContain("初筛一致");
+    expect(standardHtml).toContain("与参考相符");
+    expect(standardHtml).toContain("不能换算成真品概率");
+    expect(standardHtml).toContain('class="single-reference"');
+    expect(standardHtml).toContain("仅凭颜色无法排除相近型号替换");
+    expect(standardHtml).not.toContain("未发现模型替换");
+    expect(standardHtml).not.toContain("验证一致");
+    const english = renderMatch("en-US");
+    expect(english).toContain("Reference match");
+    expect(english).toContain("Similar models can also score highly");
+    expect(english).not.toContain("Verified Match");
+    expect(english).not.toContain("No Anomaly");
+    const matched = synthesizeModelOutcome({ plan, standardResult: screen, locale: "zh-CN" });
+    expect(matched.status).toBe("verified_match");
+    expect(matched.compositeScore).toBe(92);
+    const checks = evaluateSuspicionChecklist({
+      scenario: "third_party_relay", suspicions: ["unsure"], modelOutcomes: [matched], locale: "zh-CN",
+    });
+    expect(checks.checklist[0].status).toBe("clear");
+    expect(checks.checklist[0].summary).toContain("无法排除相近型号替换");
+    const second = { ...matched, requestModelId: "another/requested-model" };
+    const multi = renderMatch("zh-CN", [second]);
+    expect(multi).toContain("2 个模型的回答均与各自的参考样本相符");
+    expect(multi).not.toContain('class="single-reference"');
+    expect(multi.match(/相近型号也可能拿到高分/g)).toHaveLength(2);
+    expect(multi).not.toContain("验证一致");
+    const failure = renderMatch("zh-CN", [{ ...failedOutcome, requestModelId: "failed/setup" }]);
+    expect(failure).toContain("部分模型请求失败");
+    expect(failure).not.toContain("均与各自的参考样本相符");
     screen.report.matchScore = 84;
     screen.report.headline = "与 openai/gpt-4o 可比较的题组仅 14/20（84/100）";
     screen.report.scoreBreakdown = {
@@ -1575,5 +1604,330 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       "deepseek/deepseek-v4.1-flash-1214",
       "openai/gpt-6.3-astra",
     ]);
+  });
+
+  it("unifies restrained match wording and surfaces non-deducting routing notice only for mixed_upstream_telemetry", () => {
+    const plan: EasyModelPlan = {
+      requestModelId: "openai/gpt-4o",
+      claimedModelId: "openai/gpt-4o",
+      blindOnly: false,
+      hasImplicitCanary: false,
+      primaryPreset: "standard",
+      includeStealth: false,
+      autoStage2: true,
+      estimatedCalls: 60,
+    };
+
+    // 1. Fallback match (e.g., stage2 without standardScore) never overclaims "全部验证一致" / "未发现模型替换"
+    const stage2Match = makeFakeAuditPayload({ verdict: "match", matchScore: 95, stageUsed: "stage2" });
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      const outcome = synthesizeModelOutcome({ plan, standardResult: stage2Match, locale });
+      const evaluation = evaluateSuspicionChecklist({
+        scenario: "third_party_relay",
+        suspicions: ["cheap_swap", "unsure"],
+        modelOutcomes: [outcome],
+        locale,
+      });
+      const html = renderToStaticMarkup(
+        React.createElement(EasyReportView, {
+          scenario: "third_party_relay",
+          locale,
+          libraryCount: 220,
+          running: false,
+          aborted: false,
+          progressText: "",
+          progressCurrent: 60,
+          progressTotal: 60,
+          modelOutcomes: [outcome],
+          compareOutcome: null,
+          prompts: null,
+          strings: getWebStrings(locale),
+          evaluation,
+          onAbort: () => {},
+          onRetryModel: () => {},
+          onInspectModel: () => {},
+          onOpenAuditInExpert: () => {},
+          onOpenCompareInExpert: () => {},
+          onExportJson: () => {},
+          onRestart: () => {},
+        })
+      );
+      expect(html).not.toContain("全部验证一致");
+      expect(html).not.toContain("未发现模型替换");
+      expect(html).not.toContain("All models verified");
+      expect(html).not.toContain("No model substitution detected");
+      expect(html).not.toContain(getWebStrings(locale).results.routingChangeNotice);
+    }
+
+    // 2. Bimodal billing mixed_upstream_telemetry (no response_id) surfaces neutral routing notice on collapsed match card without false "响应标识" wording
+    const mixedBilling = makeFakeAuditPayload({
+      verdict: "match",
+      matchScore: 96,
+      stageUsed: "stage1",
+      anomalies: [
+        {
+          code: "mixed_upstream_telemetry",
+          severity: "warning",
+          title: "观测到多种上游响应或计费特征",
+          detail: "同一次检测中观测到多种上游响应或计费特征（输入 Token 双峰断层）。可能存在多供应商负载均衡或混合路由。",
+        },
+      ],
+    });
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      const outcome = synthesizeModelOutcome({ plan, standardResult: mixedBilling, locale });
+      expect(outcome.status).toBe("verified_match");
+      expect(outcome.compositeScore).toBe(96);
+      const evaluation = evaluateSuspicionChecklist({
+        scenario: "third_party_relay",
+        suspicions: ["mixed_routing", "unsure"],
+        modelOutcomes: [outcome],
+        locale,
+      });
+      const routingSummary = evaluation.checklist.find((c) => c.id === "mixed_routing")!.summary;
+      expect(routingSummary).not.toContain("响应标识");
+      expect(routingSummary).not.toContain("response signature formats");
+      const html = renderToStaticMarkup(
+        React.createElement(EasyReportView, {
+          scenario: "third_party_relay",
+          locale,
+          libraryCount: 220,
+          running: false,
+          aborted: false,
+          progressText: "",
+          progressCurrent: 60,
+          progressTotal: 60,
+          modelOutcomes: [outcome],
+          compareOutcome: null,
+          prompts: null,
+          strings: getWebStrings(locale),
+          evaluation,
+          onAbort: () => {},
+          onRetryModel: () => {},
+          onInspectModel: () => {},
+          onOpenAuditInExpert: () => {},
+          onOpenCompareInExpert: () => {},
+          onExportJson: () => {},
+          onRestart: () => {},
+        })
+      );
+      expect(html).toContain(getWebStrings(locale).results.routingChangeNotice);
+    }
+
+    // 3. Plain input_token_variance alone does NOT trigger the collapsed routing notice
+    const plainVariance = makeFakeAuditPayload({
+      verdict: "match",
+      matchScore: 96,
+      stageUsed: "stage1",
+      anomalies: [
+        {
+          code: "input_token_variance",
+          severity: "info",
+          title: "相同题目的输入 Token 数有波动",
+          detail: "2/20 组存在波动",
+        },
+      ],
+    });
+    const varianceOutcome = synthesizeModelOutcome({ plan, standardResult: plainVariance, locale: "zh-CN" });
+    const varianceHtml = renderToStaticMarkup(
+      React.createElement(EasyReportView, {
+        scenario: "third_party_relay",
+        locale: "zh-CN",
+        libraryCount: 220,
+        running: false,
+        aborted: false,
+        progressText: "",
+        progressCurrent: 60,
+        progressTotal: 60,
+        modelOutcomes: [varianceOutcome],
+        compareOutcome: null,
+        prompts: null,
+        strings: getWebStrings("zh-CN"),
+        evaluation: evaluateSuspicionChecklist({
+          scenario: "third_party_relay",
+          suspicions: ["unsure"],
+          modelOutcomes: [varianceOutcome],
+          locale: "zh-CN",
+        }),
+        onAbort: () => {},
+        onRetryModel: () => {},
+        onInspectModel: () => {},
+        onOpenAuditInExpert: () => {},
+        onOpenCompareInExpert: () => {},
+        onExportJson: () => {},
+        onRestart: () => {},
+      })
+    );
+    expect(varianceHtml).not.toContain(getWebStrings("zh-CN").results.routingChangeNotice);
+  });
+
+  it("attributes multi-model mixed_routing signals accurately, shows Stealth routing notice, and avoids dual-track overclaims", () => {
+    const basePlan: EasyModelPlan = {
+      requestModelId: "model-a",
+      claimedModelId: "openai/model-a",
+      blindOnly: false,
+      hasImplicitCanary: true,
+      primaryPreset: "standard",
+      includeStealth: true,
+      autoStage2: true,
+      estimatedCalls: 92,
+    };
+    const renderEasyReport = (modelOutcomes: EasyModelOutcome[], locale: "zh-CN" | "en-US" = "zh-CN") =>
+      renderToStaticMarkup(
+        React.createElement(EasyReportView, {
+          scenario: "third_party_relay",
+          locale,
+          libraryCount: 220,
+          running: false,
+          aborted: false,
+          progressText: "",
+          progressCurrent: 92,
+          progressTotal: 92,
+          modelOutcomes,
+          compareOutcome: null,
+          prompts: null,
+          strings: getWebStrings(locale),
+          evaluation: evaluateSuspicionChecklist({
+            scenario: "third_party_relay",
+            suspicions: ["mixed_routing", "unsure"],
+            modelOutcomes,
+            locale,
+          }),
+          onAbort: () => {},
+          onRetryModel: () => {},
+          onInspectModel: () => {},
+          onOpenAuditInExpert: () => {},
+          onOpenCompareInExpert: () => {},
+          onExportJson: () => {},
+          onRestart: () => {},
+        })
+      );
+
+    // 1. Multi-model mixed_routing: Model A has mixed_upstream_telemetry, Model B has ONLY input_token_variance
+    const modelAMixed = synthesizeModelOutcome({
+      plan: basePlan,
+      standardResult: makeFakeAuditPayload({
+        verdict: "match",
+        matchScore: 95,
+        anomalies: [
+          {
+            code: "mixed_upstream_telemetry",
+            severity: "warning",
+            title: "观测到多种上游响应或计费特征",
+            detail: "输入 Token 双峰断层",
+          },
+        ],
+      }),
+      locale: "zh-CN",
+    });
+    const modelBTokenVar = synthesizeModelOutcome({
+      plan: { ...basePlan, requestModelId: "model-b", claimedModelId: "openai/model-b" },
+      standardResult: makeFakeAuditPayload({
+        verdict: "match",
+        matchScore: 94,
+        anomalies: [
+          {
+            code: "input_token_variance",
+            severity: "info",
+            title: "相同题目的输入 Token 数有波动",
+            detail: "3/20 组存在波动",
+          },
+        ],
+      }),
+      locale: "zh-CN",
+    });
+
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      const multiEval = evaluateSuspicionChecklist({
+        scenario: "third_party_relay",
+        suspicions: ["mixed_routing"],
+        modelOutcomes: [modelAMixed, modelBTokenVar],
+        locale,
+      });
+      const item = multiEval.checklist.find((c) => c.id === "mixed_routing")!;
+      expect(item.status).toBe("signal");
+      expect(item.affectedModels).toEqual(["model-a", "model-b"]);
+      if (locale === "zh-CN") {
+        expect(item.summary).toContain("在 model-a 中观测到同一次检测出现多种上游响应或计费特征。");
+        expect(item.summary).toContain("在 model-b 中观测到相同题目的输入 Token 账单上下波动。");
+        expect(item.summary).not.toContain("model-a、model-b 中观测到");
+      } else {
+        expect(item.summary).toContain(
+          "Observed multiple upstream response or billing patterns within one run on model-a."
+        );
+        expect(item.summary).toContain(
+          "Observed fluctuating input token counts on identical prompts for model-b."
+        );
+        expect(item.summary).not.toContain("model-a, model-b.");
+      }
+    }
+
+    // 2. Collapsed card routing notice on Stealth fallback & dual-track Stealth-only mixed_upstream_telemetry
+    const insuffStd = makeFakeAuditPayload({
+      verdict: "unknown",
+      insufficientData: true,
+      matchScore: 0,
+      anomalies: [],
+    });
+    const cleanStd = makeFakeAuditPayload({
+      verdict: "match",
+      matchScore: 93,
+      anomalies: [],
+    });
+    const stealthMixed = makeFakeAuditPayload({
+      verdict: "match",
+      matchScore: 91,
+      anomalies: [
+        {
+          code: "mixed_upstream_telemetry",
+          severity: "warning",
+          title: "观测到多种上游响应或计费特征",
+          detail: "隐蔽探测出现多种响应特征",
+        },
+      ],
+    });
+
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      // (a) Standard insufficientData + Stealth match with mixed_upstream_telemetry
+      const fallbackOutcome = synthesizeModelOutcome({
+        plan: basePlan,
+        standardResult: insuffStd,
+        stealthResult: stealthMixed,
+        locale,
+      });
+      expect(fallbackOutcome.status).toBe("verified_match");
+      expect(renderEasyReport([fallbackOutcome], locale)).toContain(
+        getWebStrings(locale).results.routingChangeNotice
+      );
+
+      // (b) Standard clean match + Stealth match with mixed_upstream_telemetry
+      const dualStealthMixedOutcome = synthesizeModelOutcome({
+        plan: basePlan,
+        standardResult: cleanStd,
+        stealthResult: stealthMixed,
+        locale,
+      });
+      expect(dualStealthMixedOutcome.status).toBe("verified_match");
+      expect(renderEasyReport([dualStealthMixedOutcome], locale)).toContain(
+        getWebStrings(locale).results.routingChangeNotice
+      );
+
+      // (c) Dual-track and stage2 fallback wording avoid overclaim terms
+      expect(dualStealthMixedOutcome.headline).not.toContain("验证一致");
+      expect(dualStealthMixedOutcome.headline).not.toContain("Verified Match");
+      expect(dualStealthMixedOutcome.explanation).not.toContain("未发现替换");
+      expect(renderEasyReport([dualStealthMixedOutcome], locale)).not.toContain("验证一致");
+      expect(renderEasyReport([dualStealthMixedOutcome], locale)).not.toContain("未发现替换");
+      expect(renderEasyReport([dualStealthMixedOutcome], locale)).not.toContain("Verified Match");
+
+      const stage2FallbackOutcome = synthesizeModelOutcome({
+        plan: { ...basePlan, includeStealth: false },
+        standardResult: makeFakeAuditPayload({ verdict: "match", matchScore: 94, stageUsed: "stage2" }),
+        locale,
+      });
+      const stage2Html = renderEasyReport([stage2FallbackOutcome], locale);
+      expect(stage2Html).not.toContain("验证一致");
+      expect(stage2Html).not.toContain("未发现替换");
+      expect(stage2Html).not.toContain("Verified Match");
+    }
   });
 });

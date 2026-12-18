@@ -1,0 +1,4 @@
+policy,passed,selfTested,selfPenalized,selfReordered,unbalancedMaxDrop,iidMaxMean92,iidMaxPos92Pct,iidMaxMean98,iidDepthDrift92,iidEntropyDrift92,iidHoleDrift92,e2eNarrow3v3Same95Pct,e2eNarrow3v12Same95Pct
+"standard60-v5",1,194,0,0,0,0.4133,16.33,0.4133,0.1817,0.1683,0.0117,95.45,96.15
+"standard60-v11",1,194,0,0,0,0.5167,20.67,0.5167,0.1883,0.1517,0.015,93.18,95.38
+"standard60-v12",1,194,0,0,0,0.4583,11.33,0.4583,0.265,0.1467,0.005,100,95.38

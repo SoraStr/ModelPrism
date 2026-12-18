@@ -48,7 +48,11 @@ Keep in mind, though, that heavy prompt injection can also alter model behavior 
 
 ## Why is the match score relatively low even when I already know for sure which model it is?
 
-Because I deliberately designed the decision policy to be conservative. Even official endpoints sometimes score around 75. So why can one run at 75 pass as a match while another at 75 fails? Because the verdict doesn't depend on a single metric — multiple statistical operators contribute to the final match gate.
+Answers can vary with the date, provider and configuration. A score of 90 does not mean a 90% probability that a model is genuine. Similar models can score highly. A low score alone cannot establish substitution.
+
+A first Standard check uses 10 prompts in English and Chinese with three answers per language, for 60 requests. If the answers match the claimed direct reference, ModelPrism also applies stratified permutation checks for fine-grained within-group color differences and recurring cross-group color shifts. With at least 16 comparable groups, this adjustment deducts up to 6 points in total. Channel deductions apply separately. A score can fall from 90 to 85 while the verdict remains a match. An independent 60-request confirmation uses its own rules.
+
+Each prompt in one language is one group. Both sides need at least two valid answers for that group to count. With 12 to 15 comparable groups, the score is capped at 84 before channel deductions. With fewer than 12, the cap is 79. Very sparse results may receive no score. Check for failed requests and missing reference answers.
 
 ## Why do you recommend using the ModelPrism Skill edition?
 
