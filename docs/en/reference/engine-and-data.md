@@ -9,7 +9,7 @@ ModelPrism/
 ├── docs/                              # VitePress docs site (Spectral Glass theme)
 ├── public/data/
 │   ├── prompts.json                   # Standard & Stealth implicit CSS prompt battery
-│   ├── reference-library.json         # 220 reference baselines
+│   ├── reference-library.json         # 223 reference baselines
 │   ├── thresholds.json                # B10 / B3v3 / B6v6 / S2 calibrated cutoffs
 │   └── demo-scenarios.json            # 4 held-out offline replay scenarios
 ├── src/core/                          # Browser/Node verification & forensics engine
@@ -23,7 +23,7 @@ ModelPrism/
 
 | Asset | Details |
 | :--- | :--- |
-| `reference-library.json` | **220 baselines across 48 vendors** (`209` with Stealth implicit CSS baselines, `132` with dual-profile `cot_low` baselines) |
+| `reference-library.json` | **223 baselines across 48 vendors** (`212` with Stealth implicit CSS baselines, `132` with dual-profile `cot_low` baselines) |
 | `thresholds.json` | Calibrated `B10_stage1`, `B10_stage2`, `B3v3`, `B6v6`, and Study S2 thresholds |
 | `prompts.json` | Explicit color probes (`hex_*`, `rgb_*`) and implicit frontend CSS probes (`imp_*`) |
 | `demo-scenarios.json` | Offline replays for `Match`, `Swap`, `Same-Family Substitution`, and `Drift` |

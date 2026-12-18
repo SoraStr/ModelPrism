@@ -1459,11 +1459,31 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
 
   it("merges bare-API and Agent-enrolled baselines by baseModelId in LibraryView while keeping dated checkpoints separate and supporting variant switching", () => {
     const groups = groupLibraryModelsByBase(libraryModels);
-    expect(libraryModels).toHaveLength(220);
-    expect(groups).toHaveLength(216);
+    expect(libraryModels).toHaveLength(223);
+    expect(groups).toHaveLength(217);
     expect(libraryModels.some((m) => m.id === "openai/gpt-6.3-astra")).toBe(true);
     expect(libraryModels.some((m) => m.id === "openai/gpt-chat-latest")).toBe(false);
     expect(groups.length).toBeLessThan(libraryModels.length);
+
+    // Client-exclusive Antigravity Gemini Helium (low) forms its own agent-only group
+    const heliumGroup = groups.find((g) => g.baseKey === "google/gemini-helium");
+    expect(heliumGroup).toBeDefined();
+    expect(heliumGroup!.primary.id).toBe(
+      "google/gemini-helium@agent:antigravity-desktop:google-ai-ultra-5x:low"
+    );
+    expect(heliumGroup!.variants).toHaveLength(1);
+    expect(heliumGroup!.agentVariants).toHaveLength(1);
+    expect(heliumGroup!.hasImplicitCanary).toBe(true);
+
+    // ChatGPT Dot GPT-6.2/6.3 Astra agent baselines collapse cleanly under their bare base models
+    const astra62Group = groups.find((g) => g.baseKey === "openai/gpt-6.2-astra");
+    const astra63Group = groups.find((g) => g.baseKey === "openai/gpt-6.3-astra");
+    expect(astra62Group?.agentVariants.map((v) => v.id)).toContain(
+      "openai/gpt-6.2-astra@agent:chatgpt-dot:chatgpt-plus:high"
+    );
+    expect(astra63Group?.agentVariants.map((v) => v.id)).toContain(
+      "openai/gpt-6.3-astra@agent:chatgpt-dot:chatgpt-plus:high"
+    );
 
     // 1. Bare + Agent baselines collapse into one group with bare API as primary
     const solGroup = groups.find((g) => g.baseKey === "openai/gpt-6.2-sol");
@@ -1573,11 +1593,11 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     // 6. Automatic "New Models" selection picks the 3 newest built-in models and rotates automatically
     const recent3 = selectRecentModelGroups(groups);
     expect(recent3.map((g) => g.baseModelId)).toEqual([
+      "google/gemini-helium",
       "deepseek/deepseek-v4.1-flash-1214",
       "openai/gpt-6.3-astra",
-      "qwen/qwen4-35b-a3b",
     ]);
-    expect(formatReleaseShortDate(recent3[0].releasedAt)).toBe("12-14");
+    expect(formatReleaseShortDate(recent3[0].releasedAt)).toBe("12-18");
 
     const withFutureAndCustom: LibraryModelSummary[] = [
       ...libraryModels,
@@ -1601,8 +1621,8 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     const rotated = selectRecentModelGroups(groupLibraryModelsByBase(withFutureAndCustom));
     expect(rotated.map((g) => g.baseModelId)).toEqual([
       "anthropic/claude-future-6",
+      "google/gemini-helium",
       "deepseek/deepseek-v4.1-flash-1214",
-      "openai/gpt-6.3-astra",
     ]);
   });
 

@@ -953,11 +953,59 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
 
   it("supports dual-profile CoT-low baselines, 3 new Dec 2026 models, and automatic CoT routing", async () => {
     const lib = await loadReferenceLibrary();
-    expect(lib.modelCount).toBe(220);
+    expect(lib.modelCount).toBe(223);
     expect(lib.models).toHaveLength(lib.modelCount);
     expect(lib.models.some((m) => m.id === "qwen/qwen4-35b-a3b")).toBe(true);
     expect(lib.models.some((m) => m.id === "minimax/minimax-m4")).toBe(true);
     expect(lib.models.some((m) => m.id === "z-ai/glm-5.4")).toBe(true);
+
+    // Antigravity Desktop Gemini Helium (low) client-exclusive agent baseline
+    const agHeliumLow = lib.models.find(
+      (m) => m.id === "google/gemini-helium@agent:antigravity-desktop:google-ai-ultra-5x:low"
+    );
+    expect(agHeliumLow).toMatchObject({
+      displayName: "Gemini Helium [Antigravity Desktop v2.41.3 / Google AI Ultra 5x]",
+      vendor: "google",
+      family: "google-gemma-gemini",
+      sublineage: "gemini-helium",
+      cellCount: 40,
+      agentEnrollment: {
+        sourceType: "subagent_enrollment",
+        baseModelId: "google/gemini-helium",
+        agentName: "Antigravity Desktop",
+        subscriptionTier: "Google AI Ultra 5x",
+        agentVersion: "2.41.3",
+        reasoningEffort: "low",
+      },
+    });
+    expect(agHeliumLow?.isCustom).toBeUndefined();
+    expect(Object.keys(agHeliumLow?.implicitCells ?? {})).toHaveLength(16);
+
+    // ChatGPT Dot GPT-6.2/6.3 Astra agent baselines are normalized and enrolled
+    const dot62Astra = lib.models.find(
+      (m) => m.id === "openai/gpt-6.2-astra@agent:chatgpt-dot:chatgpt-plus:high"
+    );
+    const dot63Astra = lib.models.find(
+      (m) => m.id === "openai/gpt-6.3-astra@agent:chatgpt-dot:chatgpt-plus:high"
+    );
+    expect(dot62Astra).toMatchObject({
+      displayName: "GPT-6.2-astra [ChatGPT Dot / ChatGPT Plus]",
+      vendor: "openai",
+      family: "openai-gpt",
+      sublineage: "gpt-6.2",
+      releasedAt: "2026-11-17T18:00:23.000Z",
+      cellCount: 40,
+    });
+    expect(dot62Astra?.isCustom).toBeUndefined();
+    expect(dot63Astra).toMatchObject({
+      displayName: "GPT-6.3-astra [ChatGPT Dot / ChatGPT Plus]",
+      vendor: "openai",
+      family: "openai-gpt",
+      sublineage: "gpt-6.3",
+      releasedAt: "2026-12-11T13:42:30.000Z",
+      cellCount: 40,
+    });
+    expect(dot63Astra?.isCustom).toBeUndefined();
 
     const cotEnabledModels = lib.models.filter(
       (m) => m.cotCells && Object.keys(m.cotCells).length >= 20
