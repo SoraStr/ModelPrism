@@ -73,6 +73,7 @@ describe("Standalone Skill Isolation & Asset Integrity", () => {
     for (const doc of [
       "SKILL.md",
       "README.md",
+      "README-ZH.md",
       "references/paper-principles.md",
       "references/forensics-playbook.md",
       "references/cli-reference.md",

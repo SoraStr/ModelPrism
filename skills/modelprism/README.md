@@ -1,91 +1,167 @@
-# ModelPrism Skill 版（独立自包含 Agent Skill）
+# ModelPrism Skill
 
-完全脱离主项目运行的 **ModelPrism（HuePrint / 影色舞）全链路大模型真伪检测与深度取证 Skill**。内置 223 套商用与开源模型参考基线与零依赖单文件 Node.js CLI（`scripts/modelprism.mjs`），解压/安装即用，无需 `npm install`。
+[简体中文](./README-ZH.md) | [WebUI](https://modelprism.ink) | [Docs](https://docs.modelprism.ink/en/) | [Main Repo](https://github.com/SoraStr/ModelPrism) | [CLI / TUI](https://github.com/SoraStr/HuePrintTool) | [Preprint Paper (DOI)](https://doi.org/10.5281/zenodo.24340930)
 
-兼容 Claude Code、Codex、Cursor、Antigravity、OpenClaw 等所有支持 Agent Skills 规范的编程助手。
+Standalone, zero-dependency Agent Skill edition of **ModelPrism (HuePrint / 影色舞)** for black-box LLM identity verification, A/B endpoint comparison, Claude 1-bit thinking-signature checks, offline audit forensics, custom baseline enrollment, and zero-API-key Subagent Self-Audit.
 
----
+Ships a prebuilt single-file Node.js CLI (`scripts/modelprism.mjs`) and a compressed built-in reference library (`data/reference-library.json.gz`, **223 baselines across 48 vendors**) — no main repository checkout and no runtime `npm install` required.
 
-## 核心能力
-
-- **全链路主动检测**：`/models` 模型发现、单模型检测（`quick`/`standard`/`deep`/`stealth`）、独立 60 题 Stage-2 复核、采样不足 `insufficient_data` 完整门禁、同网关/跨供应商 S2 双端对比。
-- **Claude 自动协议优选与密码学终审**：`--protocol auto` 检测 Claude 系模型时自动先用首题试探 Anthropic Messages（`/v1/messages`），不通再无感回退 OpenAI Chat Completions；支持 1-bit 思考签名自验与双端官方签名互验。
-- **批量站点审计 & 自动化深度取证**：一次测全站多个模型，自动运行 $C_k^2$ 两两查重矩阵（专抓“挂不同型号名却同底错绑”）、非官方控制标签泄漏扫描（如 Kiro 逆向代理 `<thinking_mode>enabled</thinking_mode>`）、Token 算术与分词器比对、Base58/UUIDv7 响应编号排雷、格式语法与品牌色分析，并可直接离线复盘 ModelPrism WebUI 导出的 `hueprint-site-audit-*.json`。
-- **零 API Key「Subagent 独立自检」**：通过拉起严格 1:1 空白上下文的宿主机子代理，在无需提供 API Key 的前提下直接检测当前宿主机正在使用的模型，并支持同宿主跨档位对比（抵消系统提示词偏移）。
-- **论文原理赋能 + 通俗人话汇报**：内置《影色舞》论文原理精讲、实战取证手册与指标白话翻译，产出结构化 JSON 与面向普通用户的通俗 Markdown 报告。
+Compatible with **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **OpenClaw**, and any coding assistant supporting the Agent Skills specification.
 
 ---
 
-## 标准档匹配分
+## Install & Requirements
 
-初次标准核验采用 60 次请求。若有明确标称、使用直连参考且判定相符，`scoreBreakdown.standardScore.version` 会记录评分版本。当前默认值是 `standard60-v5`。至少 16 组可比时，系统用精确分层置换统计量检查格内细微颜色分布与跨格系统性偏移，合计最多扣 6 分。12 至 15 组可比时，扣渠道分前最高 84 分。少于 12 组时最高 79 分，也可能因样本不足而无法评分。
-
-90 分不能换算成 90% 的真品概率。相近型号可能同时得高分。分数和结论由不同规则生成，报告可以同时显示“相符”和 85 分。自检、盲测和独立复核仍沿用各自的规则。
-
-## 环境要求与安装
-
-- **运行时**：仅需 **Node.js ≥ 18**（零第三方运行时依赖，无需 `npm install`）。
-- **作为 Agent Skill 安装**：运行 `npx skills add SoraStr/ModelPrismSkill`，或将整个 `skills/modelprism/` 目录放入你的 Agent Skills 目录（如 `~/.agents/skills/modelprism` 或 `.claude/skills/modelprism`）。
+- **Runtime**: **Node.js >= 18** (zero third-party runtime dependencies).
+- **Install via Skills CLI (Recommended)**:
+  ```bash
+  npx skills add SoraStr/ModelPrismSkill
+  ```
+- **Manual install**: Copy or clone this skill directory directly into your agent's skills folder (for example `~/.agents/skills/modelprism` or `.claude/skills/modelprism`).
 
 ---
 
-## CLI 快速上手
+## Using with Your Coding Agent
+
+Once installed, you do not need to memorize CLI flags — ask your coding agent in plain language:
+
+- **Audit a third-party relay or aggregator**:
+  > "Use ModelPrism to check `https://relay.example.com/v1` — discover which models are available, confirm the probe budget with me first, then audit `claude-opus-5-5` and `gpt-6.3-astra`."
+- **Verify a single endpoint (with Claude thinking-signature check)**:
+  > "Run a Standard ModelPrism check on `claude-opus-5-5` at `https://relay.example.com/v1` using the API key in `$RELAY_API_KEY`, including a 1-bit thinking signature check."
+- **Compare two endpoints**:
+  > "Compare endpoint A and endpoint B for `mistral-small-3.2` in `cross_provider` mode and tell me if they look like the same underlying weights."
+- **Zero-API-key Subagent Self-Audit**:
+  > "Use ModelPrism to self-audit what model you are actually running right now by spawning isolated blind subagents."
+- **Offline forensic review of an existing audit JSON**:
+  > "Run ModelPrism forensics on `./hueprint-site-audit.json` and explain any suspicious routing, shared-backend overlap, or telemetry anomalies in plain language."
+- **Enroll a custom or host-wrapped Agent baseline**:
+  > "Enroll a local ModelPrism baseline for my custom endpoint (or enroll a wrapped subagent baseline for this IDE host)."
+
+Before sending paid API probes or spawning subagents, the skill protocol (`SKILL.md`) discloses the planned call budget and waits for your confirmation.
+
+---
+
+## Capabilities & Built-in Library
+
+- **Built-in Reference Library (`data/reference-library.json.gz`)**:
+  - **223 baselines across 48 vendors**, grouped into **217 model entries** (`212` with Stealth implicit CSS baselines, `132` with dual-profile `cot_low` reasoning baselines, and `7` host-wrapped Agent baselines across Antigravity Desktop, Codex Desktop, and ChatGPT Dot).
+  - GPT Base and Pro tiers of the same version and codename share one scoring reference while keeping the exact request model ID you enter.
+- **Active Endpoint Auditing (`discover`, `check`, `audit`, `compare`, `sig-check`)**:
+  - Supports `quick` (30-call screen), `standard` (60-call check), `deep`, `stealth` (32-call implicit CSS), and fresh independent 60-call Stage-2 confirmation (`stage2_confirm`), with strict `insufficient_data` sufficiency gates.
+  - `--protocol auto` probes **Anthropic Messages (`/v1/messages`)** first for Claude-family models and falls back seamlessly to OpenAI Chat Completions if unsupported.
+  - Supports 3-call Claude 1-bit thinking-signature self-check and cross-endpoint verification against a trusted reference endpoint.
+  - A/B comparison distinguishes same-gateway before/after checks (`same_gateway`) from cross-provider checks (`cross_provider`, calibrated on HuePrint Study S2).
+- **Offline Deep Forensics (`forensics`)**:
+  - Works on both Skill CLI outputs and ModelPrism WebUI exports (`hueprint-site-audit-*.json`) with zero network calls.
+  - Runs pairwise similarity checks across models on the same relay to flag suspected shared backends, scans for leaked non-official control tags, analyzes syntax/color patterns, and records non-deducting telemetry diagnostics (such as response ID patterns, billed input length notices, and token-count anomalies).
+- **Zero-API-Key Subagent Self-Audit (`plan`, `score`, `score-compare`)**:
+  - Generates blind 1:1 probe schedules for fresh isolated subagents (preferring `stealth` CSS prompts on coding assistants to reduce host system-prompt bias), scores responses offline without channel-telemetry deductions, and supports same-host tier-vs-tier comparison (`score-compare`) to cancel out host prompt shift.
+- **Custom & Agent Baseline Management (`baseline`)**:
+  - Enroll bare-API custom models (`baseline enroll`) or 280-probe host-wrapped Agent baselines (`baseline subagent-plan`, `subagent-enroll`, `merge-library`, `list`, `delete`) stored in `~/.modelprism-skill/baselines.json`.
+
+---
+
+## Known Limitations & Scope
+
+ModelPrism is an **out-of-band statistical consistency audit**, not cryptographic hardware attestation:
+
+- **Public probe & reference exposure**: The prompt battery, call schedules, and reference distributions are public. As noted in HuePrint Supplement L, an adversarial relay that actively looks up prompts and replays colors from the public reference library can defeat black-box color checks.
+- **Same-family & configuration boundaries**: Close same-family swaps exhibit ~`7%–16%` EER (paper Table S15). Black-box color preferences cannot reliably distinguish same-weight reasoning-budget tiers, mild quantization (e.g., bf16 vs fp8/int4), or GPT Base vs Pro billing tiers.
+- **Claude 1-bit signature boundary**: A single-endpoint 1-bit check confirms strict signature validation on that endpoint, but cannot rule out a relay that self-signs and self-verifies. Proving official provenance requires cross-endpoint verification (`--peer-base-url` / `--with-cross-sig`) against a trusted official endpoint.
+- **Host system-prompt shift**: Subagent self-audits carry the host IDE/assistant's system prompt and default sampling; an unattributed deviation alone does not prove model substitution. Prefer `stealth` probes, same-host `score-compare`, or an enrolled Agent baseline for that host.
+- **Diagnostic-only telemetry**: Long billed input notices (legacy `injected_system_prompt`) and `impossible_token_arithmetic` are informational diagnostics only — they do not deduct points from the match score.
+
+---
+
+## CLI Quick Reference
+
+You can also invoke the standalone CLI directly without an agent (`node scripts/modelprism.mjs <command>`).
+
+> **API Key Safety**: Avoid putting plaintext secrets directly in shell commands where they enter shell history. Prefer pre-exporting an environment variable (`--api-key-env <VAR>`) or reading from a restricted file (`--api-key-file <PATH>`). All CLI stdout JSON and `--out` archives automatically redact secrets.
 
 ```bash
-# 1. 查询内置指纹库（223 套基线，含 212 套 Stealth 隐式基线、132 套 CoT 双档基线）
+# 1. Inspect the built-in library (223 baselines across 48 vendors)
 node scripts/modelprism.mjs library list --query claude
 
-# 2. 发现站点模型
-MODELPRISM_API_KEY="sk-..." node scripts/modelprism.mjs discover \
-  --base-url https://relay.example.com/v1
-
-# 3. 单模型检测（Claude 自动优先 Anthropic Messages，不通回退 Chat；异常自动独立 60 题复核）
-MODELPRISM_API_KEY="sk-..." node scripts/modelprism.mjs check \
+# 2. Discover models on an endpoint (reads key from $RELAY_API_KEY)
+node scripts/modelprism.mjs discover \
   --base-url https://relay.example.com/v1 \
+  --api-key-env RELAY_API_KEY
+
+# 3. Single-model Standard check (60 calls, default standard60-v5; auto Stage-2 + Claude 1-bit sig)
+node scripts/modelprism.mjs check \
+  --base-url https://relay.example.com/v1 \
+  --api-key-env RELAY_API_KEY \
   --model claude-opus-5-5 \
-  --preset quick --auto-stage2 --with-sig \
+  --preset standard --auto-stage2 --with-sig \
   --out check.json --report-md check-report.md
 
-# 4. 整站批量审计（自动两两查重 + 深度取证 + 可选 1-bit 签名）
-MODELPRISM_API_KEY="sk-..." node scripts/modelprism.mjs audit \
+# 4. Multi-model relay audit (pairwise shared-backend check + forensics + optional 1-bit sig)
+node scripts/modelprism.mjs audit \
   --base-url https://relay.example.com/v1 \
-  --models claude-fable-5-2,claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5 \
+  --api-key-env RELAY_API_KEY \
+  --models claude-fable-5-2,claude-opus-5-5,claude-sonnet-5-5 \
   --preset standard --with-sig \
   --out site-audit.json --report-md site-report.md
 
-# 5. 离线深度复盘已有审计 JSON（支持 WebUI 导出的 hueprint-site-audit-*.json）
-node scripts/modelprism.mjs forensics \
-  --input ./hueprint-site-audit.json \
-  --report-md forensics-report.md
-
-# 6. 双端 A/B 对比（跨供应商请加 --mode cross_provider）
-MODELPRISM_API_KEY_A="sk-a" MODELPRISM_API_KEY_B="sk-b" \
+# 5. Cross-provider A/B comparison (keys read from $KEY_A and $KEY_B; use deep 20x6 for confirmation)
 node scripts/modelprism.mjs compare \
-  --base-url-a https://provider-a.example/v1 --model-a mistral-small-3.2 \
-  --base-url-b https://provider-b.example/v1 --model-b mistral-small-3.2 \
-  --mode cross_provider --report-md compare.md
+  --base-url-a https://provider-a.example/v1 --model-a mistral-small-3.2 --api-key-env-a KEY_A \
+  --base-url-b https://provider-b.example/v1 --model-b mistral-small-3.2 --api-key-env-b KEY_B \
+  --mode cross_provider --preset deep --report-md compare.md
 
-# 7. Subagent 独立自检（离线生成双盲探针单 & 离线评分）
+# 6. Claude 1-bit thinking-signature check (add --peer-base-url for cross-endpoint verification)
+node scripts/modelprism.mjs sig-check \
+  --base-url https://relay.example.com/v1 --model claude-opus-5-5 --api-key-env RELAY_API_KEY
+
+# 7. Offline deep forensics on CLI or WebUI exported JSON
+node scripts/modelprism.mjs forensics \
+  --input ./hueprint-site-audit.json --report-md forensics-report.md
+
+# 8. Zero-API-key Subagent Self-Audit (plan -> 1:1 isolated subagents -> offline score)
 node scripts/modelprism.mjs plan --preset stealth --claimed anthropic/claude-opus-5.5 --out plan.json
-# （由宿主机 Agent 1:1 派发独立子代理作答并汇总为 responses.json 后）
 node scripts/modelprism.mjs score --input responses.json --plan plan.json \
   --source-mode subagent_self_audit --harness "Claude Code" --report-md self-report.md
+
+# 9. Manage local custom & Agent-wrapped baselines (~/.modelprism-skill/baselines.json)
+node scripts/modelprism.mjs baseline list
+node scripts/modelprism.mjs baseline subagent-plan \
+  --model google/gemini-helium --agent "Antigravity Desktop" \
+  --subscription "Google AI Ultra 5x" --reasoning-effort low --out enroll-plan.json
 ```
+
+See [SKILL.md](./SKILL.md) for the full agent protocol and [references/cli-reference.md](./references/cli-reference.md) for all **11 subcommands**, exit codes (`0` / `1` / `2` / `130`), environment variables, and JSON schemas.
 
 ---
 
-## 本地开发与构建
+## Standard-Mode Match Score (`standard60-v5`)
 
-修改 `src/` 后，在 `skills/modelprism/` 目录下运行：
+For an initial 60-call Standard check against a claimed direct-API reference that passes as consistent, `scoreBreakdown.standardScore.version` records the active calibration policy (current default: `standard60-v5`):
+
+- **>= 16 comparable cells**: Applies exact stratified permutation statistics for within-cell fine color structure and cross-cell systematic shift (combined cap of `-6` points).
+- **12–15 comparable cells**: Soft-capped at `84` before channel deductions.
+- **< 12 comparable cells**: Soft-capped at `79`, or halted as `insufficient_data` if minimum coverage is not met.
+
+**Reading the number**: A score of `90` is not a 90% authenticity probability, and closely related models can both score high. Verdict and score are computed by separate rules, so a report can be consistent at `85`. Subagent self-audits, blind checks, and Stage-2 confirmations keep their own scoring rules.
+
+---
+
+## Local Development & Build
+
+Running the packaged CLI requires no `npm install`. Only install dev dependencies when modifying `src/` inside this skill directory:
 
 ```bash
-npm run typecheck   # TypeScript 严格检查
-npm run build       # 重新生成零依赖 scripts/modelprism.mjs
-npm test            # 运行隔离性、核心算法、深度取证与黑盒 CLI 端到端测试
+npm install         # Install TypeScript, esbuild, and Vitest dev dependencies
+npm run typecheck   # Strict TypeScript check
+npm run build       # Rebuild zero-dependency scripts/modelprism.mjs
+npm test            # Run isolation, core regression, forensics, and black-box CLI E2E tests
+npm run verify      # Run typecheck + build + test in one step
 ```
 
 ---
 
-## License
+## Research Citation & License
 
-MIT
+- **Method & Preprint**: *Talk Is Cheap, Show Me Your Colors: Low-Budget Consistency Auditing for Aggregated LLM Services* (**Xiguan He**, **Siqi Li**) — DOI: [10.5281/zenodo.24340930](https://doi.org/10.5281/zenodo.24340930).
+- **License**: MIT
