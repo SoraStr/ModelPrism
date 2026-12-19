@@ -1,0 +1,14 @@
+metric,value,limit
+"mc_2400_mae",0.0292,0.08
+"mc_2400_ge2_count",0,12
+"mc_2400_bnd1_count",9,24
+"mc_2400_flip90_count",11,24
+"mc_300_sub_bnd1_pct",0.33,1
+"exact_disagree",0,0
+"solo_median_on_lattice_d3_ms",10.52,30
+"solo_median_on_lattice_d20_ms",11.94,35
+"solo_median_on_lattice_d50_ms",18.06,50
+"solo_median_off_lattice_d3_ms",10.52,999
+"solo_median_off_lattice_d20_ms",12.96,999
+"solo_median_off_lattice_d50_ms",24.35,999
+"solo_median_exact_K3888_ms",1.07,999

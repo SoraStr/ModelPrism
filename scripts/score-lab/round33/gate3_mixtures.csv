@@ -1,0 +1,2 @@
+stratum,recipients,pairs,meanD5,meanD16,ratioD,diffD,cross90_5,cross90_16,ratioCross90,actSurv90_5,actSurv90_16,farMeanD5,farMeanD16,farRatioD,cleanAdjDelta,posRecCount,minLoroDelta,twoWayBootL95
+"G3-M_all_donor",23,10120,1.2887,1.7836,1.384,0.4949,0.229,0.3249,1.419,0.3302,0.3023,1.6518,2.3704,1.435,0.4883,22,0.4188,0.3351

@@ -269,6 +269,8 @@ describe.each([
   "standard60-v11",
   "standard60-v12",
   "standard60-v13",
+  "standard60-v14",
+  "standard60-v15",
 ] as const)(
   "%s eligibility at the endpoint",
   (policy) => {
@@ -311,7 +313,10 @@ describe.each([
         const savedEv = archived.scoreBreakdown?.standardScore;
         expect(offline.scoreBreakdown?.standardScore).toEqual(savedEv);
         const replaySeed =
-          savedEv?.version === "standard60-v13" && typeof savedEv.seed === "number"
+          (savedEv?.version === "standard60-v13" ||
+            savedEv?.version === "standard60-v14" ||
+            savedEv?.version === "standard60-v15") &&
+          typeof savedEv.seed === "number"
             ? savedEv.seed
             : undefined;
         expect(offline).toEqual(

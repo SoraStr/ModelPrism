@@ -354,6 +354,7 @@ describe("Standalone Core Engine Regression Suite", () => {
       library,
       samples: makeSamples(["en", "zh"], 1, 3).map((s) => ({ ...s, usage: { input_tokens } })),
       permutations: 0,
+      standardScoreSeed: 42,
       locale: "en-US",
     });
     const short = await scoreWithLength(70);

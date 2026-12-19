@@ -4858,6 +4858,1346 @@ var V13_EXACT_MAX_STATES = 3999;
 var V13_TRUNC_TAU = 0.15;
 var V13_CUTS_4000 = [480, 240, 120, 60, 30, 10];
 var V13_MAX_DEDUCTION = 6;
+var V14_PERMUTATIONS = 3999;
+var V14_EXACT_MAX_STATES = 3999;
+var V14_CUTS_4000 = [480, 300, 180, 108, 60, 28];
+var V15_CUTS_4000 = [500, 300, 180, 108, 60, 28];
+var V16_PERMUTATIONS = 19999;
+var V16_CUTS_4000 = [500, 300, 200, 120, 60, 28];
+var V14_MAX_DEDUCTION = 6;
+var V14_DISP_SLOPE = 2.5;
+var V14_DISP_THRESH = 2.4;
+var V14_RAND_SLOPE = 1.35;
+var V14_RAND_THRESH = 2.55;
+var V14_PAIR_SLOPE = 1.8;
+var V14_PAIR_THRESH = 3;
+var v14MsLatticeLut = null;
+var v14MsM1LatticeLut = null;
+var v14FineM1LatticeLut = null;
+function initV14LatticeLuts() {
+  if (v14MsLatticeLut) return;
+  const maxD2 = 3 * 255 * 255;
+  const ms = new Float64Array(maxD2 + 1);
+  const msM1 = new Float64Array(maxD2 + 1);
+  const fineM1 = new Float64Array(maxD2 + 1);
+  ms[0] = 1;
+  msM1[0] = 0;
+  fineM1[0] = 0;
+  const scale2 = V13_RGB_SCALE * V13_RGB_SCALE;
+  for (let d2 = 1; d2 <= maxD2; d2++) {
+    const sq = d2 * scale2;
+    const e1 = sq < 700 ? Math.exp(-sq / 18) : 0;
+    ms[d2] = 0.25 * (e1 + Math.exp(-sq / 450) + Math.exp(-sq / 4050));
+    const em1 = sq < 700 ? Math.expm1(-sq / 18) : -1;
+    msM1[d2] = 0.25 * (-1 + em1 + Math.expm1(-sq / 450) + Math.expm1(-sq / 4050));
+    fineM1[d2] = -0.5 + 0.5 * em1;
+  }
+  v14MsLatticeLut = ms;
+  v14MsM1LatticeLut = msM1;
+  v14FineM1LatticeLut = fineM1;
+}
+function v14TryLatticeRgb255(p) {
+  const r = Math.round(p[0] / V13_RGB_SCALE);
+  const g = Math.round(p[1] / V13_RGB_SCALE);
+  const b = Math.round(p[2] / V13_RGB_SCALE);
+  if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return null;
+  if (Math.abs(p[0] - r * V13_RGB_SCALE) <= 1e-12 && Math.abs(p[1] - g * V13_RGB_SCALE) <= 1e-12 && Math.abs(p[2] - b * V13_RGB_SCALE) <= 1e-12) {
+    return [r, g, b];
+  }
+  return null;
+}
+function v14CmpRgb(a, b) {
+  if (a[0] !== b[0]) return a[0] < b[0] ? -1 : 1;
+  if (a[1] !== b[1]) return a[1] < b[1] ? -1 : 1;
+  if (a[2] !== b[2]) return a[2] < b[2] ? -1 : 1;
+  return 0;
+}
+function v14SortSmallInPlace(arr, len) {
+  if (len === 3) {
+    let a = arr[0], b = arr[1], c = arr[2];
+    if (a > b) {
+      const t = a;
+      a = b;
+      b = t;
+    }
+    if (b > c) {
+      const t = b;
+      b = c;
+      c = t;
+    }
+    if (a > b) {
+      const t = a;
+      a = b;
+      b = t;
+    }
+    arr[0] = a;
+    arr[1] = b;
+    arr[2] = c;
+    return;
+  }
+  if (len === 2) {
+    if (arr[0] > arr[1]) {
+      const t = arr[0];
+      arr[0] = arr[1];
+      arr[1] = t;
+    }
+    return;
+  }
+  for (let i = 1; i < len; i++) {
+    const v = arr[i];
+    let j = i - 1;
+    while (j >= 0 && arr[j] > v) {
+      arr[j + 1] = arr[j];
+      j--;
+    }
+    arr[j + 1] = v;
+  }
+}
+function v14EnumerateCellStates(t, n, obsCounts) {
+  const K = t.length;
+  const states = [];
+  const cur = new Int32Array(K);
+  const rem = new Int32Array(K + 1);
+  for (let k = K - 1; k >= 0; k--) rem[k] = rem[k + 1] + t[k];
+  let obsIdx = -1;
+  function pushState(ways) {
+    const sortedIds = new Int32Array(n);
+    let pos = 0;
+    let isObs = true;
+    for (let u = 0; u < K; u++) {
+      const c = cur[u];
+      if (c !== obsCounts[u]) isObs = false;
+      for (let r = 0; r < c; r++) sortedIds[pos++] = u;
+    }
+    if (isObs) obsIdx = states.length;
+    states.push({ sortedIds, ways });
+  }
+  function dfs(k, left, ways) {
+    if (k === K - 1) {
+      if (left <= t[k]) {
+        cur[k] = left;
+        pushState(ways * v13BigComb(t[k], left));
+      }
+      return;
+    }
+    const minX = Math.max(0, left - rem[k + 1]);
+    const maxX = Math.min(t[k], left);
+    for (let x = minX; x <= maxX; x++) {
+      cur[k] = x;
+      dfs(k + 1, left - x, ways * v13BigComb(t[k], x));
+    }
+  }
+  dfs(0, n, 1n);
+  return { states, obsIdx };
+}
+function v14BigRatioToNumber(num, den) {
+  if (den <= 0n) return 1;
+  if (num >= den) return 1;
+  if (num <= 0n) return 0;
+  return Number(num * 1000000000000000n / den) / 1e15;
+}
+function v15BigRatioToNumber(num, den) {
+  if (den <= 0n) return 1;
+  if (num >= den) return 1;
+  if (num <= 0n) return 0;
+  const bitLen = (v) => v <= 0n ? 0 : v.toString(2).length;
+  const bNum = bitLen(num);
+  const bDen = bitLen(den);
+  const shift = Math.max(0, bDen - 53, bNum - 53);
+  if (shift === 0) return Number(num) / Number(den);
+  const extra = Math.max(0, 60 - (bNum - shift));
+  const scaledNum = extra > 0 ? num << BigInt(extra) >> BigInt(shift) : num >> BigInt(shift);
+  const scaledDen = den >> BigInt(shift);
+  const res = Number(scaledNum) / Number(scaledDen) * Math.pow(2, -extra);
+  return res > 0 ? Math.min(1, res) : Number.MIN_VALUE;
+}
+function exactBigRatioToDouble(num, den) {
+  if (den <= 0n) return 1;
+  if (num >= den) return 1;
+  if (num <= 0n) return 0;
+  const bNum = num.toString(2).length;
+  const bDen = den.toString(2).length;
+  let e = bNum - bDen;
+  if (num << BigInt(-e) < den) e -= 1;
+  if (e < -1075) return 0;
+  const pShift = e >= -1022 ? 52 - e : 1074;
+  const scaled = num << BigInt(pShift);
+  let q = scaled / den;
+  const rem = scaled % den;
+  const twiceRem = rem << 1n;
+  if (twiceRem > den || twiceRem === den && (q & 1n) === 1n) q += 1n;
+  let val = Number(q);
+  let remShift = pShift;
+  while (remShift > 1022) {
+    val *= 2 ** -1022;
+    remShift -= 1022;
+  }
+  return val * 2 ** -remShift;
+}
+function v15CanonicalWideExcess(x, y) {
+  const mapX = /* @__PURE__ */ new Map();
+  const mapY = /* @__PURE__ */ new Map();
+  for (let i = 0; i < x.length; i++) {
+    const p = x[i];
+    const k = `${p[0]},${p[1]},${p[2]}`;
+    const cur = mapX.get(k);
+    if (cur) cur.n++;
+    else mapX.set(k, { c: p, n: 1 });
+  }
+  for (let j = 0; j < y.length; j++) {
+    const p = y[j];
+    const k = `${p[0]},${p[1]},${p[2]}`;
+    const cur = mapY.get(k);
+    if (cur) cur.n++;
+    else mapY.set(k, { c: p, n: 1 });
+  }
+  const ux = Array.from(mapX.values()).sort((a, b) => v14CmpRgb(a.c, b.c));
+  const uy = Array.from(mapY.values()).sort((a, b) => v14CmpRgb(a.c, b.c));
+  let swap = ux.length > uy.length;
+  if (ux.length === uy.length) {
+    for (let i = 0; i < ux.length; i++) {
+      const cmp = v14CmpRgb(ux[i].c, uy[i].c);
+      if (cmp !== 0) {
+        swap = cmp > 0;
+        break;
+      }
+      if (ux[i].n !== uy[i].n) {
+        swap = ux[i].n > uy[i].n;
+        break;
+      }
+    }
+  }
+  const A = swap ? uy : ux;
+  const B = swap ? ux : uy;
+  let wide = 0;
+  for (let i = 0; i < A.length; i++) {
+    const a = A[i];
+    for (let j = 0; j < B.length; j++) {
+      const b = B[j];
+      const sq = (a.c[0] - b.c[0]) ** 2 + (a.c[1] - b.c[1]) ** 2 + (a.c[2] - b.c[2]) ** 2;
+      wide += a.n * b.n * (sq === 0 ? 1 : Math.exp(-sq / 4050));
+    }
+  }
+  return Math.max(0, 0.8 - wide / (x.length * y.length));
+}
+function nominalDeductionWithCuts(pNumerator, pDenominator, cuts4000) {
+  const num = BigInt(pNumerator);
+  const den = BigInt(pDenominator);
+  if (den <= 0n) return 0;
+  const lhs = 4000n * num;
+  let d = 0;
+  for (let i = 0; i < cuts4000.length; i++) {
+    if (lhs <= BigInt(cuts4000[i]) * den) d++;
+    else break;
+  }
+  return d;
+}
+function nominalDeductionV14(pNumerator, pDenominator) {
+  return nominalDeductionWithCuts(pNumerator, pDenominator, V14_CUTS_4000);
+}
+function nominalDeductionV15(pNumerator, pDenominator) {
+  return nominalDeductionWithCuts(pNumerator, pDenominator, V15_CUTS_4000);
+}
+function nominalDeductionV16(pNumerator, pDenominator) {
+  return nominalDeductionWithCuts(pNumerator, pDenominator, V16_CUTS_4000);
+}
+function v14SparseHingeStat(zW, zX, zD, zDR, zLD, zLC, zFC) {
+  const wPos = zW > 0 ? zW : 0;
+  const xPos = zX > 0 ? zX : 0;
+  const dEx = Math.abs(zD) - V14_DISP_THRESH;
+  const hD = dEx > 0 ? V14_DISP_SLOPE * dEx : 0;
+  const drEx = Math.abs(zDR) - V14_RAND_THRESH;
+  const hR = drEx > 0 ? V14_RAND_SLOPE * drEx : 0;
+  const pair = Math.hypot(zLD > 0 ? zLD : 0, Math.abs(zFC), Math.abs(zLC));
+  const pEx = pair - V14_PAIR_THRESH;
+  const hP = pEx > 0 ? V14_PAIR_SLOPE * pEx : 0;
+  return Math.hypot(wPos, xPos, hD, hR, hP);
+}
+function sparseHingeExactV14ToV16(qIn, rIn, version, options) {
+  const isV15 = version === "standard60-v15";
+  const isV16 = version === "standard60-v16";
+  const useCanonicalIncomplete = isV15 || isV16;
+  initV14LatticeLuts();
+  const rawActive = [];
+  for (let si = 0; si < STANDARD_KEYS.length; si++) {
+    const key = STANDARD_KEYS[si];
+    const xRaw = qIn[key]?.rgb_arr;
+    const yRaw = rIn[key]?.rgb_arr;
+    if (!xRaw || !yRaw) continue;
+    const x = [];
+    for (let i = 0; i < xRaw.length; i++) {
+      const p = xRaw[i];
+      if (v13IsFiniteRgb(p)) x.push([v13NormalizeZero(p[0]), v13NormalizeZero(p[1]), v13NormalizeZero(p[2])]);
+    }
+    const y = [];
+    for (let j = 0; j < yRaw.length; j++) {
+      const p = yRaw[j];
+      if (v13IsFiniteRgb(p)) y.push([v13NormalizeZero(p[0]), v13NormalizeZero(p[1]), v13NormalizeZero(p[2])]);
+    }
+    if (x.length < 2 || y.length < 2) continue;
+    rawActive.push({ stdIdx: si, x, y });
+  }
+  const M = rawActive.length;
+  const ceiling = M < 12 ? 79 : M < 16 ? 84 : 100;
+  if (M < 16) {
+    let sumEx = 0;
+    for (let c = 0; c < M; c++) {
+      sumEx += useCanonicalIncomplete ? v15CanonicalWideExcess(rawActive[c].x, rawActive[c].y) : v13WideExcess(rawActive[c].x, rawActive[c].y);
+    }
+    return {
+      version,
+      pairedCells: M,
+      meanExcess: M > 0 ? sumEx / M : 0,
+      ceiling,
+      reason: "coverage",
+      method: "exact-histogram",
+      seed: null,
+      permutations: 0,
+      pNumerator: "1",
+      pDenominator: "1",
+      omnibusP: 1,
+      statScore: 0,
+      withinZ: 0,
+      crossZ: 0,
+      dispZ: 0,
+      dispRandZ: 0,
+      pairNormZ: 0
+    };
+  }
+  let sumQ = 0;
+  let sumR = 0;
+  for (let c = 0; c < M; c++) {
+    sumQ += rawActive[c].x.length;
+    sumR += rawActive[c].y.length;
+  }
+  let swapSides = false;
+  if (sumQ !== sumR) {
+    swapSides = sumQ > sumR;
+  } else {
+    let depthCmp = 0;
+    for (let c = 0; c < M; c++) {
+      if (rawActive[c].x.length !== rawActive[c].y.length) {
+        depthCmp = rawActive[c].x.length > rawActive[c].y.length ? 1 : -1;
+        break;
+      }
+    }
+    if (depthCmp !== 0) {
+      swapSides = depthCmp > 0;
+    } else {
+      for (let c = 0; c < M; c++) {
+        const sx = [...rawActive[c].x].sort(v14CmpRgb);
+        const sy = [...rawActive[c].y].sort(v14CmpRgb);
+        let cmp = 0;
+        for (let i = 0; i < sx.length; i++) {
+          cmp = v14CmpRgb(sx[i], sy[i]);
+          if (cmp !== 0) break;
+        }
+        if (cmp !== 0) {
+          swapSides = cmp > 0;
+          break;
+        }
+      }
+    }
+  }
+  if (swapSides) {
+    for (let c = 0; c < M; c++) {
+      const tmp = rawActive[c].x;
+      rawActive[c].x = rawActive[c].y;
+      rawActive[c].y = tmp;
+    }
+  }
+  const colorKeyMap = /* @__PURE__ */ new Map();
+  for (let c = 0; c < M; c++) {
+    for (const p of rawActive[c].x) {
+      const k = `${p[0]},${p[1]},${p[2]}`;
+      if (!colorKeyMap.has(k)) colorKeyMap.set(k, p);
+    }
+    for (const p of rawActive[c].y) {
+      const k = `${p[0]},${p[1]},${p[2]}`;
+      if (!colorKeyMap.has(k)) colorKeyMap.set(k, p);
+    }
+  }
+  const globalColors = Array.from(colorKeyMap.values()).sort(v14CmpRgb);
+  const U = globalColors.length;
+  const globalIdByKey = /* @__PURE__ */ new Map();
+  const globalLat = new Array(U);
+  for (let g2 = 0; g2 < U; g2++) {
+    const p = globalColors[g2];
+    globalIdByKey.set(`${p[0]},${p[1]},${p[2]}`, g2);
+    globalLat[g2] = v14TryLatticeRgb255(p);
+  }
+  const msLut = v14MsLatticeLut;
+  const msM1Lut = v14MsM1LatticeLut;
+  const fineM1Lut = v14FineM1LatticeLut;
+  const getMs = (ga, gb) => {
+    if (ga === gb) return 1;
+    const la = globalLat[ga];
+    const lb = globalLat[gb];
+    if (la && lb) {
+      const dr = la[0] - lb[0], dg = la[1] - lb[1], db = la[2] - lb[2];
+      return msLut[dr * dr + dg * dg + db * db];
+    }
+    const a = globalColors[ga], b = globalColors[gb];
+    const sq = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    return 0.25 * (Math.exp(-sq / 18) + Math.exp(-sq / 450) + Math.exp(-sq / 4050));
+  };
+  const getMsM1 = (ga, gb) => {
+    if (ga === gb) return 0;
+    const la = globalLat[ga];
+    const lb = globalLat[gb];
+    if (la && lb) {
+      const dr = la[0] - lb[0], dg = la[1] - lb[1], db = la[2] - lb[2];
+      return msM1Lut[dr * dr + dg * dg + db * db];
+    }
+    const a = globalColors[ga], b = globalColors[gb];
+    const sq = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    const em1 = sq < 700 ? Math.expm1(-sq / 18) : -1;
+    return 0.25 * (-1 + em1 + Math.expm1(-sq / 450) + Math.expm1(-sq / 4050));
+  };
+  const getFineM1 = (ga, gb) => {
+    if (ga === gb) return 0;
+    const la = globalLat[ga];
+    const lb = globalLat[gb];
+    if (la && lb) {
+      const dr = la[0] - lb[0], dg = la[1] - lb[1], db = la[2] - lb[2];
+      return fineM1Lut[dr * dr + dg * dg + db * db];
+    }
+    const a = globalColors[ga], b = globalColors[gb];
+    const sq = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    const em1 = sq < 700 ? Math.expm1(-sq / 18) : -1;
+    return -0.5 + 0.5 * em1;
+  };
+  let sumExcess = 0;
+  let sumVarW = 0;
+  let sumVarD = 0;
+  let sumVarDR = 0;
+  const stdToActive = new Int32Array(20).fill(-1);
+  const nonConstIndices = [];
+  let exactTotalStates = 1;
+  const cells = [];
+  for (let c = 0; c < M; c++) {
+    const rc = rawActive[c];
+    stdToActive[rc.stdIdx] = c;
+    const n = rc.x.length;
+    const m = rc.y.length;
+    const N = n + m;
+    const s = N / (n * m);
+    const isRand = STANDARD_RAND_FLAGS[rc.stdIdx];
+    const qMap = /* @__PURE__ */ new Map();
+    const rMap = /* @__PURE__ */ new Map();
+    const unionSet = /* @__PURE__ */ new Set();
+    for (let i = 0; i < n; i++) {
+      const gid = globalIdByKey.get(`${rc.x[i][0]},${rc.x[i][1]},${rc.x[i][2]}`);
+      qMap.set(gid, (qMap.get(gid) ?? 0) + 1);
+      unionSet.add(gid);
+    }
+    for (let j = 0; j < m; j++) {
+      const gid = globalIdByKey.get(`${rc.y[j][0]},${rc.y[j][1]},${rc.y[j][2]}`);
+      rMap.set(gid, (rMap.get(gid) ?? 0) + 1);
+      unionSet.add(gid);
+    }
+    const localGlobalIds = Int32Array.from(Array.from(unionSet).sort((a, b) => a - b));
+    const Uc = localGlobalIds.length;
+    const t = new Int32Array(Uc);
+    const obsCounts = new Int32Array(Uc);
+    const rCounts = new Int32Array(Uc);
+    const obsSortedIds = new Int32Array(n);
+    const poolLocalIds = new Int32Array(N);
+    let obsPos = 0;
+    let poolPos = 0;
+    let anchor = 0;
+    let anchorCount = -1;
+    for (let u = 0; u < Uc; u++) {
+      const gid = localGlobalIds[u];
+      const qc = qMap.get(gid) ?? 0;
+      const rcN = rMap.get(gid) ?? 0;
+      const tot = qc + rcN;
+      obsCounts[u] = qc;
+      rCounts[u] = rcN;
+      t[u] = tot;
+      if (tot > anchorCount) {
+        anchorCount = tot;
+        anchor = u;
+      }
+      for (let k = 0; k < qc; k++) obsSortedIds[obsPos++] = u;
+      for (let k = 0; k < tot; k++) poolLocalIds[poolPos++] = u;
+    }
+    let wideSum = 0;
+    for (let u = 0; u < Uc; u++) {
+      const qc = obsCounts[u];
+      if (qc === 0) continue;
+      const gu = localGlobalIds[u];
+      const cu = globalColors[gu];
+      for (let v = 0; v < Uc; v++) {
+        const rcN = rCounts[v];
+        if (rcN === 0) continue;
+        const gv = localGlobalIds[v];
+        if (gu === gv) {
+          wideSum += qc * rcN;
+        } else {
+          const cv = globalColors[gv];
+          const sq = (cu[0] - cv[0]) ** 2 + (cu[1] - cv[1]) ** 2 + (cu[2] - cv[2]) ** 2;
+          wideSum += qc * rcN * Math.exp(-sq / 4050);
+        }
+      }
+    }
+    sumExcess += Math.max(0, 0.8 - wideSum / (n * m));
+    const isConst = Uc === 1;
+    const eFineScaled = new Float64Array(Uc * Uc);
+    const rMsScaled = new Float64Array(Uc);
+    const eMsScaled = new Float64Array(Uc * Uc);
+    const cW = 2 * (1 / (n * (n - 1)) + 1 / (m * (m - 1)) + 2 / (n * m));
+    const cDL = 2 * s;
+    const cDF = 2 * (1 / (n * (n - 1)) - 1 / (m * (m - 1)));
+    const hasQuadD = n !== m;
+    if (!isConst) {
+      nonConstIndices.push(c);
+      if (exactTotalStates <= V14_EXACT_MAX_STATES) {
+        const cellStates = v13CountBoundedCompositions(t, n, V14_EXACT_MAX_STATES + 1);
+        const prod = exactTotalStates * cellStates;
+        exactTotalStates = prod > V14_EXACT_MAX_STATES ? V14_EXACT_MAX_STATES + 1 : prod;
+      }
+      const kfM1 = new Float64Array(Uc * Uc);
+      const kmM1 = new Float64Array(Uc * Uc);
+      const rowF = new Float64Array(Uc);
+      const rowM = new Float64Array(Uc);
+      for (let u = 0; u < Uc; u++) {
+        const gu = localGlobalIds[u];
+        for (let v = u + 1; v < Uc; v++) {
+          const gv = localGlobalIds[v];
+          const vf = getFineM1(gu, gv);
+          const vm = getMsM1(gu, gv);
+          kfM1[u * Uc + v] = kfM1[v * Uc + u] = vf;
+          kmM1[u * Uc + v] = kmM1[v * Uc + u] = vm;
+          rowF[u] += t[v] * vf;
+          rowF[v] += t[u] * vf;
+          rowM[u] += t[v] * vm;
+          rowM[v] += t[u] * vm;
+        }
+      }
+      let sumRowF = 0, sumRowM = 0;
+      for (let u = 0; u < Uc; u++) {
+        sumRowF += t[u] * rowF[u];
+        sumRowM += t[u] * rowM[u];
+      }
+      const gF = sumRowF / (N * (N - 1));
+      const gM = sumRowM / (N * (N - 1));
+      const rF = new Float64Array(Uc);
+      const rM = new Float64Array(Uc);
+      for (let u = 0; u < Uc; u++) {
+        rF[u] = (rowF[u] - (N - 1) * gF) / (N - 2);
+        rM[u] = (rowM[u] - (N - 1) * gM) / (N - 2);
+        rMsScaled[u] = cDL * rM[u];
+      }
+      let sumF2 = 0, sumM2 = 0, sumRL2 = 0;
+      for (let u = 0; u < Uc; u++) {
+        sumRL2 += t[u] * rM[u] * rM[u];
+        const eFuu = -gF - 2 * rF[u];
+        const eMuu = -gM - 2 * rM[u];
+        eFineScaled[u * Uc + u] = cW * eFuu;
+        eMsScaled[u * Uc + u] = cDF * eMuu;
+        const diagPairs = t[u] * (t[u] - 1) * 0.5;
+        sumF2 += diagPairs * eFuu * eFuu;
+        sumM2 += diagPairs * eMuu * eMuu;
+        for (let v = u + 1; v < Uc; v++) {
+          const eFuv = kfM1[u * Uc + v] - gF - rF[u] - rF[v];
+          const eMuv = kmM1[u * Uc + v] - gM - rM[u] - rM[v];
+          eFineScaled[u * Uc + v] = eFineScaled[v * Uc + u] = cW * eFuv;
+          eMsScaled[u * Uc + v] = eMsScaled[v * Uc + u] = cDF * eMuv;
+          const offPairs = t[u] * t[v];
+          sumF2 += offPairs * eFuv * eFuv;
+          sumM2 += offPairs * eMuv * eMuv;
+        }
+      }
+      const vFCoeff = n * (n - 1) * m * (m - 1) / (N * (N - 1) * (N - 2) * (N - 3));
+      const vLCoeff = n * m / (N * (N - 1));
+      sumVarW += cW * cW * vFCoeff * sumF2;
+      const vD = cDL * cDL * vLCoeff * sumRL2 + (hasQuadD ? cDF * cDF * vFCoeff * sumM2 : 0);
+      sumVarD += vD;
+      if (isRand) sumVarDR += vD;
+    }
+    cells.push({
+      n,
+      m,
+      N,
+      s,
+      isRand,
+      isConst,
+      Uc,
+      localGlobalIds,
+      t,
+      obsCounts,
+      obsSortedIds,
+      poolLocalIds,
+      anchor,
+      eFineScaled,
+      rMsScaled,
+      eMsScaled,
+      hasQuadD,
+      comb3: n === 3 ? getV13Comb3(N) : null,
+      comb2: n === 2 ? getV13Comb2(N) : null
+    });
+  }
+  const meanExcess = sumExcess / M;
+  if (nonConstIndices.length === 0) {
+    return {
+      version,
+      pairedCells: M,
+      meanExcess,
+      ceiling,
+      reason: "color",
+      method: "exact-histogram",
+      seed: null,
+      permutations: 1,
+      pNumerator: "1",
+      pDenominator: "1",
+      omnibusP: 1,
+      statScore: 0,
+      withinZ: 0,
+      crossZ: 0,
+      dispZ: 0,
+      dispRandZ: 0,
+      pairNormZ: 0
+    };
+  }
+  const langPairSet = /* @__PURE__ */ new Set();
+  for (const [sa, sb] of STANDARD_LANG_IDX_PAIRS) {
+    const ai = stdToActive[sa];
+    const bi = stdToActive[sb];
+    if (ai < 0 || bi < 0) continue;
+    langPairSet.add(Math.min(ai, bi) * 32 + Math.max(ai, bi));
+  }
+  let sumVarX = 0;
+  let sumVarLD = 0;
+  const crossBlocks = [];
+  for (let ia = 0; ia < nonConstIndices.length; ia++) {
+    const a = nonConstIndices[ia];
+    const ca = cells[a];
+    const Ua = ca.Uc;
+    const ga0 = ca.localGlobalIds[ca.anchor];
+    for (let ib = ia + 1; ib < nonConstIndices.length; ib++) {
+      const b = nonConstIndices[ib];
+      const cb = cells[b];
+      const Ub = cb.Uc;
+      const gb0 = cb.localGlobalIds[cb.anchor];
+      const k00 = getMs(ga0, gb0);
+      const kAnchorA = new Float64Array(Ua);
+      const kAnchorB = new Float64Array(Ub);
+      for (let u = 0; u < Ua; u++) kAnchorA[u] = getMs(ca.localGlobalIds[u], gb0);
+      for (let v = 0; v < Ub; v++) kAnchorB[v] = getMs(ga0, cb.localGlobalIds[v]);
+      const Kp = new Float64Array(Ua * Ub);
+      const rowMean = new Float64Array(Ua);
+      const colMean = new Float64Array(Ub);
+      for (let u = 0; u < Ua; u++) {
+        const gu = ca.localGlobalIds[u];
+        const ku0 = kAnchorA[u];
+        const ro = u * Ub;
+        let rs = 0;
+        for (let v = 0; v < Ub; v++) {
+          const val = getMs(gu, cb.localGlobalIds[v]) - ku0 - (kAnchorB[v] - k00);
+          Kp[ro + v] = val;
+          rs += cb.t[v] * val;
+          colMean[v] += ca.t[u] * val;
+        }
+        rowMean[u] = rs / cb.N;
+      }
+      let grand = 0;
+      for (let u = 0; u < Ua; u++) grand += ca.t[u] * rowMean[u];
+      grand /= ca.N;
+      for (let v = 0; v < Ub; v++) colMean[v] /= ca.N;
+      const S = new Float64Array(Ua * Ub);
+      const sProd = ca.s * cb.s;
+      let frob2 = 0;
+      for (let u = 0; u < Ua; u++) {
+        const ro = u * Ub;
+        const rm = rowMean[u];
+        const tau = ca.t[u];
+        for (let v = 0; v < Ub; v++) {
+          const cVal = Kp[ro + v] - rm - colMean[v] + grand;
+          S[ro + v] = sProd * cVal;
+          frob2 += tau * cb.t[v] * cVal * cVal;
+        }
+      }
+      const vDot = sProd / ((ca.N - 1) * (cb.N - 1)) * frob2;
+      const isLangPair = langPairSet.has(a * 32 + b);
+      sumVarX += vDot;
+      if (isLangPair) sumVarLD += vDot;
+      crossBlocks.push({ a, b, Ub, isLangPair, S });
+    }
+  }
+  function buildConsPair(a, b) {
+    const ca = cells[a];
+    const cb = cells[b];
+    if (ca.isConst && cb.isConst) return null;
+    const Ua = ca.Uc;
+    const Ub = cb.Uc;
+    const matchA = new Int32Array(Ua).fill(-1);
+    const matchB = new Int32Array(Ub).fill(-1);
+    let iu = 0, iv = 0;
+    while (iu < Ua && iv < Ub) {
+      const gu = ca.localGlobalIds[iu];
+      const gv = cb.localGlobalIds[iv];
+      if (gu === gv) {
+        matchA[iu] = iv;
+        matchB[iv] = iu;
+        iu++;
+        iv++;
+      } else if (gu < gv) iu++;
+      else iv++;
+    }
+    let kMean = 0;
+    for (let u = 0; u < Ua; u++) {
+      const mv = matchA[u];
+      if (mv >= 0) kMean += ca.t[u] / ca.N * (cb.t[mv] / cb.N);
+    }
+    const alpha = new Float64Array(Ua);
+    const beta = new Float64Array(Ub);
+    const sAlpha = new Float64Array(Ua);
+    const sBeta = new Float64Array(Ub);
+    let sumA2 = 0, sumB2 = 0;
+    for (let u = 0; u < Ua; u++) {
+      const mv = matchA[u];
+      const al = (mv >= 0 ? cb.t[mv] / cb.N : 0) - kMean;
+      alpha[u] = al;
+      sAlpha[u] = ca.s * al;
+      sumA2 += ca.t[u] * al * al;
+    }
+    for (let v = 0; v < Ub; v++) {
+      const mu = matchB[v];
+      const be = (mu >= 0 ? ca.t[mu] / ca.N : 0) - kMean;
+      beta[v] = be;
+      sBeta[v] = cb.s * be;
+      sumB2 += cb.t[v] * be * be;
+    }
+    const coeff = 1 / (ca.n * cb.n) - 1 / (ca.m * cb.m);
+    const hasQuad = coeff !== 0 && !ca.isConst && !cb.isConst;
+    let qC = null;
+    let frob2 = 0;
+    if (hasQuad) {
+      qC = new Float64Array(Ua * Ub);
+      for (let u = 0; u < Ua; u++) {
+        const mv = matchA[u];
+        const ro = u * Ub;
+        const al = alpha[u];
+        const tau = ca.t[u];
+        for (let v = 0; v < Ub; v++) {
+          const cVal = (mv === v ? 1 : 0) - kMean - al - beta[v];
+          qC[ro + v] = coeff * cVal;
+          frob2 += tau * cb.t[v] * cVal * cVal;
+        }
+      }
+    }
+    const cA = ca.N / (ca.n * ca.m * (ca.N - 1));
+    const cB = cb.N / (cb.n * cb.m * (cb.N - 1));
+    const vA = ca.n * ca.m / (ca.N * (ca.N - 1));
+    const vB = cb.n * cb.m / (cb.N * (cb.N - 1));
+    const vDel = cA * sumA2 + cB * sumB2 + (hasQuad ? coeff * coeff * vA * vB * frob2 : 0);
+    if (vDel <= 0) return null;
+    return { pair: { a, b, Ub, sAlpha, sBeta, hasQuad, qC }, vDel };
+  }
+  let sumVarLC = 0;
+  let sumVarFC = 0;
+  const langConsPairs = [];
+  const fmtConsPairs = [];
+  for (const [sa, sb] of STANDARD_LANG_IDX_PAIRS) {
+    const ai = stdToActive[sa], bi = stdToActive[sb];
+    if (ai < 0 || bi < 0) continue;
+    const built = buildConsPair(ai, bi);
+    if (built) {
+      langConsPairs.push(built.pair);
+      sumVarLC += built.vDel;
+    }
+  }
+  for (const [sa, sb] of STANDARD_FMT_IDX_PAIRS) {
+    const ai = stdToActive[sa], bi = stdToActive[sb];
+    if (ai < 0 || bi < 0) continue;
+    const built = buildConsPair(ai, bi);
+    if (built) {
+      fmtConsPairs.push(built.pair);
+      sumVarFC += built.vDel;
+    }
+  }
+  const sdW = sumVarW > 1e-18 ? Math.sqrt(sumVarW) : 0;
+  const sdX = sumVarX > 1e-18 ? Math.sqrt(sumVarX) : 0;
+  const sdD = sumVarD > 1e-18 ? Math.sqrt(sumVarD) : 0;
+  const sdDR = sumVarDR > 1e-18 ? Math.sqrt(sumVarDR) : 0;
+  const sdLD = sumVarLD > 1e-18 ? Math.sqrt(sumVarLD) : 0;
+  const sdLC = sumVarLC > 1e-18 ? Math.sqrt(sumVarLC) : 0;
+  const sdFC = sumVarFC > 1e-18 ? Math.sqrt(sumVarFC) : 0;
+  function evalZAndStat(picked) {
+    let sW = 0, sD = 0, sDR = 0;
+    for (let k = 0; k < nonConstIndices.length; k++) {
+      const c = nonConstIndices[k];
+      const cell = cells[c];
+      const p = picked[c];
+      const n = cell.n;
+      const Uc = cell.Uc;
+      const eF = cell.eFineScaled;
+      const rM = cell.rMsScaled;
+      let lM = 0, fF = 0;
+      if (n === 3) {
+        const p0 = p[0], p1 = p[1], p2 = p[2];
+        lM = rM[p0] + rM[p1] + rM[p2];
+        fF = eF[p0 * Uc + p1] + eF[p0 * Uc + p2] + eF[p1 * Uc + p2];
+        if (cell.hasQuadD) {
+          const eM = cell.eMsScaled;
+          lM += eM[p0 * Uc + p1] + eM[p0 * Uc + p2] + eM[p1 * Uc + p2];
+        }
+      } else if (n === 2) {
+        const p0 = p[0], p1 = p[1];
+        lM = rM[p0] + rM[p1];
+        fF = eF[p0 * Uc + p1];
+        if (cell.hasQuadD) lM += cell.eMsScaled[p0 * Uc + p1];
+      } else {
+        const eM = cell.eMsScaled;
+        const qD = cell.hasQuadD;
+        for (let i = 0; i < n; i++) {
+          const pi = p[i];
+          lM += rM[pi];
+          const ro = pi * Uc;
+          for (let j = i + 1; j < n; j++) {
+            const pj = p[j];
+            fF += eF[ro + pj];
+            if (qD) lM += eM[ro + pj];
+          }
+        }
+      }
+      sW += fF;
+      sD += lM;
+      if (cell.isRand) sDR += lM;
+    }
+    let sX = 0, sLD = 0;
+    for (let k = 0; k < crossBlocks.length; k++) {
+      const blk = crossBlocks[k];
+      const pa = picked[blk.a], pb = picked[blk.b];
+      const na = pa.length, nb = pb.length, Ub = blk.Ub, S = blk.S;
+      let dot = 0;
+      if (na === 3 && nb === 3) {
+        const b0 = pb[0], b1 = pb[1], b2 = pb[2];
+        const r0 = pa[0] * Ub, r1 = pa[1] * Ub, r2 = pa[2] * Ub;
+        dot = S[r0 + b0] + S[r0 + b1] + S[r0 + b2] + S[r1 + b0] + S[r1 + b1] + S[r1 + b2] + S[r2 + b0] + S[r2 + b1] + S[r2 + b2];
+      } else {
+        for (let i = 0; i < na; i++) {
+          const ro = pa[i] * Ub;
+          for (let j = 0; j < nb; j++) dot += S[ro + pb[j]];
+        }
+      }
+      sX += dot;
+      if (blk.isLangPair) sLD += dot;
+    }
+    let sLC = 0;
+    for (let k = 0; k < langConsPairs.length; k++) {
+      const cp = langConsPairs[k];
+      const pa = picked[cp.a], pb = picked[cp.b];
+      let val = 0;
+      for (let i = 0; i < pa.length; i++) val += cp.sAlpha[pa[i]];
+      for (let j = 0; j < pb.length; j++) val += cp.sBeta[pb[j]];
+      if (cp.hasQuad) {
+        const qC = cp.qC, Ub = cp.Ub;
+        for (let i = 0; i < pa.length; i++) {
+          const ro = pa[i] * Ub;
+          for (let j = 0; j < pb.length; j++) val += qC[ro + pb[j]];
+        }
+      }
+      sLC += val;
+    }
+    let sFC = 0;
+    for (let k = 0; k < fmtConsPairs.length; k++) {
+      const cp = fmtConsPairs[k];
+      const pa = picked[cp.a], pb = picked[cp.b];
+      let val = 0;
+      for (let i = 0; i < pa.length; i++) val += cp.sAlpha[pa[i]];
+      for (let j = 0; j < pb.length; j++) val += cp.sBeta[pb[j]];
+      if (cp.hasQuad) {
+        const qC = cp.qC, Ub = cp.Ub;
+        for (let i = 0; i < pa.length; i++) {
+          const ro = pa[i] * Ub;
+          for (let j = 0; j < pb.length; j++) val += qC[ro + pb[j]];
+        }
+      }
+      sFC += val;
+    }
+    const zW = sdW > 0 ? sW / sdW : 0;
+    const zX = sdX > 0 ? sX / sdX : 0;
+    const zD = sdD > 0 ? sD / sdD : 0;
+    const zDR = sdDR > 0 ? sDR / sdDR : 0;
+    const zLD = sdLD > 0 ? sLD / sdLD : 0;
+    const zLC = sdLC > 0 ? sLC / sdLC : 0;
+    const zFC = sdFC > 0 ? sFC / sdFC : 0;
+    return {
+      zW,
+      zX,
+      zD,
+      zDR,
+      pairNormZ: Math.hypot(zLD > 0 ? zLD : 0, Math.abs(zFC), Math.abs(zLC)),
+      stat: v14SparseHingeStat(zW, zX, zD, zDR, zLD, zLC, zFC)
+    };
+  }
+  const obsPicked = cells.map((c) => c.obsSortedIds);
+  const obs = evalZAndStat(obsPicked);
+  const obsT = obs.stat;
+  const reason = obs.zW >= obs.zX ? "exact" : "color";
+  if (exactTotalStates <= V14_EXACT_MAX_STATES) {
+    const ncStates = nonConstIndices.map((c) => v14EnumerateCellStates(cells[c].t, cells[c].n, cells[c].obsCounts));
+    let expectedWeight = 1n;
+    let constWeight = 1n;
+    for (let c = 0; c < M; c++) {
+      const cw = v13BigComb(cells[c].N, cells[c].n);
+      expectedWeight *= cw;
+      if (cells[c].isConst) constWeight *= cw;
+    }
+    const curPicked = cells.map((c) => c.obsSortedIds);
+    let totalWeight = 0n;
+    let geWeight = 0n;
+    let observedFound = false;
+    let observedWeight = 0n;
+    const dfs = (idx, wAcc, isObsSoFar) => {
+      if (idx === nonConstIndices.length) {
+        totalWeight += wAcc;
+        if (isObsSoFar) {
+          observedFound = true;
+          observedWeight = wAcc;
+          geWeight += wAcc;
+          return;
+        }
+        if (evalZAndStat(curPicked).stat >= obsT - 1e-12) geWeight += wAcc;
+        return;
+      }
+      const c = nonConstIndices[idx];
+      const stInfo = ncStates[idx];
+      const states = stInfo.states;
+      for (let s = 0; s < states.length; s++) {
+        curPicked[c] = states[s].sortedIds;
+        dfs(idx + 1, wAcc * states[s].ways, isObsSoFar && s === stInfo.obsIdx);
+      }
+    };
+    dfs(0, constWeight, true);
+    if (totalWeight !== expectedWeight || !observedFound || geWeight < observedWeight || geWeight > totalWeight) {
+      throw new Error("standard60-v14 exact-histogram invariant violation");
+    }
+    let pNumerator = "1";
+    let pDenominator = "1";
+    let omnibusP = 1;
+    if (obsT > 1e-12) {
+      const g2 = v13BigGcd(geWeight, totalWeight);
+      const rNum2 = geWeight / g2;
+      const rDen2 = totalWeight / g2;
+      pNumerator = rNum2.toString();
+      pDenominator = rDen2.toString();
+      omnibusP = isV16 ? exactBigRatioToDouble(rNum2, rDen2) : isV15 ? v15BigRatioToNumber(rNum2, rDen2) : v14BigRatioToNumber(rNum2, rDen2);
+    }
+    return {
+      version,
+      pairedCells: M,
+      meanExcess,
+      ceiling,
+      reason,
+      method: "exact-histogram",
+      seed: null,
+      permutations: exactTotalStates,
+      pNumerator,
+      pDenominator,
+      omnibusP,
+      statScore: obsT,
+      withinZ: obs.zW,
+      crossZ: obs.zX,
+      dispZ: Math.abs(obs.zD),
+      dispRandZ: Math.abs(obs.zDR),
+      pairNormZ: obs.pairNormZ
+    };
+  }
+  const B = options?.permutations ?? (isV16 ? V16_PERMUTATIONS : V14_PERMUTATIONS);
+  const seed = options?.seed !== void 0 ? options.seed >>> 0 || 1 : v13IndependentSeed();
+  if (obsT <= 1e-12) {
+    return {
+      version,
+      pairedCells: M,
+      meanExcess,
+      ceiling,
+      reason,
+      method: "mc-stratified",
+      seed,
+      permutations: B,
+      pNumerator: "1",
+      pDenominator: "1",
+      omnibusP: 1,
+      statScore: 0,
+      withinZ: obs.zW,
+      crossZ: obs.zX,
+      dispZ: Math.abs(obs.zD),
+      dispRandZ: Math.abs(obs.zDR),
+      pairNormZ: obs.pairNormZ
+    };
+  }
+  if (isV16) {
+    const hStop = Math.floor(B / 8) + 1;
+    const obsThresh = obsT - 1e-12;
+    const allN3 = cells.every((c) => c.n === 3);
+    let sm = seed >>> 0 || 1;
+    const splitMix = () => {
+      sm = sm + 2654435769 >>> 0;
+      let z = sm;
+      z = Math.imul(z ^ z >>> 16, 2246822507) >>> 0;
+      z = Math.imul(z ^ z >>> 13, 3266489909) >>> 0;
+      return (z ^ z >>> 16) >>> 0;
+    };
+    let s0 = splitMix(), s1 = splitMix(), s2 = splitMix(), s3 = splitMix();
+    const randBelowFast = (bound, thresh) => {
+      while (true) {
+        const t = Math.imul(s1, 5) >>> 0;
+        const r = Math.imul((t << 7 | t >>> 25) >>> 0, 9) >>> 0;
+        const u = s1 << 9 >>> 0;
+        s2 ^= s0;
+        s3 ^= s1;
+        s1 ^= s2;
+        s0 ^= s3;
+        s2 ^= u;
+        s3 = (s3 << 11 | s3 >>> 21) >>> 0;
+        if (r >= thresh) return r % bound;
+      }
+    };
+    let exceed = 0;
+    let executed = B;
+    if (allN3) {
+      const pk3 = new Int32Array(M * 3);
+      for (let c = 0; c < M; c++) {
+        const obsIds = cells[c].obsSortedIds;
+        pk3[c * 3] = obsIds[0];
+        pk3[c * 3 + 1] = obsIds[1];
+        pk3[c * 3 + 2] = obsIds[2];
+      }
+      const nNC = nonConstIndices.length;
+      const ncBase3 = new Int32Array(nNC);
+      const ncUc = new Int32Array(nNC);
+      const ncRand = new Uint8Array(nNC);
+      const ncHasQuad = new Uint8Array(nNC);
+      const ncCount = new Int32Array(nNC);
+      const ncThresh = new Uint32Array(nNC);
+      const ncCombA = new Array(nNC);
+      const ncCombB = new Array(nNC);
+      const ncCombC = new Array(nNC);
+      const ncPoolIds = new Array(nNC);
+      const ncPools = new Array(nNC);
+      const ncN = new Int32Array(nNC);
+      const ncROff = new Int32Array(nNC);
+      const ncEOff = new Int32Array(nNC);
+      let totR = 0, totE = 0;
+      for (let k = 0; k < nNC; k++) {
+        const c = nonConstIndices[k];
+        const cell = cells[c];
+        ncBase3[k] = c * 3;
+        ncUc[k] = cell.Uc;
+        ncRand[k] = cell.isRand ? 1 : 0;
+        ncHasQuad[k] = cell.hasQuadD ? 1 : 0;
+        ncPoolIds[k] = cell.poolLocalIds;
+        ncN[k] = cell.N;
+        if (cell.comb3) {
+          ncCount[k] = cell.comb3.count;
+          ncThresh[k] = (4294967296 - cell.comb3.count) % cell.comb3.count;
+          ncCombA[k] = cell.comb3.a;
+          ncCombB[k] = cell.comb3.b;
+          ncCombC[k] = cell.comb3.c;
+          ncPools[k] = null;
+        } else {
+          ncCount[k] = 0;
+          ncThresh[k] = 0;
+          ncPools[k] = Int32Array.from({ length: cell.N }, (_, i) => i);
+        }
+        ncROff[k] = totR;
+        totR += cell.Uc;
+        ncEOff[k] = totE;
+        totE += cell.Uc * cell.Uc;
+      }
+      const flatR = new Float64Array(totR);
+      const flatEF = new Float64Array(totE);
+      const flatEM = new Float64Array(totE);
+      for (let k = 0; k < nNC; k++) {
+        const cell = cells[nonConstIndices[k]];
+        flatR.set(cell.rMsScaled, ncROff[k]);
+        flatEF.set(cell.eFineScaled, ncEOff[k]);
+        if (cell.hasQuadD) flatEM.set(cell.eMsScaled, ncEOff[k]);
+      }
+      const nCB = crossBlocks.length;
+      const cbA3 = new Int32Array(nCB);
+      const cbB3 = new Int32Array(nCB);
+      const cbUb = new Int32Array(nCB);
+      const cbLang = new Uint8Array(nCB);
+      const cbOff = new Int32Array(nCB);
+      let totS = 0;
+      for (let k = 0; k < nCB; k++) {
+        const blk = crossBlocks[k];
+        cbA3[k] = blk.a * 3;
+        cbB3[k] = blk.b * 3;
+        cbUb[k] = blk.Ub;
+        cbLang[k] = blk.isLangPair ? 1 : 0;
+        cbOff[k] = totS;
+        totS += blk.S.length;
+      }
+      const flatS = new Float64Array(totS);
+      for (let k = 0; k < nCB; k++) flatS.set(crossBlocks[k].S, cbOff[k]);
+      const nLC = langConsPairs.length;
+      const nFC = fmtConsPairs.length;
+      for (let b = 0; b < B; b++) {
+        for (let k = 0; k < nNC; k++) {
+          const base = ncBase3[k];
+          const poolIds = ncPoolIds[k];
+          const cnt = ncCount[k];
+          if (cnt > 0) {
+            const r = randBelowFast(cnt, ncThresh[k]);
+            pk3[base] = poolIds[ncCombA[k][r]];
+            pk3[base + 1] = poolIds[ncCombB[k][r]];
+            pk3[base + 2] = poolIds[ncCombC[k][r]];
+          } else {
+            const pool = ncPools[k];
+            const N = ncN[k];
+            for (let i = 0; i < 3; i++) {
+              const span = N - i;
+              const j = i + randBelowFast(span, (4294967296 - span) % span);
+              const tmp = pool[i];
+              pool[i] = pool[j];
+              pool[j] = tmp;
+              pk3[base + i] = poolIds[pool[i]];
+            }
+            let a0 = pk3[base], a1 = pk3[base + 1], a2 = pk3[base + 2];
+            if (a1 < a0) {
+              const t = a0;
+              a0 = a1;
+              a1 = t;
+            }
+            if (a2 < a1) {
+              const t = a1;
+              a1 = a2;
+              a2 = t;
+              if (a1 < a0) {
+                const t2 = a0;
+                a0 = a1;
+                a1 = t2;
+              }
+            }
+            pk3[base] = a0;
+            pk3[base + 1] = a1;
+            pk3[base + 2] = a2;
+          }
+        }
+        let sW = 0, sD = 0, sDR = 0;
+        for (let k = 0; k < nNC; k++) {
+          const base = ncBase3[k];
+          const p0 = pk3[base], p1 = pk3[base + 1], p2 = pk3[base + 2];
+          const rOff = ncROff[k];
+          const eOff = ncEOff[k];
+          const Uc = ncUc[k];
+          let lM = flatR[rOff + p0] + flatR[rOff + p1] + flatR[rOff + p2];
+          const i01 = eOff + p0 * Uc + p1;
+          const i02 = eOff + p0 * Uc + p2;
+          const i12 = eOff + p1 * Uc + p2;
+          const fF = flatEF[i01] + flatEF[i02] + flatEF[i12];
+          if (ncHasQuad[k]) lM += flatEM[i01] + flatEM[i02] + flatEM[i12];
+          sW += fF;
+          sD += lM;
+          if (ncRand[k]) sDR += lM;
+        }
+        let sX = 0, sLD = 0;
+        for (let k = 0; k < nCB; k++) {
+          const a3 = cbA3[k], b3 = cbB3[k], Ub = cbUb[k], off = cbOff[k];
+          const b0 = pk3[b3], b1 = pk3[b3 + 1], b2 = pk3[b3 + 2];
+          const r0 = off + pk3[a3] * Ub;
+          const r1 = off + pk3[a3 + 1] * Ub;
+          const r2 = off + pk3[a3 + 2] * Ub;
+          const dot = flatS[r0 + b0] + flatS[r0 + b1] + flatS[r0 + b2] + flatS[r1 + b0] + flatS[r1 + b1] + flatS[r1 + b2] + flatS[r2 + b0] + flatS[r2 + b1] + flatS[r2 + b2];
+          sX += dot;
+          if (cbLang[k]) sLD += dot;
+        }
+        let sLC = 0;
+        for (let k = 0; k < nLC; k++) {
+          const cp = langConsPairs[k];
+          const a3 = cp.a * 3, b3 = cp.b * 3;
+          const a0 = pk3[a3], a1 = pk3[a3 + 1], a2 = pk3[a3 + 2];
+          const b0 = pk3[b3], b1 = pk3[b3 + 1], b2 = pk3[b3 + 2];
+          const sA = cp.sAlpha, sB = cp.sBeta;
+          let val = sA[a0] + sA[a1] + sA[a2] + sB[b0] + sB[b1] + sB[b2];
+          if (cp.hasQuad) {
+            const qC = cp.qC, Ub = cp.Ub;
+            const r0 = a0 * Ub, r1 = a1 * Ub, r2 = a2 * Ub;
+            val += qC[r0 + b0];
+            val += qC[r0 + b1];
+            val += qC[r0 + b2];
+            val += qC[r1 + b0];
+            val += qC[r1 + b1];
+            val += qC[r1 + b2];
+            val += qC[r2 + b0];
+            val += qC[r2 + b1];
+            val += qC[r2 + b2];
+          }
+          sLC += val;
+        }
+        let sFC = 0;
+        for (let k = 0; k < nFC; k++) {
+          const cp = fmtConsPairs[k];
+          const a3 = cp.a * 3, b3 = cp.b * 3;
+          const a0 = pk3[a3], a1 = pk3[a3 + 1], a2 = pk3[a3 + 2];
+          const b0 = pk3[b3], b1 = pk3[b3 + 1], b2 = pk3[b3 + 2];
+          const sA = cp.sAlpha, sB = cp.sBeta;
+          let val = sA[a0] + sA[a1] + sA[a2] + sB[b0] + sB[b1] + sB[b2];
+          if (cp.hasQuad) {
+            const qC = cp.qC, Ub = cp.Ub;
+            const r0 = a0 * Ub, r1 = a1 * Ub, r2 = a2 * Ub;
+            val += qC[r0 + b0];
+            val += qC[r0 + b1];
+            val += qC[r0 + b2];
+            val += qC[r1 + b0];
+            val += qC[r1 + b1];
+            val += qC[r1 + b2];
+            val += qC[r2 + b0];
+            val += qC[r2 + b1];
+            val += qC[r2 + b2];
+          }
+          sFC += val;
+        }
+        const zW = sdW > 0 ? sW / sdW : 0;
+        const zX = sdX > 0 ? sX / sdX : 0;
+        const zD = sdD > 0 ? sD / sdD : 0;
+        const zDR = sdDR > 0 ? sDR / sdDR : 0;
+        const zLD = sdLD > 0 ? sLD / sdLD : 0;
+        const zLC = sdLC > 0 ? sLC / sdLC : 0;
+        const zFC = sdFC > 0 ? sFC / sdFC : 0;
+        if (v14SparseHingeStat(zW, zX, zD, zDR, zLD, zLC, zFC) >= obsThresh) {
+          exceed++;
+          if (exceed === hStop) {
+            executed = b + 1;
+            break;
+          }
+        }
+      }
+    } else {
+      const workPicked2 = cells.map((c) => c.obsSortedIds.slice());
+      const pools2 = cells.map((c) => Int32Array.from({ length: c.N }, (_, i) => i));
+      for (let b = 0; b < B; b++) {
+        for (let idx = 0; idx < nonConstIndices.length; idx++) {
+          const c = nonConstIndices[idx];
+          const cell = cells[c];
+          const pk = workPicked2[c];
+          const poolIds = cell.poolLocalIds;
+          if (cell.comb3) {
+            const cnt = cell.comb3.count;
+            const r = randBelowFast(cnt, (4294967296 - cnt) % cnt);
+            pk[0] = poolIds[cell.comb3.a[r]];
+            pk[1] = poolIds[cell.comb3.b[r]];
+            pk[2] = poolIds[cell.comb3.c[r]];
+          } else if (cell.comb2) {
+            const cnt = cell.comb2.count;
+            const r = randBelowFast(cnt, (4294967296 - cnt) % cnt);
+            pk[0] = poolIds[cell.comb2.a[r]];
+            pk[1] = poolIds[cell.comb2.b[r]];
+          } else {
+            const pool = pools2[c];
+            const N = cell.N;
+            const n = cell.n;
+            for (let i = 0; i < n; i++) {
+              const span = N - i;
+              const j = i + randBelowFast(span, (4294967296 - span) % span);
+              const tmp = pool[i];
+              pool[i] = pool[j];
+              pool[j] = tmp;
+              pk[i] = poolIds[pool[i]];
+            }
+            v14SortSmallInPlace(pk, n);
+          }
+        }
+        if (evalZAndStat(workPicked2).stat >= obsThresh) {
+          exceed++;
+          if (exceed === hStop) {
+            executed = b + 1;
+            break;
+          }
+        }
+      }
+    }
+    const stoppedEarly = exceed === hStop;
+    const num2 = BigInt(stoppedEarly ? hStop : exceed + 1);
+    const den2 = BigInt(stoppedEarly ? executed : B + 1);
+    const g2 = v13BigGcd(num2, den2);
+    const rNum2 = num2 / g2;
+    const rDen2 = den2 / g2;
+    return {
+      version,
+      pairedCells: M,
+      meanExcess,
+      ceiling,
+      reason,
+      method: "mc-stratified",
+      seed,
+      permutations: executed,
+      pNumerator: rNum2.toString(),
+      pDenominator: rDen2.toString(),
+      omnibusP: exactBigRatioToDouble(rNum2, rDen2),
+      statScore: obsT,
+      withinZ: obs.zW,
+      crossZ: obs.zX,
+      dispZ: Math.abs(obs.zD),
+      dispRandZ: Math.abs(obs.zDR),
+      pairNormZ: obs.pairNormZ
+    };
+  }
+  const { randBelow } = createV13Rng(seed);
+  const workPicked = cells.map((c) => c.obsSortedIds.slice());
+  const pools = cells.map((c) => Int32Array.from({ length: c.N }, (_, i) => i));
+  let ge = 1;
+  for (let b = 0; b < B; b++) {
+    for (let idx = 0; idx < nonConstIndices.length; idx++) {
+      const c = nonConstIndices[idx];
+      const cell = cells[c];
+      const pk = workPicked[c];
+      const poolIds = cell.poolLocalIds;
+      if (cell.comb3) {
+        const r = randBelow(cell.comb3.count);
+        pk[0] = poolIds[cell.comb3.a[r]];
+        pk[1] = poolIds[cell.comb3.b[r]];
+        pk[2] = poolIds[cell.comb3.c[r]];
+      } else if (cell.comb2) {
+        const r = randBelow(cell.comb2.count);
+        pk[0] = poolIds[cell.comb2.a[r]];
+        pk[1] = poolIds[cell.comb2.b[r]];
+      } else {
+        const pool = pools[c];
+        const N = cell.N;
+        const n = cell.n;
+        for (let i = 0; i < n; i++) {
+          const j = i + randBelow(N - i);
+          const tmp = pool[i];
+          pool[i] = pool[j];
+          pool[j] = tmp;
+          pk[i] = poolIds[pool[i]];
+        }
+        v14SortSmallInPlace(pk, n);
+      }
+    }
+    if (evalZAndStat(workPicked).stat >= obsT - 1e-12) ge++;
+  }
+  const num = BigInt(ge);
+  const den = BigInt(B + 1);
+  const g = v13BigGcd(num, den);
+  const rNum = num / g;
+  const rDen = den / g;
+  return {
+    version,
+    pairedCells: M,
+    meanExcess,
+    ceiling,
+    reason,
+    method: "mc-stratified",
+    seed,
+    permutations: B,
+    pNumerator: rNum.toString(),
+    pDenominator: rDen.toString(),
+    omnibusP: ge / (B + 1),
+    statScore: obsT,
+    withinZ: obs.zW,
+    crossZ: obs.zX,
+    dispZ: Math.abs(obs.zD),
+    dispRandZ: Math.abs(obs.zDR),
+    pairNormZ: obs.pairNormZ
+  };
+}
 var v13Rgb255Lut = null;
 function getV13Rgb255Lut() {
   if (v13Rgb255Lut) return v13Rgb255Lut;
@@ -6728,6 +8068,9 @@ function standardScoreEvidence(query, reference, version = "standard60-v1", opti
   if (version === "standard60-v13") {
     return groupedPermutationOmnibusV13(query, reference, options);
   }
+  if (version === "standard60-v14" || version === "standard60-v15" || version === "standard60-v16") {
+    return sparseHingeExactV14ToV16(query, reference, version, options);
+  }
   let excess = 0, pairedCells = 0;
   let hexCells = 0, hexTail = 0, distance = 0, gaps = 0, exact = 0;
   const orthogonal = version !== "standard60-v1" && version !== "standard60-v3" && version !== "standard60-v4" && version !== "standard60-v12";
@@ -6848,6 +8191,21 @@ function standardScoreDeduction(visible, channel, evidence) {
     const color = visible + channel;
     const nom = nominalDeductionV13(evidence.pNumerator, evidence.pDenominator);
     return Math.min(V13_MAX_DEDUCTION, nom, Math.max(0, color - 80));
+  }
+  if (evidence.version === "standard60-v14") {
+    const color = visible + channel;
+    const nom = nominalDeductionV14(evidence.pNumerator, evidence.pDenominator);
+    return Math.min(V14_MAX_DEDUCTION, nom, Math.max(0, color - 80));
+  }
+  if (evidence.version === "standard60-v15") {
+    const color = visible + channel;
+    const nom = nominalDeductionV15(evidence.pNumerator, evidence.pDenominator);
+    return Math.min(V14_MAX_DEDUCTION, nom, Math.max(0, color - 80));
+  }
+  if (evidence.version === "standard60-v16") {
+    const color = visible + channel;
+    const nom = nominalDeductionV16(evidence.pNumerator, evidence.pDenominator);
+    return Math.min(V14_MAX_DEDUCTION, nom, Math.max(0, color - 80));
   }
   if (evidence.version === "standard60-v12") {
     if (evidence.omnibusP >= OMNIBUS_START_P) return 0;
@@ -7186,7 +8544,7 @@ function standardScoreLabel(support, zh) {
   if ("spread" in support) {
     return zh ? "\u989C\u8272\u5206\u5E03\u548C\u91CD\u590D\u60C5\u51B5\u5BF9\u9AD8\u5206\u7684\u652F\u6301\u6709\u9650" : "Color patterns and repetition provide limited support for a high score";
   }
-  if (support.version === "standard60-v12" || support.version === "standard60-v13") {
+  if (support.version === "standard60-v12" || support.version === "standard60-v13" || support.version === "standard60-v14" || support.version === "standard60-v15" || support.version === "standard60-v16") {
     return zh ? "\u90E8\u5206\u989C\u8272\u5206\u5E03\u7279\u5F81\u4E0E\u53C2\u8003\u6837\u672C\u5B58\u5728\u5DEE\u5F02\uFF0C\u9AD8\u5206\u652F\u6301\u6709\u9650" : "Color distribution features differ from the reference, limiting support for a high score";
   }
   if (support.version === "standard60-v11") {
@@ -7486,7 +8844,7 @@ function countAlignedCells(cellMetrics, tauEnergy, tauHybrid, tauU) {
   }
   return aligned;
 }
-var DEFAULT_STANDARD_SCORE_POLICY = "standard60-v5";
+var DEFAULT_STANDARD_SCORE_POLICY = "standard60-v16";
 async function verifyEndpoint(options) {
   const locale = options.locale ?? "en-US";
   const dict = getDictionary(locale);

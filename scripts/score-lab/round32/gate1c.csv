@@ -1,0 +1,17 @@
+metric,value,limit
+"mc_2400_mae",0.0117,0.08
+"mc_2400_ge2_count",0,12
+"mc_2400_bnd1_count",7,24
+"mc_2400_flip90_count",5,24
+"mc_300_sub_bnd1_pct",0,1
+"exact_disagree",0,0
+"solo_median_on_lattice_d3_ms",16.79,30
+"solo_median_worst_impostor_d3_ms",39.15,999
+"solo_median_on_lattice_d20_ms",10.46,35
+"solo_median_worst_impostor_d20_ms",36.61,999
+"solo_median_on_lattice_d50_ms",19.49,50
+"solo_median_worst_impostor_d50_ms",47.11,999
+"solo_median_off_lattice_d3_ms",11.81,999
+"solo_median_off_lattice_d20_ms",11.29,999
+"solo_median_off_lattice_d50_ms",25.35,999
+"solo_median_exact_K3888_ms",1.02,999

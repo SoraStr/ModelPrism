@@ -95,11 +95,21 @@ function mkRng(seedInit: number) {
 
 export async function runGate1(
   policies: StandardScorePolicy[],
-  options?: { iidTrials?: number; e2eTrials?: number; verbose?: boolean },
+  options?: { iidTrials?: number; e2eTrials?: number; verbose?: boolean; seed?: number },
 ): Promise<Gate1PolicySummary[]> {
   const iidTrials = options?.iidTrials ?? 500;
   const e2eTrials = options?.e2eTrials ?? 150;
   const verbose = options?.verbose ?? true;
+  const baseSeed = options?.seed;
+  const deriveSeed = (tag: string): number | undefined => {
+    if (baseSeed === undefined) return undefined;
+    let h = (2166136261 ^ (baseSeed >>> 0)) >>> 0;
+    for (let i = 0; i < tag.length; i++) {
+      h ^= tag.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return (h || 1) >>> 0;
+  };
   const library: ReferenceLibraryData = JSON.parse(
     readFileSync("public/data/reference-library.json", "utf8"),
   );
@@ -257,9 +267,12 @@ export async function runGate1(
     assert(policy !== "legacy", "Gate 1 expects a standard60-* policy");
     // 1a. Self-identity & reversal
     let selfPenalized = 0, selfReorderedPenalized = 0;
-    for (const { q, rev } of selfPanels) {
-      if (standardScoreDeduction(100, 0, standardScoreEvidence(q, q, policy)) > 0) selfPenalized++;
-      if (standardScoreDeduction(100, 0, standardScoreEvidence(q, rev, policy)) > 0) selfReorderedPenalized++;
+    for (let si = 0; si < selfPanels.length; si++) {
+      const { q, rev } = selfPanels[si];
+      const sd = deriveSeed(`self|${si}`);
+      const evOpt = sd !== undefined ? { seed: sd } : undefined;
+      if (standardScoreDeduction(100, 0, standardScoreEvidence(q, q, policy, evOpt)) > 0) selfPenalized++;
+      if (standardScoreDeduction(100, 0, standardScoreEvidence(q, rev, policy, evOpt)) > 0) selfReorderedPenalized++;
     }
 
     // 1b. Deterministic unbalanced-depth invariance (full verifyEndpoint!)
@@ -293,6 +306,7 @@ export async function runGate1(
         plannedCalls: 60,
         stage: "stage1",
         standardScorePolicy: policy,
+        standardScoreSeed: deriveSeed(`unbal|${sp.label}`),
       });
       const drop = 100 - rep.matchScore;
       unbalancedDetail[sp.label] = drop;
@@ -301,10 +315,12 @@ export async function runGate1(
 
     // 1c. True i.i.d. null across archetypes, depths, holes
     const acc = new Map<string, { sum92: number; pos92: number; sum98: number; n: number }>();
-    for (const row of iidBank) {
+    for (let bi = 0; bi < iidBank.length; bi++) {
+      const row = iidBank[bi];
       const k = `${row.arch}|${row.nY}|${row.holes}`;
       const cur = acc.get(k) ?? { sum92: 0, pos92: 0, sum98: 0, n: 0 };
-      const ev = standardScoreEvidence(row.q, row.r, policy);
+      const sd = deriveSeed(`iid|${bi}|${k}`);
+      const ev = standardScoreEvidence(row.q, row.r, policy, sd !== undefined ? { seed: sd } : undefined);
       const d92 = standardScoreDeduction(92, 0, ev);
       const d98 = standardScoreDeduction(98, 0, ev);
       cur.sum92 += d92;
@@ -342,7 +358,8 @@ export async function runGate1(
     // 1d. Full verifyEndpoint narrow-palette retention
     const ratioForDepth = async (depth: number) => {
       let leg95 = 0, pol95 = 0;
-      for (const c of e2eCases) {
+      for (let ci = 0; ci < e2eCases.length; ci++) {
+        const c = e2eCases[ci];
         if (c.nY !== depth) continue;
         const opts = {
           library: c.lib,
@@ -351,6 +368,7 @@ export async function runGate1(
           claimedModel: "synthetic/narrow",
           plannedCalls: 60,
           stage: "stage1" as const,
+          standardScoreSeed: deriveSeed(`e2e|${depth}|${ci}`),
         };
         const leg = await verifyEndpoint({ ...opts, standardScorePolicy: "legacy" });
         const pol = await verifyEndpoint({ ...opts, standardScorePolicy: policy });

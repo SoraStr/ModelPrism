@@ -89,7 +89,7 @@ node scripts/modelprism.mjs discover \
   --base-url https://relay.example.com/v1 \
   --api-key-env RELAY_API_KEY
 
-# 3. Single-model Standard check (60 calls, default standard60-v5; auto Stage-2 + Claude 1-bit sig)
+# 3. Single-model Standard check (60 calls, default standard60-v16; auto Stage-2 + Claude 1-bit sig)
 node scripts/modelprism.mjs check \
   --base-url https://relay.example.com/v1 \
   --api-key-env RELAY_API_KEY \
@@ -135,11 +135,11 @@ See [SKILL.md](./SKILL.md) for the full agent protocol and [references/cli-refer
 
 ---
 
-## Standard-Mode Match Score (`standard60-v5`)
+## Standard-Mode Match Score (`standard60-v16`)
 
-For an initial 60-call Standard check against a claimed direct-API reference that passes as consistent, `scoreBreakdown.standardScore.version` records the active calibration policy (current default: `standard60-v5`):
+For an initial 60-call Standard check against a claimed direct-API reference that passes as consistent, `scoreBreakdown.standardScore.version` records the active calibration policy (current default: `standard60-v16`):
 
-- **>= 16 comparable cells**: Applies exact stratified permutation statistics for within-cell fine color structure and cross-cell systematic shift (combined cap of `-6` points).
+- **>= 16 comparable cells**: Applies exact-moment sparse-hinge stratified permutation calibration (exact weighted histogram enumeration when total distinct allocations `<= 3999`, or exact Besag–Clifford sequential stratified Monte Carlo up to `B_max = 19,999` with `h = 2500` otherwise; combined cap of `-6` points).
 - **12–15 comparable cells**: Soft-capped at `84` before channel deductions.
 - **< 12 comparable cells**: Soft-capped at `79`, or halted as `insufficient_data` if minimum coverage is not met.
 

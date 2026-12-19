@@ -1,0 +1,4 @@
+study,clusters,draws,R90_lo,R90_hi,dI90Pct_v5_minus_v16_lo,dI90Pct_v5_minus_v16_hi,dBoth90_v16_minus_v5_lo,dBoth90_v16_minus_v5_hi
+"s6a_pooled",70,5000,99.7311,99.916,0,0.0119,-0.0234,0.058
+"rebuilt_pooled",123,5000,99.7427,99.9243,0,0.0271,0.0096,0.1366
+"historical_cot78",78,5000,98.9655,100,-0.1923,0.1923,-0.0556,0.127

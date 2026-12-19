@@ -424,7 +424,13 @@ function standardScoreLabel(support: StandardScoreEvidence, zh: boolean): string
       ? "颜色分布和重复情况对高分的支持有限"
       : "Color patterns and repetition provide limited support for a high score";
   }
-  if (support.version === "standard60-v12" || support.version === "standard60-v13") {
+  if (
+    support.version === "standard60-v12" ||
+    support.version === "standard60-v13" ||
+    support.version === "standard60-v14" ||
+    support.version === "standard60-v15" ||
+    support.version === "standard60-v16"
+  ) {
     return zh
       ? "部分颜色分布特征与参考样本存在差异，高分支持有限"
       : "Color distribution features differ from the reference, limiting support for a high score";
@@ -1056,12 +1062,12 @@ function countAlignedCells(
 }
 
 export type StandardScorePolicy = "legacy" | StandardScoreEvidence["version"];
-export const DEFAULT_STANDARD_SCORE_POLICY: StandardScorePolicy = "standard60-v5";
+export const DEFAULT_STANDARD_SCORE_POLICY: StandardScorePolicy = "standard60-v16";
 
 export interface VerifyOptions {
   /** Select the endpoint main score for the standard 60-call schedule only. */
   standardScorePolicy?: StandardScorePolicy;
-  /** Optional explicit RNG seed for standard60-v13 deterministic replay/tests (independent random by default). */
+  /** Optional explicit RNG seed for standard60-v13/v14/v15/v16 deterministic replay/tests (independent random by default). */
   standardScoreSeed?: number;
   claimedModel: string;
   /** Optional binding between the request model ID sent to the endpoint and the claimed baseline. */

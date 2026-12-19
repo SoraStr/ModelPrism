@@ -572,6 +572,20 @@ type GroupedOmnibusSupport = {
   truncScore: number;
   groupP: [number, number, number];
 };
+type SparseHingeSupport = {
+  method: "exact-histogram" | "mc-stratified";
+  seed: number | null;
+  permutations: number;
+  pNumerator: string;
+  pDenominator: string;
+  omnibusP: number;
+  statScore: number;
+  withinZ: number;
+  crossZ: number;
+  dispZ: number;
+  dispRandZ: number;
+  pairNormZ: number;
+};
 
 export type StandardScoreEvidence = {
   /** Out of 20 task-language cells, each with at least two valid colors per side. */
@@ -592,6 +606,9 @@ export type StandardScoreEvidence = {
   | ({ version: "standard60-v11" } & StructuredSupport)
   | ({ version: "standard60-v12" } & OmnibusSupport)
   | ({ version: "standard60-v13" } & GroupedOmnibusSupport)
+  | ({ version: "standard60-v14" } & SparseHingeSupport)
+  | ({ version: "standard60-v15" } & SparseHingeSupport)
+  | ({ version: "standard60-v16" } & SparseHingeSupport)
 );
 
 export interface CompositeScoreBreakdown {

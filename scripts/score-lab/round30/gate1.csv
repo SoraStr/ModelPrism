@@ -1,0 +1,5 @@
+bank,policy,selfPenalized,selfReordered,unbalancedMaxDrop,iidMaxMean92,iidMaxPos92Pct,iidMaxMean98,iidDepthDrift92,allDepthEntDrift92,iidHoleDrift92,e2e3v3Pct,e2e3v12Pct
+"600t_diag","standard60-v5",0,0,0,0.4133,16.33,0.4133,0.1817,0.1683,0.0117,95.45,96.15
+"600t_diag","standard60-v13",0,0,0,0.2683,13.5,0.2683,0.13,0.08,0.0333,100,96.92
+"600t_diag","standard60-v14",0,0,0,0.3433,15.17,0.3433,0.175,0.1117,0.005,95.45,95.38
+"3600t_primary","standard60-v14",0,0,0,0.3014,12.58,0.3014,0.0419,0.0575,0.0044,99.4,97.11

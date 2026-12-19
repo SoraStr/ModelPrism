@@ -30,10 +30,23 @@ import {
   scoreCandidate as scoreV12,
 } from "../scripts/score-lab/round28/candidate.js";
 import {
+  diagnose as diagnoseV14,
+  scoreCandidate as scoreV14,
+} from "../scripts/score-lab/round30/candidate.js";
+import {
+  diagnose as diagnoseV15,
+  verifyProdFullParity as verifyV15Parity,
+} from "../scripts/score-lab/round31/candidate.js";
+import {
+  diagnose as diagnoseV16,
+  verifyProdFullParity as verifyV16Parity,
+} from "../scripts/score-lab/round32/candidate.js";
+import {
   diagnose as diagnoseV13,
   scoreCandidate as scoreV13,
 } from "../scripts/score-lab/round29/candidate.js";
 import {
+  exactBigRatioToDouble,
   isStandard60,
   standardScoreDeduction,
   standardScoreEvidence,
@@ -44,7 +57,8 @@ import prompts from "../public/data/prompts.json";
 
 describe("standard endpoint score", () => {
   it("uses the configured policy by default and keeps an explicit legacy override", async () => {
-    const { standardScorePolicy, ...options } = fixture();
+    const { standardScorePolicy, ...rawOptions } = fixture();
+    const options = { ...rawOptions, standardScoreSeed: 42 };
     const main = await verifyEndpoint(options);
     const explicit = await verifyEndpoint({
       ...options,
@@ -64,6 +78,9 @@ describe("standard endpoint score", () => {
         "standard60-v11",
         "standard60-v12",
         "standard60-v13",
+        "standard60-v14",
+        "standard60-v15",
+        "standard60-v16",
       ].includes(DEFAULT_STANDARD_SCORE_POLICY)
     ) {
       // Self-identity: identical query and reference must never incur a color deduction.
@@ -279,6 +296,8 @@ describe("standard endpoint score", () => {
     "standard60-v11",
     "standard60-v12",
     "standard60-v13",
+    "standard60-v14",
+    "standard60-v15",
   ] as const)(
     "%s cannot relax the coverage ceiling or offset channel penalties on sparse references",
     async (policy) => {
@@ -324,6 +343,8 @@ describe("standard endpoint score", () => {
     "standard60-v11",
     "standard60-v12",
     "standard60-v13",
+    "standard60-v14",
+    "standard60-v15",
   ] as const)(
     "%s leaves blind, self audit, stage two, quick or camouflaged reports unchanged",
     async (policy) => {
@@ -1273,5 +1294,293 @@ describe("standard endpoint score", () => {
       expect(ev3888.truncScore).toBe(cand3888.truncScore);
       expect(ev3888.groupP).toEqual(cand3888.groupP);
     }
+  });
+
+  it("enforces zero-cancellation exact enumeration, canonical symmetry, oversized inputs, and replay fidelity for standard60-v14", async () => {
+    const black3 = groupSamplesByCell(fixture([0, 0, 0]).samples);
+    const black6 = groupSamplesByCell(fixture([0, 0, 0, 0, 0, 0]).samples);
+    const keys = Object.keys(black3).sort();
+    const red: [number, number, number] = [100, 0, 0];
+    const blk: [number, number, number] = [0, 0, 0];
+
+    // (a) Codex 19-black + 1-cell 3v6 exact 1/84 across all 20 positions
+    for (let pos = 0; pos < 20; pos++) {
+      const q = { ...black3, [keys[pos]]: { ...black3[keys[pos]], n_valid: 3, rgb_arr: [red, red, red] } };
+      const ev = standardScoreEvidence(q, black6, "standard60-v14", { seed: 42 });
+      expect(ev.version).toBe("standard60-v14");
+      if (ev.version === "standard60-v14") {
+        expect(ev.method).toBe("exact-histogram");
+        expect(ev.seed).toBeNull();
+        expect(ev.pNumerator).toBe("1");
+        expect(ev.pDenominator).toBe("84");
+        expect(standardScoreDeduction(92, 0, ev)).toBe(5); // 1/84 = 0.011905 <= 60/4000 (0.015), > 28/4000 (0.007) -> 5 pts
+      }
+    }
+
+    // (b) Codex NEW p=0 cancellation regression fixture: BOTH Q->R and R->Q MUST yield exact 1/8 (ded=0)
+    const cancelKeys = ["hex_calm|en", "hex_nature|en", "hex_night|en", "hex_ocean|en"];
+    const qCan: Record<string, (typeof black3)[string]> = {};
+    const rCan: Record<string, (typeof black3)[string]> = {};
+    for (const k of keys) {
+      qCan[k] = { ...black3[k], rgb_arr: [blk, blk, blk], n_valid: 3 };
+      rCan[k] = { ...black3[k], rgb_arr: [blk, blk, blk], n_valid: 3 };
+    }
+    cancelKeys.forEach((k, t) => {
+      const v: [number, number, number] = [0, 40 * (t % 2), 40 * (t >> 1)];
+      const qArr: [number, number, number][] = [v, v, v];
+      qArr[1 - (t % 2)] = [100 / 255, v[1], v[2]];
+      qCan[k] = { ...black3[k], rgb_arr: qArr, n_valid: 3 };
+      rCan[k] = { ...black3[k], rgb_arr: [v, v, v], n_valid: 3 };
+    });
+    const evFwd = standardScoreEvidence(qCan, rCan, "standard60-v14", { seed: 42 });
+    const evRev = standardScoreEvidence(rCan, qCan, "standard60-v14", { seed: 42 });
+    expect(evFwd.version).toBe("standard60-v14");
+    expect(evRev.version).toBe("standard60-v14");
+    if (evFwd.version === "standard60-v14" && evRev.version === "standard60-v14") {
+      expect(evFwd.method).toBe("exact-histogram");
+      expect(evRev.method).toBe("exact-histogram");
+      expect(evFwd.pNumerator).toBe("1");
+      expect(evFwd.pDenominator).toBe("8");
+      expect(evRev.pNumerator).toBe("1");
+      expect(evRev.pDenominator).toBe("8");
+      expect(standardScoreDeduction(92, 0, evFwd)).toBe(0);
+      expect(standardScoreDeduction(92, 0, evRev)).toBe(0);
+    }
+
+    // (c) Non-standard key filtering + finite RGB guard + monochromatic endpoint + oversized n=7
+    const nonStd = Object.fromEntries(keys.slice(0, 15).map((k) => [k, black3[k]]));
+    nonStd["unknown|en"] = black3[keys[15]];
+    const evNonStd = standardScoreEvidence(nonStd, nonStd, "standard60-v14", { seed: 42 });
+    expect(evNonStd).toMatchObject({ version: "standard60-v14", pairedCells: 15, ceiling: 84, reason: "coverage" });
+    expect(standardScoreDeduction(95, 0, evNonStd)).toBe(0);
+
+    const qBig: Record<string, (typeof black3)[string]> = {};
+    const rBig: Record<string, (typeof black3)[string]> = {};
+    let sRng = 777;
+    const nxt = () => { sRng = (Math.imul(sRng, 1664525) + 1013904223) >>> 0; return (sRng >>> 24) * (100 / 255); };
+    for (const k of keys) {
+      qBig[k] = { ...black3[k], rgb_arr: Array.from({ length: 7 }, () => [nxt(), nxt(), nxt()] as [number, number, number]), n_valid: 7 };
+      rBig[k] = { ...black3[k], rgb_arr: Array.from({ length: 7 }, () => [nxt(), nxt(), nxt()] as [number, number, number]), n_valid: 7 };
+    }
+    const evBig = standardScoreEvidence(qBig, rBig, "standard60-v14", { seed: 99, permutations: 99 });
+    expect(evBig.version).toBe("standard60-v14");
+    if (evBig.version === "standard60-v14") {
+      expect(Number.isFinite(evBig.statScore)).toBe(true);
+      expect(evBig.method).toBe("mc-stratified");
+    }
+
+    // (d) Exact Q<->R swap & draw-order reversal bit-for-bit MC parity + prod vs candidate parity
+    const qMc: Record<string, (typeof black3)[string]> = {};
+    const rMc: Record<string, (typeof black3)[string]> = {};
+    const qMcRev: Record<string, (typeof black3)[string]> = {};
+    for (const k of keys) {
+      const qa = Array.from({ length: 3 }, () => [nxt(), nxt(), nxt()] as [number, number, number]);
+      const ra = Array.from({ length: 6 }, () => [nxt(), nxt(), nxt()] as [number, number, number]);
+      qMc[k] = { ...black3[k], rgb_arr: qa, n_valid: 3 };
+      rMc[k] = { ...black3[k], rgb_arr: ra, n_valid: 6 };
+      qMcRev[k] = { ...black3[k], rgb_arr: [...qa].reverse(), n_valid: 3 };
+    }
+    const evMc1 = standardScoreEvidence(qMc, rMc, "standard60-v14", { seed: 20261230 });
+    const evMcSwap = standardScoreEvidence(rMc, qMc, "standard60-v14", { seed: 20261230 });
+    const evMcRev = standardScoreEvidence(qMcRev, rMc, "standard60-v14", { seed: 20261230 });
+    const candMc = diagnoseV14(qMc, rMc, { seed: 20261230 });
+    expect(evMc1).toEqual(evMcSwap);
+    expect(evMc1).toEqual(evMcRev);
+    if (evMc1.version === "standard60-v14") {
+      expect(evMc1.pNumerator).toBe(candMc.pNumerator);
+      expect(evMc1.pDenominator).toBe(candMc.pDenominator);
+      expect(92 - standardScoreDeduction(92, 0, evMc1)).toBe(scoreV14(92, 0, candMc));
+    }
+
+    // (e) Exact K = 3,888 production vs frozen candidate parity + replay idempotence
+    const q3888 = groupSamplesByCell(fixture([0, 0, 0]).samples);
+    const r3888 = groupSamplesByCell(fixture([0, 0, 0, 0, 0, 0]).samples);
+    for (let idx = 0; idx < 2; idx++) {
+      q3888[keys[idx]] = { ...q3888[keys[idx]], n_valid: 3, rgb_arr: [red, red, red] };
+      r3888[keys[idx]] = { ...r3888[keys[idx]], n_valid: 6, rgb_arr: [blk, blk, blk, blk, blk, blk] };
+    }
+    for (let idx = 2; idx < 7; idx++) {
+      q3888[keys[idx]] = { ...q3888[keys[idx]], n_valid: 3, rgb_arr: [red, red, blk] };
+      r3888[keys[idx]] = { ...r3888[keys[idx]], n_valid: 3, rgb_arr: [blk, blk, blk] };
+    }
+    const ev3888 = standardScoreEvidence(q3888, r3888, "standard60-v14");
+    const cand3888 = diagnoseV14(q3888, r3888);
+    expect(ev3888.version).toBe("standard60-v14");
+    if (ev3888.version === "standard60-v14") {
+      expect(ev3888.method).toBe("exact-histogram");
+      expect(ev3888.permutations).toBe(3888);
+      expect(ev3888.pNumerator).toBe(cand3888.pNumerator);
+      expect(ev3888.pDenominator).toBe(cand3888.pDenominator);
+    }
+
+    const blackOpts = { ...fixture([0, 0, 0]), standardScorePolicy: "standard60-v14" as const, standardScoreSeed: 42 };
+    const ignoredSig = { status: "ignored_by_proxy" } as ThinkingSignatureCheckResult;
+    const strictSig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const forgedSig = { status: "forged_uuid_signature" } as ThinkingSignatureCheckResult;
+    const v14Ign = await verifyEndpoint({ ...blackOpts, signatureCheck: ignoredSig });
+    expect(v14Ign.matchScore).toBe(95);
+    const cycled = applySignatureCheckToReport(
+      applySignatureCheckToReport(applySignatureCheckToReport(v14Ign, strictSig), forgedSig),
+      ignoredSig,
+    );
+    expect(cycled).toEqual(v14Ign);
+  });
+
+  it("enforces C500 cut, tiny-p non-underflow, <16 symmetry, and full-evidence bit-for-bit parity for standard60-v15", async () => {
+    const black3 = groupSamplesByCell(fixture([0, 0, 0]).samples);
+    const keys = Object.keys(black3).sort();
+    // Exact C500 cut boundary (500/4000 => 1pt, 501/4000 => 0pt)
+    const mkEv15 = (pNum: string) => ({
+      version: "standard60-v15" as const, pairedCells: 20, meanExcess: 0, ceiling: 100, reason: "color" as const,
+      method: "exact-histogram" as const, seed: null, permutations: 1, pNumerator: pNum, pDenominator: "4000",
+      omnibusP: Number(pNum) / 4000, statScore: 2, withinZ: 1.5, crossZ: 1.5, dispZ: 0, dispRandZ: 0, pairNormZ: 0,
+    });
+    expect(standardScoreDeduction(92, 0, mkEv15("500"))).toBe(1);
+    expect(standardScoreDeduction(92, 0, mkEv15("501"))).toBe(0);
+    expect(standardScoreDeduction(92, 0, mkEv15("480"))).toBe(1);
+
+    // Incomplete <16 symmetry (draw reversal & Q<->R swap give bit-for-bit identical meanExcess)
+    let sRng = 3131;
+    const nxt = () => { sRng = (Math.imul(sRng, 1664525) + 1013904223) >>> 0; return (sRng >>> 24) * (100 / 255); };
+    const q15: Record<string, (typeof black3)[string]> = {};
+    const r15: Record<string, (typeof black3)[string]> = {};
+    const q15Rev: Record<string, (typeof black3)[string]> = {};
+    for (const k of keys.slice(0, 15)) {
+      const qa = Array.from({ length: 3 }, () => [nxt(), nxt(), nxt()] as [number, number, number]);
+      const ra = Array.from({ length: 6 }, () => [nxt(), nxt(), nxt()] as [number, number, number]);
+      q15[k] = { ...black3[k], rgb_arr: qa, n_valid: 3 };
+      r15[k] = { ...black3[k], rgb_arr: ra, n_valid: 6 };
+      q15Rev[k] = { ...black3[k], rgb_arr: [...qa].reverse(), n_valid: 3 };
+    }
+    const e15a = standardScoreEvidence(q15, r15, "standard60-v15", { seed: 1 });
+    const e15b = standardScoreEvidence(r15, q15, "standard60-v15", { seed: 1 });
+    const e15c = standardScoreEvidence(q15Rev, r15, "standard60-v15", { seed: 1 });
+    expect(e15a.meanExcess).toBe(e15b.meanExcess);
+    expect(e15a.meanExcess).toBe(e15c.meanExcess);
+
+    // Tiny exact rational omnibusP > 0 (K = 3 * 31 * 43 = 3,999 exact states, denom > 10^40)
+    const mkState = (cnts: number[], n: number): [[number, number, number][], [number, number, number][]] => {
+      const pool: [number, number, number][] = [];
+      cnts.forEach((cnt, idx) => { for (let i = 0; i < cnt; i++) pool.push([idx * 10, 0, 0]); });
+      return [pool.slice(0, n), pool.slice(n)];
+    };
+    const q3999 = { ...black3 }, r3999 = { ...black3 };
+    for (const [k, cnts, n] of [["hex_calm|en", [2, 2], 2], ["hex_nature|en", [30, 30], 30], ["hex_night|en", [42, 42], 42]] as Array<[string, number[], number]>) {
+      const [x, y] = mkState(cnts, n);
+      q3999[k] = { ...black3[k], rgb_arr: x, n_valid: x.length };
+      r3999[k] = { ...black3[k], rgb_arr: y, n_valid: y.length };
+    }
+    const ev3999 = standardScoreEvidence(q3999, r3999, "standard60-v15");
+    expect(ev3999.version).toBe("standard60-v15");
+    if (ev3999.version === "standard60-v15") {
+      expect(ev3999.method).toBe("exact-histogram");
+      expect(ev3999.permutations).toBe(3999);
+      expect(ev3999.omnibusP).toBeGreaterThan(0);
+    }
+
+    // Full-evidence bit-for-bit parity vs frozen candidate.ts on MC panel
+    const qFull: Record<string, (typeof black3)[string]> = {};
+    const rFull: Record<string, (typeof black3)[string]> = {};
+    for (const k of keys) {
+      qFull[k] = { ...black3[k], rgb_arr: Array.from({ length: 3 }, () => [nxt(), nxt(), nxt()] as [number, number, number]), n_valid: 3 };
+      rFull[k] = { ...black3[k], rgb_arr: Array.from({ length: 6 }, () => [nxt(), nxt(), nxt()] as [number, number, number]), n_valid: 6 };
+    }
+    expect(() => verifyV15Parity(qFull, rFull, 92, 0, 20261231)).not.toThrow();
+    const d15 = diagnoseV15(qFull, rFull, { seed: 20261231 });
+    expect(d15.method).toBe("mc-stratified");
+  });
+
+  it("enforces C500_std cuts, exact IEEE-754 conversion, Besag-Clifford B_max=19999 equivalence, flat parity, and non-mono MC replay idempotence for standard60-v16", async () => {
+    // 1. Exact IEEE-754 binary64 round-to-nearest-even tests
+    expect(exactBigRatioToDouble(1n, (1n << 53n) + 1n)).toBe(1.1102230246251564e-16);
+    expect(exactBigRatioToDouble(1n, 1n << 1070n)).toBe(2 ** -1070);
+    expect(exactBigRatioToDouble(1n, 7054897279731663673376n)).toBe(1.417455081696151e-22);
+    expect(exactBigRatioToDouble(1n, 1n << 1074n)).toBe(Number.MIN_VALUE);
+    expect(exactBigRatioToDouble(1n, 1n << 1075n)).toBe(0);
+    expect(exactBigRatioToDouble(3n, 1n << 1075n)).toBe(Number.MIN_VALUE * 2);
+
+    // 2. All 6 C500_std = [500, 300, 200, 120, 60, 28] exact boundaries in production standardScoreDeduction
+    const cuts = [500, 300, 200, 120, 60, 28];
+    const mkEv16 = (pNum: string) => ({
+      version: "standard60-v16" as const, pairedCells: 20, meanExcess: 0, ceiling: 100, reason: "color" as const,
+      method: "exact-histogram" as const, seed: null, permutations: 1, pNumerator: pNum, pDenominator: "4000",
+      omnibusP: Number(pNum) / 4000, statScore: 2, withinZ: 1.5, crossZ: 1.5, dispZ: 0, dispRandZ: 0, pairNormZ: 0,
+    });
+    for (let i = 0; i < cuts.length; i++) {
+      expect(standardScoreDeduction(92, 0, mkEv16(String(cuts[i])))).toBe(i + 1);
+      expect(standardScoreDeduction(92, 0, mkEv16(String(cuts[i] + 1)))).toBe(i);
+    }
+
+    // 3. Besag-Clifford exact equivalence vs unstopped B=19999 + bit-for-bit parity vs non-flat candidate.ts
+    const black3 = groupSamplesByCell(fixture([0, 0, 0]).samples);
+    const keys = Object.keys(black3).sort();
+    let sRng = 3232;
+    const nxt = () => { sRng = (Math.imul(sRng, 1664525) + 1013904223) >>> 0; return (sRng >>> 24) * (100 / 255); };
+    let sawEarlyStop = false;
+    let sawFullRun = false;
+    for (let trial = 0; trial < 8; trial++) {
+      const shift = trial >= 4 ? 28 : 0;
+      const refDepth = trial % 2 === 0 ? 6 : 12;
+      const qP: Record<string, (typeof black3)[string]> = {};
+      const rP: Record<string, (typeof black3)[string]> = {};
+      for (const k of keys) {
+        qP[k] = { ...black3[k], rgb_arr: Array.from({ length: 3 }, () => [Math.min(100, nxt() + shift), nxt(), nxt()] as [number, number, number]), n_valid: 3 };
+        rP[k] = { ...black3[k], rgb_arr: Array.from({ length: refDepth }, () => [nxt(), nxt(), nxt()] as [number, number, number]), n_valid: refDepth };
+      }
+      expect(() => verifyV16Parity(qP, rP, 92, 0, 20261232 + trial)).not.toThrow();
+      const ev16 = standardScoreEvidence(qP, rP, "standard60-v16", { seed: 20261232 + trial });
+      const evUnstopped = standardScoreEvidence(qP, rP, "standard60-v15", { seed: 20261232 + trial, permutations: 19999 });
+      expect(ev16.version).toBe("standard60-v16");
+      expect(evUnstopped.version).toBe("standard60-v15");
+      if (ev16.version === "standard60-v16" && evUnstopped.version === "standard60-v15") {
+        expect(standardScoreDeduction(92, 0, ev16)).toBe(
+          standardScoreDeduction(92, 0, { ...evUnstopped, version: "standard60-v16" }),
+        );
+        if (ev16.permutations < 19999) {
+          sawEarlyStop = true;
+          expect(ev16.omnibusP).toBeGreaterThan(0.125);
+        } else {
+          sawFullRun = true;
+          expect(ev16.pNumerator).toBe(evUnstopped.pNumerator);
+          expect(ev16.pDenominator).toBe(evUnstopped.pDenominator);
+        }
+      }
+    }
+    expect(sawEarlyStop || sawFullRun).toBe(true);
+
+    // 4. Non-monochromatic MC replay idempotence (proves zero MC re-permutation during signature replay!)
+    const nonMonoSamples: ProbeSample[] = [];
+    const nonMonoRefSamples: ProbeSample[] = [];
+    for (const task_id of tasks) {
+      for (const lang of ["en", "zh"] as const) {
+        const format = task_id.startsWith("hex_") ? ("hex" as const) : ("rgb_triplet" as const);
+        const mk = (rgb: [number, number, number], rep: number): ProbeSample => {
+          const raw_text = format === "hex" ? "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("") : rgb.join(",");
+          return { task_id, lang, rep, temperature: 1, trial_key: `${task_id}|${lang}|${rep}`, format, raw_text, parsed: parseColorResponse(raw_text, format) };
+        };
+        nonMonoSamples.push(mk([10, 20, 30], 1), mk([14, 24, 34], 2), mk([18, 28, 38], 3));
+        nonMonoRefSamples.push(mk([10, 20, 30], 1), mk([16, 26, 36], 2), mk([22, 32, 42], 3), mk([12, 22, 32], 4), mk([19, 29, 39], 5), mk([25, 35, 45], 6));
+      }
+    }
+    const nmModel = samplesToReferenceModel(nonMonoRefSamples, { id: "vendor/nonmono-v16", isCustom: false });
+    const nmLib = { models: [nmModel], modelCount: 1, version: "test", protocol: "rgb100", generatedAt: "" };
+    const ignoredSig = { status: "ignored_by_proxy" } as ThinkingSignatureCheckResult;
+    const strictSig = { status: "verified_strict" } as ThinkingSignatureCheckResult;
+    const forgedSig = { status: "forged_uuid_signature" } as ThinkingSignatureCheckResult;
+    const repMc = await verifyEndpoint({
+      library: nmLib, samples: nonMonoSamples, thresholds, claimedModel: nmModel.id, stage: "stage1", plannedCalls: 60,
+      standardScorePolicy: "standard60-v16", signatureCheck: ignoredSig,
+    });
+    expect(repMc.scoreBreakdown?.standardScore?.version).toBe("standard60-v16");
+    if (repMc.scoreBreakdown?.standardScore?.version === "standard60-v16") {
+      expect(repMc.scoreBreakdown.standardScore.method).toBe("mc-stratified");
+    }
+    const replayedMc = applySignatureCheckToReport(
+      applySignatureCheckToReport(applySignatureCheckToReport(repMc, strictSig), forgedSig),
+      ignoredSig,
+    );
+    expect(replayedMc).toEqual(repMc);
+    const d16 = diagnoseV16(groupSamplesByCell(nonMonoSamples), groupSamplesByCell(nonMonoRefSamples), { seed: 42 });
+    expect(d16.method).toBe("mc-stratified");
   });
 });

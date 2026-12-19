@@ -1,0 +1,3 @@
+stratum,ids,windows,v5PosIds,v5Same90,kept90,R90Pct,wiped5,wiped16,lostHalf16vsV5,meanDed5Id,meanDed16Id,lowLeg,low5,low16,qOpen90_5,qOpen90_16,qOpen85_5,qOpen85_16,qI90_5,qI90_16,tieI90_5,tieI90_16
+"G3-S",23,460,21,239,239,100,0,0,0,0.1826,0.1826,7,7,7,34,34,64,64,15,15,6,5
+"G3-C",14,280,13,114,114,100,0,0,0,0.1714,0.1893,1,1,1,8,8,14,14,0,0,0,0
