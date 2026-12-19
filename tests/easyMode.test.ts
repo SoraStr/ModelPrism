@@ -1459,20 +1459,21 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
 
   it("merges bare-API and Agent-enrolled baselines by baseModelId in LibraryView while keeping dated checkpoints separate and supporting variant switching", () => {
     const groups = groupLibraryModelsByBase(libraryModels);
-    expect(libraryModels).toHaveLength(223);
+    expect(libraryModels).toHaveLength(224);
     expect(groups).toHaveLength(217);
     expect(libraryModels.some((m) => m.id === "openai/gpt-6.3-astra")).toBe(true);
     expect(libraryModels.some((m) => m.id === "openai/gpt-chat-latest")).toBe(false);
     expect(groups.length).toBeLessThan(libraryModels.length);
 
-    // Client-exclusive Antigravity Gemini Helium (low) forms its own agent-only group
+    // Direct-API Gemini Helium and Antigravity Gemini Helium (low) collapse into one group with bare API as primary
     const heliumGroup = groups.find((g) => g.baseKey === "google/gemini-helium");
     expect(heliumGroup).toBeDefined();
-    expect(heliumGroup!.primary.id).toBe(
-      "google/gemini-helium@agent:antigravity-desktop:google-ai-ultra-5x:low"
-    );
-    expect(heliumGroup!.variants).toHaveLength(1);
-    expect(heliumGroup!.agentVariants).toHaveLength(1);
+    expect(heliumGroup!.primary.id).toBe("google/gemini-helium");
+    expect(heliumGroup!.variants).toHaveLength(2);
+    expect(heliumGroup!.agentVariants.map((v) => v.id)).toEqual([
+      "google/gemini-helium@agent:antigravity-desktop:google-ai-ultra-5x:low",
+    ]);
+    expect(heliumGroup!.hasCotProfile).toBe(true);
     expect(heliumGroup!.hasImplicitCanary).toBe(true);
 
     // ChatGPT Dot GPT-6.2/6.3 Astra agent baselines collapse cleanly under their bare base models

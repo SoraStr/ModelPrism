@@ -2,7 +2,7 @@
 
 [English](./README.md) | [在线 WebUI](https://modelprism.ink) | [中文文档](https://docs.modelprism.ink) | [主仓库](https://github.com/SoraStr/ModelPrism) | [CLI / TUI](https://github.com/SoraStr/HuePrintTool) | [论文预印本 DOI](https://doi.org/10.5281/zenodo.24340930)
 
-脱离主项目独立运行的 **ModelPrism（HuePrint / 影色舞）全链路大模型身份核验与深度取证 Agent Skill**。内置零第三方依赖的单文件 Node.js CLI（`scripts/modelprism.mjs`）与压缩官方指纹库（`data/reference-library.json.gz`，覆盖 **48 个厂商共 223 套基线**），安装即用，运行阶段无需克隆主仓库、无需 `npm install`。
+脱离主项目独立运行的 **ModelPrism（HuePrint / 影色舞）全链路大模型身份核验与深度取证 Agent Skill**。内置零第三方依赖的单文件 Node.js CLI（`scripts/modelprism.mjs`）与压缩官方指纹库（`data/reference-library.json.gz`，覆盖 **48 个厂商共 224 套基线**），安装即用，运行阶段无需克隆主仓库、无需 `npm install`。
 
 兼容 **Claude Code**、**Codex**、**Cursor**、**Antigravity**、**OpenClaw** 等所有支持 Agent Skills 规范的编程助手。
 
@@ -43,7 +43,7 @@
 ## 核心能力与内置基准库
 
 - **内置压缩参考库（`data/reference-library.json.gz`）**：
-  - 覆盖 **48 个厂商共 223 套基线**，按模型归并为 **217 个词条**（其中 **212 套**含 Stealth 隐式 CSS 基线、**132 套**含双档 `cot_low` 思考基线、**7 套**为 Antigravity Desktop / Codex Desktop / ChatGPT Dot 宿主封装基线）。
+  - 覆盖 **48 个厂商共 224 套基线**，按模型归并为 **217 个词条**（其中 **213 套**含 Stealth 隐式 CSS 基线、**133 套**含双档 `cot_low` 思考基线、**7 套**为 Antigravity Desktop / Codex Desktop / ChatGPT Dot 宿主封装基线）。
   - 版本与代号相同的 GPT Base 与 Pro 共用评分基线，请求时仍保留你填写的原始模型 ID。
 - **全链路主动检测（`discover` / `check` / `audit` / `compare` / `sig-check`）**：
   - 支持 `quick`（30 题初筛）、`standard`（60 题标准核验）、`deep`、`stealth`（32 题隐式前端 CSS）与完全独立的 60 题二阶段复核（`stage2_confirm`），并内置 `insufficient_data` 充分性门禁。
@@ -79,7 +79,7 @@ ModelPrism 属于**带外统计一致性审计**，不等同于硬件飞地或�
 > **密钥安全建议**：请避免把明文 API Key 直接写进 shell 命令行（会落入终端历史记录）。优先先在环境里导出变量并配合 `--api-key-env <VAR>`，或使用权限受限文件 `--api-key-file <PATH>`；CLI 所有 stdout JSON 与 `--out` 归档均内置自动脱敏。
 
 ```bash
-# 1. 查询内置指纹库（48 厂商共 223 套基线，含 212 套 Stealth、132 套 CoT 双档）
+# 1. 查询内置指纹库（48 厂商共 224 套基线，含 213 套 Stealth、133 套 CoT 双档）
 node scripts/modelprism.mjs library list --query claude
 
 # 2. 发现站点模型（从环境变量 $RELAY_API_KEY 读取密钥）

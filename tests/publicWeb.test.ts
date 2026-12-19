@@ -953,13 +953,26 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
 
   it("supports dual-profile CoT-low baselines, 3 new Dec 2026 models, and automatic CoT routing", async () => {
     const lib = await loadReferenceLibrary();
-    expect(lib.modelCount).toBe(223);
+    expect(lib.modelCount).toBe(224);
     expect(lib.models).toHaveLength(lib.modelCount);
     expect(lib.models.some((m) => m.id === "qwen/qwen4-35b-a3b")).toBe(true);
     expect(lib.models.some((m) => m.id === "minimax/minimax-m4")).toBe(true);
     expect(lib.models.some((m) => m.id === "z-ai/glm-5.4")).toBe(true);
 
-    // Antigravity Desktop Gemini Helium (low) client-exclusive agent baseline
+    // Direct-API Gemini Helium (dual-profile minimal + low reasoning)
+    const heliumApi = lib.models.find((m) => m.id === "google/gemini-helium");
+    expect(heliumApi).toMatchObject({
+      displayName: "Gemini Helium",
+      vendor: "google",
+      family: "google-gemma-gemini",
+      sublineage: "gemini-helium",
+      cellCount: 40,
+    });
+    expect(Object.keys(heliumApi?.implicitCells ?? {})).toHaveLength(16);
+    expect(Object.keys(heliumApi?.cotCells ?? {})).toHaveLength(40);
+    expect(Object.keys(heliumApi?.cotImplicitCells ?? {})).toHaveLength(16);
+
+    // Antigravity Desktop Gemini Helium (low) agent baseline
     const agHeliumLow = lib.models.find(
       (m) => m.id === "google/gemini-helium@agent:antigravity-desktop:google-ai-ultra-5x:low"
     );

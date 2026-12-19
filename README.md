@@ -14,7 +14,7 @@ Designed for **Cloudflare Workers Paid** (`Static Assets` + zero-log stateless `
 - **Easy Mode Wizard**: 4-step guided workflow supporting third-party relays, official/cloud APIs, and A/B endpoint comparisons. Includes one-click `/models` discovery, batch sweeps (up to 6 models), per-concern checklists, clear separation between **connection/API failures** and **model anomalies**, and full JSON site-audit export.
 - **Expert Mode & Visual Forensics**: Interactive **3D RGB100 point-cloud canvas**, per-prompt **Color DNA** swatch comparison strips, Top-K candidate ranking, statistical telemetry drawer, and one-click promotion from any Easy Mode card.
 - **Zero-Key Offline Demos**: Ships 4 held-out replay scenarios (`Match`, `Swap`, `Same-Family Substitution`, `Drift`) so visitors can explore the full verification workflow without entering an API key.
-- **Built-in Reference Library**: **223 baselines across 48 vendors** (`212` with Stealth implicit CSS canary baselines, `132` with dual-profile CoT-low baselines), plus browser-local custom baseline enrollment and management.
+- **Built-in Reference Library**: **224 baselines across 48 vendors** (`213` with Stealth implicit CSS canary baselines, `133` with dual-profile CoT-low baselines), plus browser-local custom baseline enrollment and management.
 - The library groups these baselines into **217 entries**. GPT Base and Pro share one scoring reference for each version and codename. Requests keep the exact model ID you entered. Host-specific baselines remain selectable within an entry.
 
 ### 2. Rigorous HuePrint Verification Engine (`src/core/`)
@@ -41,7 +41,7 @@ Designed for **Cloudflare Workers Paid** (`Static Assets` + zero-log stateless `
 ## Architecture & Zero-Trust Privacy
 
 1. **100% Client-Side Verification Engine**:
-   - The library of 223 reference baselines (`/data/reference-library.json`), prompt battery (`/data/prompts.json`), calibrated thresholds (`/data/thresholds.json`), RGB100 distance metrics, 999-permutation tests, and 3D point-cloud renderer all execute **exclusively in the browser**.
+   - The library of 224 reference baselines (`/data/reference-library.json`), prompt battery (`/data/prompts.json`), calibrated thresholds (`/data/thresholds.json`), RGB100 distance metrics, 999-permutation tests, and 3D point-cloud renderer all execute **exclusively in the browser**.
 2. **Dual Transport Modes** (switchable in UI):
    - **Edge Relay (No CORS)** *(default)*: Forwards single-probe requests (`POST /api/probe`) and model-list requests (`POST /api/models`) strictly in-memory through the same-origin Cloudflare Worker, bypassing upstream CORS restrictions. Deployed with `observability.enabled = false` — **zero request logs, zero KV/D1/R2 persistence**.
    - **Browser Direct**: Sends `fetch()` directly from the browser so API keys never pass through the Worker edge. Supports CORS-enabled APIs (OpenRouter, Anthropic direct-browser header, CORS gateways) and localhost/LAN servers via W3C Local Network Access (`targetAddressSpace`).
@@ -66,7 +66,7 @@ ModelPrism/
 ├── public/
 │   ├── data/
 │   │   ├── prompts.json               # Standard & Stealth implicit CSS probe battery
-│   │   ├── reference-library.json     # 223 reference baselines
+│   │   ├── reference-library.json     # 224 reference baselines
 │   │   ├── thresholds.json            # Calibrated B10 / B3v3 / B6v6 / S2 cutoffs
 │   │   └── demo-scenarios.json        # 4 held-out offline replay scenarios
 │   ├── _headers

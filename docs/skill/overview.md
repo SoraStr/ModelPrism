@@ -8,7 +8,7 @@
 npx skills add SoraStr/ModelPrismSkill
 ```
 
-安装完成后，CLI 入口位于 `<SKILL_DIR>/scripts/modelprism.mjs`，内置了含 223 套基线的压缩指纹库 `data/reference-library.json.gz`、`prompts.json` 与 `thresholds.json`。
+安装完成后，CLI 入口位于 `<SKILL_DIR>/scripts/modelprism.mjs`，内置了含 224 套基线的压缩指纹库 `data/reference-library.json.gz`、`prompts.json` 与 `thresholds.json`。
 
 ## 为什么选择 CLI / Skill 工作流？
 
