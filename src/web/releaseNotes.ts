@@ -1,6 +1,6 @@
 import type { Locale } from "../core/types.js";
 
-export const APP_VERSION = "1.8.1";
+export const APP_VERSION = "2.0.0";
 export const SEEN_VERSION_STORAGE_KEY = "modelprism-seen-version";
 
 export type ReleaseChangeKind = "new" | "fix" | "improve";
@@ -24,6 +24,83 @@ export interface ReleaseNoteEntry {
  * will automatically see the What's New dialog once.
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "2.0.0",
+    date: "2026-12-20",
+    headline: {
+      "zh-CN":
+        "棱镜 v2.0 正式版：Daylight v2 界面与文档站全面重构、standard60-v16 默认评分、1:1 与 Top-5 统一度量，以及 226 套指纹库（首次归档 Claude 未知权重模型 I）。",
+      "en-US":
+        "ModelPrism v2.0: Daylight v2 UI & docs redesign, standard60-v16 default scoring, unified 1:1 and Top-5 calibration, and a 226-baseline library featuring Claude Unknown I.",
+    },
+    items: [
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "Daylight v2 视觉与交互全面重构（WebUI 与文档站统一）",
+          "en-US": "Daylight v2 visual & layout redesign across WebUI and Docs",
+        },
+        detail: {
+          "zh-CN":
+            "全新亮/暗双主题视觉体系，首屏三模式合一（单端检测内置批量扫描、双端对比、指纹库）；移除易致误解的快速档入口，标准/深度/伪装/混合实验四档并列呈现；采样落盘升级为双行连续光谱试纸与中缝偏差波纹，文档站与指纹库同步换装全宽光谱色带。",
+          "en-US":
+            "Refreshed light/dark Daylight visual system unified across WebUI and VitePress docs, with a unified top-level launcher combining single and batch checks alongside Compare and Library. Replaced the legacy Quick tab with four aligned presets (Standard, Deep, Stealth, Mixed beta), introduced a dual-track continuous spectrometer strip with deviation stems, and upgraded library headers with full-width spectrum ribbons.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "默认 60 题评分升级为 standard60-v16",
+          "en-US": "Default 60-probe scoring upgraded to standard60-v16",
+        },
+        detail: {
+          "zh-CN":
+            "历经 33 轮离线校准实验与独立 Gate 3 泛化验真，正式切换 standard60-v16 为默认 60 题评分策略，在保住真品高分覆盖率的同时更有效压制近亲替换与伪装通道的高分混入。",
+          "en-US":
+            "Promoted standard60-v16 as the default 60-probe scoring policy after 33 offline score-lab rounds and independent Gate 3 generalization checks, preserving high-score coverage for genuine models while tightening suppression of near-sibling substitutions and spoofed endpoints.",
+        },
+      },
+      {
+        kind: "fix",
+        title: {
+          "zh-CN": "1:1 核验与 Top-5 榜单统一度量并清晰化结果解读",
+          "en-US": "Unified 1:1 & Top-5 scoring scale with clearer result guidance",
+        },
+        detail: {
+          "zh-CN":
+            "移除旧版 1:N 复合距离 0.72 缩放并重标定 ABG-Core 归因门限（S6a 未见模型误归因压低至 Quick 8/142、Standard 2/142 零跨系误报），根治已判一致却提示低于门限与重复告警问题；补充真品 88–99 正常采样波动说明，Top-5 改为相对 #1 分差与逐格贴合数展示。",
+          "en-US":
+            "Removed the legacy 0.72 scaling split between 1:1 and 1:N rankings and recalibrated ABG-Core cutoffs (S6a unseen false passes down to 8/142 Quick and 2/142 Standard with zero cross-family leaks), eliminating contradictory below-gate banners on verified matches. Added a plain-language note explaining why genuine models typically score 88–99, and switched Top-5 rows to relative gaps and aligned cell counts.",
+        },
+      },
+      {
+        kind: "new",
+        title: {
+          "zh-CN": "指纹库扩充至 226 套基线，首次归档「Claude 未知权重模型 I」",
+          "en-US": "226-baseline library & first archived undisclosed weight: Claude Unknown I",
+        },
+        detail: {
+          "zh-CN":
+            "新增 OpenRouter Gemini Helium 双档、Antigravity Gemini Helium (low) 与 ChatGPT Dot GPT-6.2/6.3 Astra 基准，合并 GPT Base/Pro 池并回填 4 款旗舰标准档；首次归档在多条 Claude OAuth 号池中跨 Fable 5.1/5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5 观测到的统一静默路由指纹「Claude 未知权重模型 I」（anthropic/claude-unknown-1，来源标注未知来源），检出时报告页自动展示「关于该权重的说明」悬停胶囊。",
+          "en-US":
+            "Expanded the library to 226 baselines across 48 vendors (215 Stealth, 134 CoT-low), adding OpenRouter Gemini Helium, Antigravity Gemini Helium (low), ChatGPT Dot GPT-6.2/6.3 Astra, pooled GPT Base/Pro tiers, and flagship Standard backfills. Enrolled Claude Unknown I (anthropic/claude-unknown-1, labeled Unknown source) for the tightly converged silent-routing weight observed across Claude OAuth pools for Fable 5.1/5.2, Opus 5.5, Sonnet 5.5, and Haiku 5.5, with an inline hover info pill whenever detected.",
+        },
+      },
+      {
+        kind: "improve",
+        title: {
+          "zh-CN": "独立 Agent Skill（ModelPrismSkill）全量同步",
+          "en-US": "Standalone Agent Skill (ModelPrismSkill) fully synced",
+        },
+        detail: {
+          "zh-CN":
+            "Skill 同步合入 standard60-v16、统一 1:1/Top-5 校准、226 套压缩指纹库以及归档权重的 Markdown 说明输出，并重写中英文文档，保持零运行时依赖开箱即用。",
+          "en-US":
+            "Synced standard60-v16, unified 1:1/Top-5 calibration, the 226-baseline gzipped library, and Markdown weight notes into the standalone zero-dependency ModelPrismSkill CLI alongside rewritten bilingual docs.",
+        },
+      },
+    ],
+  },
   {
     version: "1.8.1",
     date: "2026-12-14",

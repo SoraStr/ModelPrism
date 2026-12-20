@@ -417,7 +417,7 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
   });
 
   it("triggers What's New release notes automatically on every version update", () => {
-    expect(APP_VERSION).toBe("1.8.1");
+    expect(APP_VERSION).toBe("2.0.0");
     expect(RELEASE_NOTES.length).toBeGreaterThanOrEqual(2);
     expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
 
@@ -425,6 +425,7 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
     expect(shouldShowReleaseNotes("")).toBe(true);
     expect(shouldShowReleaseNotes("1.7.0")).toBe(true);
     expect(shouldShowReleaseNotes("1.8.0")).toBe(true);
+    expect(shouldShowReleaseNotes("1.8.1")).toBe(true);
     expect(shouldShowReleaseNotes(APP_VERSION)).toBe(false);
 
     for (const rel of RELEASE_NOTES) {

@@ -2449,7 +2449,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     );
     expect(healthRes.status).toBe(200);
     const healthJson = (await healthRes.json()) as { version: string };
-    expect(healthJson.version).toBe("1.8.1");
+    expect(healthJson.version).toBe("2.0.0");
 
     // 2. /api/probe rejects non-LLM JSON bodies with 400 and preserves ALLOWED_ORIGINS CORS headers
     const partnerOrigin = "https://preview.modelprism.example";

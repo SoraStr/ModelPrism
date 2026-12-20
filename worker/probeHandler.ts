@@ -1186,7 +1186,7 @@ export async function handleWorkerApiRequest(
             env.CONFIRMATION_PACK_JSON_1?.trim()
         ),
         mode: "stateless-edge-relay",
-        version: "1.8.1",
+        version: "2.0.0",
       })
     );
   }
