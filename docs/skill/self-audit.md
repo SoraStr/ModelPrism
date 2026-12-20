@@ -15,7 +15,7 @@
 
 ### 第 1 步：生成双盲调度单
 
-对于编码助手宿主（如 Claude Code、Cursor、Codex、Antigravity），**优先使用 `stealth`（32 题隐式前端 CSS 变量探针）**——内置指纹库已覆盖 213/224 套基线，且天然契合前端工程语境，能大幅削弱宿主身份提示词（例如 `You are Claude`）对显式喜好题的偏置：
+对于编码助手宿主（如 Claude Code、Cursor、Codex、Antigravity），**优先使用 `stealth`（32 题隐式前端 CSS 变量探针）**——内置指纹库已覆盖 215/226 套基线，且天然契合前端工程语境，能大幅削弱宿主身份提示词（例如 `You are Claude`）对显式喜好题的偏置：
 
 ```sh
 node <SKILL_DIR>/scripts/modelprism.mjs plan \

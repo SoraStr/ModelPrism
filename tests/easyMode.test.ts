@@ -1127,7 +1127,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     };
     const standardHtml = renderMatch();
     expect(standardHtml.match(/class="easy-score-chip/g)).toHaveLength(1);
-    expect(standardHtml).toContain("相近型号也可能拿到高分");
+    expect(standardHtml).not.toContain("相近型号也可能拿到高分");
     expect(standardHtml).not.toContain("初筛一致");
     expect(standardHtml).toContain("与参考相符");
     expect(standardHtml).toContain("不能换算成真品概率");
@@ -1137,7 +1137,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     expect(standardHtml).not.toContain("验证一致");
     const english = renderMatch("en-US");
     expect(english).toContain("Reference match");
-    expect(english).toContain("Similar models can also score highly");
+    expect(english).not.toContain("Similar models can also score highly");
     expect(english).not.toContain("Verified Match");
     expect(english).not.toContain("No Anomaly");
     const matched = synthesizeModelOutcome({ plan, standardResult: screen, locale: "zh-CN" });
@@ -1152,7 +1152,7 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     const multi = renderMatch("zh-CN", [second]);
     expect(multi).toContain("2 个模型的回答均与各自的参考样本相符");
     expect(multi).not.toContain('class="single-reference"');
-    expect(multi.match(/相近型号也可能拿到高分/g)).toHaveLength(2);
+    expect(multi).not.toContain("相近型号也可能拿到高分");
     expect(multi).not.toContain("验证一致");
     const failure = renderMatch("zh-CN", [{ ...failedOutcome, requestModelId: "failed/setup" }]);
     expect(failure).toContain("部分模型请求失败");
@@ -1459,8 +1459,13 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
 
   it("merges bare-API and Agent-enrolled baselines by baseModelId in LibraryView while keeping dated checkpoints separate and supporting variant switching", () => {
     const groups = groupLibraryModelsByBase(libraryModels);
-    expect(libraryModels).toHaveLength(224);
-    expect(groups).toHaveLength(217);
+    expect(libraryModels).toHaveLength(226);
+    expect(groups).toHaveLength(218);
+    const claudeUnknown = libraryModels.find((m) => m.id === "anthropic/claude-unknown-1");
+    expect(claudeUnknown?.displayName).toBe("Claude Unknown I");
+    expect(claudeUnknown?.displayNameZh).toBe("Claude 未知权重模型 I");
+    expect(claudeUnknown?.sourceLabel?.["zh-CN"]).toBe("未知来源");
+    expect(claudeUnknown?.sourceLabel?.["en-US"]).toBe("Unknown source");
     expect(libraryModels.some((m) => m.id === "openai/gpt-6.3-astra")).toBe(true);
     expect(libraryModels.some((m) => m.id === "openai/gpt-chat-latest")).toBe(false);
     expect(groups.length).toBeLessThan(libraryModels.length);
@@ -1594,11 +1599,11 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     // 6. Automatic "New Models" selection picks the 3 newest built-in models and rotates automatically
     const recent3 = selectRecentModelGroups(groups);
     expect(recent3.map((g) => g.baseModelId)).toEqual([
+      "anthropic/claude-unknown-1",
       "google/gemini-helium",
       "deepseek/deepseek-v4.1-flash-1214",
-      "openai/gpt-6.3-astra",
     ]);
-    expect(formatReleaseShortDate(recent3[0].releasedAt)).toBe("12-18");
+    expect(formatReleaseShortDate(recent3[0].releasedAt)).toBe("12-20");
 
     const withFutureAndCustom: LibraryModelSummary[] = [
       ...libraryModels,
@@ -1622,8 +1627,8 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     const rotated = selectRecentModelGroups(groupLibraryModelsByBase(withFutureAndCustom));
     expect(rotated.map((g) => g.baseModelId)).toEqual([
       "anthropic/claude-future-6",
+      "anthropic/claude-unknown-1",
       "google/gemini-helium",
-      "deepseek/deepseek-v4.1-flash-1214",
     ]);
   });
 

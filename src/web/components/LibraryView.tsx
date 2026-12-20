@@ -14,7 +14,9 @@ import {
   type LibraryModelGroup,
 } from "../utils/libraryGroups.js";
 import { Select } from "./Select.js";
+import { VendorIcon } from "./shared/BrandIcons.js";
 import { ColophonFooter } from "./shared/FormControls.js";
+import { SpectrumRibbon } from "./shared/SpectrumRibbon.js";
 
 interface LibraryViewProps {
   models: readonly LibraryModelSummary[];
@@ -308,11 +310,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <div className="lib-subbar">
         <ul className="lib-legend">
           <li>
-            <span className="sig" aria-hidden="true">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <i key={i} style={{ backgroundColor: "var(--hatch)" }} />
-              ))}
-            </span>
+            <span className="lib-legend-ribbon" aria-hidden="true" />
             {strings.library.legendSwatches}
           </li>
           <li>
@@ -334,9 +332,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <div className="lib-recent-pills">
               {recentGroups.map((g) => {
                 const m = g.primary;
-                const shortName = g.baseModelId.includes("/")
-                  ? g.baseModelId.split("/").slice(1).join("/")
-                  : g.baseModelId;
+                const shortName = m.displayNameZh
+                  ? locale === "zh-CN"
+                    ? m.displayNameZh
+                    : m.displayName
+                  : g.baseModelId.includes("/")
+                    ? g.baseModelId.split("/").slice(1).join("/")
+                    : g.baseModelId;
                 const primaryHx =
                   m.signatureSwatches[0] && /^#[0-9A-Fa-f]{6}$/.test(m.signatureSwatches[0])
                     ? m.signatureSwatches[0]
@@ -389,7 +391,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         groupedVendors.map((grp) => (
           <section key={grp.vendorKey} className="vg">
             <h3 className="vg-h">
-              <span>{grp.vendorTitle}</span>
+              <span className="vg-title-l">
+                <VendorIcon vendor={grp.vendorKey} size={17} />
+                <span>{grp.vendorTitle}</span>
+              </span>
               <span>{grp.items.length}</span>
             </h3>
 
@@ -402,10 +407,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 const agentSummary = formatGroupAgentSummary(g, locale);
                 const [vp, ...rest] = g.baseModelId.split("/");
                 const hasPrefix = rest.length > 0;
-                const shortName = hasPrefix ? rest.join("/") : vp;
+                const shortName = m.displayNameZh
+                  ? locale === "zh-CN"
+                    ? m.displayNameZh
+                    : m.displayName
+                  : hasPrefix
+                    ? rest.join("/")
+                    : vp;
+                const sourceBadge = m.sourceLabel?.[locale] ?? m.sourceLabel?.["en-US"] ?? null;
                 const titleText = agentSummary
                   ? `${g.baseModelId} (${agentSummary.tooltip})`
                   : g.baseModelId;
+                const ribbonHexes =
+                  m.spectrumRibbon && m.spectrumRibbon.length > 0
+                    ? m.spectrumRibbon
+                    : m.signatureSwatches;
                 return (
                   <button
                     key={g.baseKey}
@@ -414,24 +430,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     data-model-id={clickTargetId}
                     onClick={() => onSelectModel(clickTargetId)}
                   >
-                    <span className="sig" aria-hidden="true">
-                      {Array.from({ length: 6 }).map((_, idx) => {
-                        const rawHx = m.signatureSwatches[idx];
-                        const hx = rawHx && /^#[0-9A-Fa-f]{6}$/.test(rawHx) ? rawHx : undefined;
-                        return (
-                          <i
-                            key={`${g.baseKey}-sw-${idx}`}
-                            style={{ backgroundColor: hx ?? "var(--hatch)" }}
-                            data-hex={hx}
-                            data-tip={g.baseModelId}
-                          />
-                        );
-                      })}
+                    <span className="lm-id-col">
+                      <span className="id" title={titleText}>
+                        {shortName}
+                      </span>
+                      {hasPrefix && <code className="lm-subid">{g.baseModelId}</code>}
                     </span>
 
-                    <span className="id" title={titleText}>
-                      {hasPrefix && <span className="vp">{vp}/</span>}
-                      {shortName}
+                    <span className="lm-ribbon-col">
+                      <SpectrumRibbon
+                        hexes={ribbonHexes}
+                        size="md"
+                        tipPrefix={g.baseModelId}
+                      />
                     </span>
 
                     <span className="lm-meta">
@@ -440,6 +451,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         {m.totalPoints ? `  ${m.totalPoints}p` : ""}
                       </span>
                       {hasMergedGptTiers(m) && <span className="lm-tag">Base / Pro</span>}
+                      {sourceBadge && <span className="lm-tag">{sourceBadge}</span>}
                       {g.hasImplicitCanary && (
                         <span className="lm-tag" title={strings.library.canaryBadge}>
                           {locale === "zh-CN" ? "伪装" : "Stealth"}

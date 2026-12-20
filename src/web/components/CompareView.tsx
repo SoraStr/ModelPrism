@@ -22,21 +22,40 @@ import type { WebStrings } from "../i18n/webI18n.js";
 import type { EasyInjectedCompare } from "../easy/types.js";
 import type {
   CompareResultPayload,
+  DemoScenarioSummary,
+  DetectMode,
   LibraryModelSummary,
   ThemePreference,
 } from "../types.js";
-import { rgb255ToHex, safeCssHex } from "../utils/color.js";
+import { renderMidifiedText, rgb255ToHex } from "../utils/color.js";
 import { buildTimestampUuidFilename, downloadJson } from "../utils/download.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
-import { AcqLegend, ProofSheet, type FactEntry } from "./ProofSheet.js";
+import { LiveSpectrometer } from "./LiveSpectrometer.js";
+import { ProofSheet, type FactEntry } from "./ProofSheet.js";
 import { Select } from "./Select.js";
 import { DistanceReadoutTable } from "./SwatchBook.js";
 import type { TaggedSample } from "./TechnicalDrawer.js";
+import {
+  IconArrowLeft,
+  IconArrowRight,
+  IconChevronDown,
+  IconCompare,
+  IconDownload,
+  IconPlay,
+  IconShield,
+  IconSliders,
+  VendorIcon,
+} from "./shared/BrandIcons.js";
 import {
   DeepInspectionPanel,
   type DeepInspectionTab,
 } from "./shared/DeepInspectionPanel.js";
 import {
+  DaylightSetupShell,
+  DetectModeSwitcher,
+} from "./shared/DaylightSetupShell.js";
+import {
+  ALL_PROVIDER_KEYS,
   ApiKeyInput,
   CloseIcon,
   CompareModeSwitch,
@@ -44,15 +63,13 @@ import {
   EndpointHttpHint,
   matchProviderPresetByUrl,
   PROVIDER_PRESETS,
-  PresetModeGrid,
-  ProviderPresetChips,
-  RunActionButton,
-  TransportSwitch,
   type ProviderKey,
 } from "./shared/FormControls.js";
 
 interface CompareViewProps {
   libraryModels: readonly LibraryModelSummary[];
+  demos?: readonly DemoScenarioSummary[];
+  onReplayDemo?: (scenarioId: string) => void;
   prompts: PromptsBatteryData | null;
   locale: Locale;
   theme: ThemePreference;
@@ -63,6 +80,10 @@ interface CompareViewProps {
   strings: WebStrings;
   onAnnounce: (msg: string) => void;
   injectedCompare?: EasyInjectedCompare | null;
+  onOpenSettings?: () => void;
+  detectMode?: DetectMode;
+  onDetectModeChange?: (next: DetectMode) => void;
+  homeResetToken?: number;
 }
 
 interface EndpointFieldsState {
@@ -103,6 +124,8 @@ function shortModelId(id: string): string {
 
 export const CompareView: React.FC<CompareViewProps> = ({
   libraryModels,
+  demos = [],
+  onReplayDemo,
   prompts,
   locale,
   theme,
@@ -113,7 +136,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
   strings,
   onAnnounce,
   injectedCompare,
+  detectMode = "compare",
+  onDetectModeChange,
+  homeResetToken = 0,
 }) => {
+  const [showSetup, setShowSetup] = useState(false);
+  const [showAdv, setShowAdv] = useState(false);
   const [sideA, setSideA] = useState<EndpointFieldsState>({
     provider: "openai",
     baseUrl: "https://api.openai.com/v1",
@@ -140,12 +168,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
     modelInvalid: false,
   });
 
-  const [preset, setPreset] = useState<ProbePreset>("quick");
+  const [preset, setPreset] = useState<ProbePreset>("standard");
   const [compareMode, setCompareMode] = useState<CompareMode>("same_gateway");
   const [running, setRunning] = useState(false);
   const [samplesA, setSamplesA] = useState<ProbeSample[]>([]);
   const [samplesB, setSamplesB] = useState<ProbeSample[]>([]);
-  const [totalPerSide, setTotalPerSide] = useState(30);
+  const [totalPerSide, setTotalPerSide] = useState(60);
   const [comparedLabels, setComparedLabels] = useState<{ a: string; b: string } | null>(null);
   const [result, setResult] = useState<CompareResultPayload | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -164,10 +192,18 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const runSeqRef = useRef(0);
   const deepSecRef = useRef<HTMLElement | null>(null);
   const lastInjectedTokenRef = useRef<number | null>(null);
+  const lastHomeTokenRef = useRef<number>(homeResetToken);
+
+  useEffect(() => {
+    if (homeResetToken === lastHomeTokenRef.current) return;
+    lastHomeTokenRef.current = homeResetToken;
+    if (!running) setShowSetup(true);
+  }, [homeResetToken, running]);
 
   useEffect(() => {
     return () => {
-      abortRef.current?.abort();
+      setShowSetup(false);
+    abortRef.current?.abort();
       crossSigAbortRef.current?.abort();
     };
   }, []);
@@ -180,7 +216,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector("dialog[open]")) return;
       e.preventDefault();
-      abortRef.current?.abort();
+      setShowSetup(false);
+    abortRef.current?.abort();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -191,6 +228,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     lastInjectedTokenRef.current = injectedCompare.token;
     runSeqRef.current += 1;
     crossSigSeqRef.current += 1;
+    setShowSetup(false);
     abortRef.current?.abort();
     crossSigAbortRef.current?.abort();
     setRunning(false);
@@ -220,7 +258,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       urlInvalid: false,
       modelInvalid: false,
     });
-    setPreset(injectedCompare.preset);
+    setPreset(injectedCompare.preset === "quick" ? "standard" : injectedCompare.preset);
     setCompareMode(injectedCompare.compareMode ?? injectedCompare.payload.report.compareMode ?? "same_gateway");
     onTransportChange(injectedCompare.transport);
     setComparedLabels({
@@ -233,6 +271,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     setErrorMsg(null);
     setSelectedCell(null);
     setResult(injectedCompare.payload);
+    setShowSetup(false);
   }, [injectedCompare, onTransportChange]);
 
   useEffect(() => {
@@ -301,6 +340,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       return;
     }
 
+    setShowSetup(false);
     abortRef.current?.abort();
     crossSigSeqRef.current += 1;
     crossSigAbortRef.current?.abort();
@@ -393,43 +433,58 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
   };
 
-  const renderSpecimenSection = (
+  const renderSideBox = (
     idx: string,
     title: string,
     prefix: string,
     state: EndpointFieldsState,
-    setState: React.Dispatch<React.SetStateAction<EndpointFieldsState>>,
-    extraHeaderAction?: React.ReactNode
-  ) => {
-    return (
-      <section className="rs">
-        <h3 className="rs-h">
+    setState: React.Dispatch<React.SetStateAction<EndpointFieldsState>>
+  ) => (
+    <div className="cmp-side-box">
+      <div className="cmp-side-head">
+        <span className="cmp-side-head-l">
           <span className="side-badge">{idx}</span>
-          {title}
-        </h3>
+          <span>{title}</span>
+        </span>
+        {idx === "A" && (
+          <button
+            type="button"
+            className="fl-link"
+            disabled={running}
+            onClick={handleSwapSides}
+          >
+            {strings.compare.swapSides}
+          </button>
+        )}
+      </div>
 
-        <div className="fl">
-          <span>{strings.check.quickPreset}</span>
-          {extraHeaderAction}
-        </div>
-        <ProviderPresetChips
-          selected={state.provider}
-          ariaLabel={`${title} ${strings.check.quickPreset}`}
-          onSelect={(key) => {
-            const p = PROVIDER_PRESETS[key];
-            setState((s) => ({
-              ...s,
-              provider: key,
-              baseUrl: p.baseUrl || (key === "custom" ? "" : s.baseUrl),
-              protocol: p.protocol,
-              model: p.defaultModel || s.model,
-              urlInvalid: false,
-            }));
-          }}
-          strings={strings}
-        />
+      <div className="provider-pills" role="group" aria-label={`${title} ${strings.check.quickPreset}`}>
+        {ALL_PROVIDER_KEYS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            className="provider-pill"
+            aria-pressed={state.provider === k}
+            onClick={() => {
+              const p = PROVIDER_PRESETS[k];
+              setState((s) => ({
+                ...s,
+                provider: k,
+                baseUrl: p.baseUrl || (k === "custom" ? "" : s.baseUrl),
+                protocol: p.protocol,
+                model: p.defaultModel || s.model,
+                urlInvalid: false,
+              }));
+            }}
+          >
+            {k !== "custom" && <VendorIcon vendor={k} size={13} />}
+            <span>{strings.check.providers[k]}</span>
+          </button>
+        ))}
+      </div>
 
-        <label className="fl" htmlFor={`${prefix}-url`}>
+      <div>
+        <label className="fl" htmlFor={`${prefix}-url`} style={{ marginTop: 0 }}>
           <span>{strings.check.baseUrlLabel}</span>
         </label>
         <input
@@ -439,6 +494,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           className="in mono"
           value={state.baseUrl}
           aria-invalid={state.urlInvalid || undefined}
+          placeholder={strings.check.baseUrlPlaceholder}
           onBlur={(e) => {
             const ok = e.currentTarget.validity.valid;
             setState((s) => ({ ...s, urlInvalid: !ok }));
@@ -452,7 +508,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
               ...s,
               baseUrl: v,
               provider: nextProvider,
-              protocol: nextProvider !== s.provider ? PROVIDER_PRESETS[nextProvider].protocol : s.protocol,
+              protocol:
+                nextProvider !== s.provider
+                  ? PROVIDER_PRESETS[nextProvider].protocol
+                  : s.protocol,
               urlInvalid: ok ? false : s.urlInvalid,
             }));
           }}
@@ -463,68 +522,78 @@ export const CompareView: React.FC<CompareViewProps> = ({
           onSwitchTransport={onTransportChange}
           strings={strings}
         />
+      </div>
 
-        <label className="fl" htmlFor={`${prefix}-key`}>
-          <span>{strings.check.apiKeyLabel}</span>
-        </label>
-        <ApiKeyInput
-          id={`${prefix}-key`}
-          value={state.apiKey}
-          onChange={(v) => setState((s) => ({ ...s, apiKey: v }))}
-          showKey={state.showKey}
-          onToggleShowKey={() => setState((s) => ({ ...s, showKey: !s.showKey }))}
-          strings={strings}
-        />
-
-        <label className="fl" htmlFor={`${prefix}-model`}>
-          <span>{strings.check.modelLabel}</span>
-        </label>
-        <input
-          id={`${prefix}-model`}
-          type="text"
-          required
-          autoComplete="off"
-          className="in mono"
-          value={state.model}
-          aria-invalid={state.modelInvalid || undefined}
-          spellCheck={false}
-          onBlur={(e) => {
-            const ok = e.currentTarget.validity.valid;
-            setState((s) => ({ ...s, modelInvalid: !ok }));
-          }}
-          onInvalid={() => setState((s) => ({ ...s, modelInvalid: true }))}
-          onInput={(e) => {
-            const v = e.currentTarget.value;
-            const ok = e.currentTarget.validity.valid;
-            setState((s) => ({
-              ...s,
-              model: v,
-              modelInvalid: ok ? false : s.modelInvalid,
-            }));
-          }}
-        />
-
-        <details className="adv">
-          <summary>{strings.check.moreOptions}</summary>
-          <label className="fl" htmlFor={`${prefix}-proto`}>
-            <span>{strings.check.protocolLabel}</span>
+      <div className="cmp-key-model-row">
+        <div>
+          <label className="fl" htmlFor={`${prefix}-key`} style={{ marginTop: 0 }}>
+            <span>{strings.check.apiKeyLabel}</span>
           </label>
-          <Select
-            id={`${prefix}-proto`}
-            value={state.protocol}
-            ariaLabel={title + " " + strings.check.protocolLabel}
-            onChange={(v) => setState((s) => ({ ...s, protocol: v as ApiProtocol }))}
-            options={SELECTABLE_PROTOCOLS.map((p) => ({
-              value: p,
-              label: formatProtocolLabel(p, locale),
-            }))}
-            searchLabel={strings.common.selectSearchPlaceholder}
-            emptyLabel={strings.common.selectNoMatch}
+          <ApiKeyInput
+            id={`${prefix}-key`}
+            value={state.apiKey}
+            onChange={(v) => setState((s) => ({ ...s, apiKey: v }))}
+            showKey={state.showKey}
+            onToggleShowKey={() => setState((s) => ({ ...s, showKey: !s.showKey }))}
+            strings={strings}
           />
+        </div>
+
+        <div>
+          <label className="fl" htmlFor={`${prefix}-model`} style={{ marginTop: 0 }}>
+            <span>{strings.check.modelLabel}</span>
+          </label>
+          <input
+            id={`${prefix}-model`}
+            type="text"
+            required
+            autoComplete="off"
+            className="in mono"
+            value={state.model}
+            aria-invalid={state.modelInvalid || undefined}
+            placeholder={strings.check.modelPlaceholder}
+            spellCheck={false}
+            onBlur={(e) => {
+              const ok = e.currentTarget.validity.valid;
+              setState((s) => ({ ...s, modelInvalid: !ok }));
+            }}
+            onInvalid={() => setState((s) => ({ ...s, modelInvalid: true }))}
+            onInput={(e) => {
+              const v = e.currentTarget.value;
+              const ok = e.currentTarget.validity.valid;
+              setState((s) => ({
+                ...s,
+                model: v,
+                modelInvalid: ok ? false : s.modelInvalid,
+              }));
+            }}
+          />
+        </div>
+      </div>
+
+      {showAdv && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", paddingTop: "6px", borderTop: "1px solid var(--line-2)" }}>
+          <div>
+            <label className="fl" htmlFor={`${prefix}-proto`} style={{ marginTop: 0 }}>
+              <span>{strings.check.protocolLabel}</span>
+            </label>
+            <Select
+              id={`${prefix}-proto`}
+              value={state.protocol}
+              ariaLabel={title + " " + strings.check.protocolLabel}
+              onChange={(v) => setState((s) => ({ ...s, protocol: v as ApiProtocol }))}
+              options={SELECTABLE_PROTOCOLS.map((p) => ({
+                value: p,
+                label: formatProtocolLabel(p, locale),
+              }))}
+              searchLabel={strings.common.selectSearchPlaceholder}
+              emptyLabel={strings.common.selectNoMatch}
+            />
+          </div>
 
           {(state.protocol === "cloudflare" || state.protocol === "cloudflare-gateway") && (
-            <>
-              <label className="fl" htmlFor={`${prefix}-cf`}>
+            <div>
+              <label className="fl" htmlFor={`${prefix}-cf`} style={{ marginTop: 0 }}>
                 <span>{strings.check.accountIdLabel}</span>
               </label>
               <input
@@ -536,7 +605,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 placeholder={strings.check.accountIdPlaceholder}
                 autoComplete="off"
               />
-            </>
+            </div>
           )}
 
           <CustomHeadersEditor
@@ -545,10 +614,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
             strings={strings}
             idPrefix={`${prefix}-hdr`}
           />
-        </details>
-      </section>
-    );
-  };
+        </div>
+      )}
+    </div>
+  );
 
   const phase: "idle" | "running" | "done" = running
     ? "running"
@@ -739,221 +808,165 @@ export const CompareView: React.FC<CompareViewProps> = ({
       </div>
     ) : null;
 
-  const showAcqPair =
-    running || (!result && samplesA.length + samplesB.length > 0);
+  const isZh = locale === "zh-CN";
+  const showRunningStage = running || (!result && samplesA.length + samplesB.length > 0 && !showSetup);
+  const showReportStage = phase === "done" && Boolean(result) && !showSetup;
+  const totalBoth = totalPerSide * 2;
+  const doneBoth = samplesA.length + samplesB.length;
 
-  return (
-    <div className="shell is-compare">
-      {/* ================= Left Specimen A / B Rail ================= */}
-      <aside className="rail" aria-label={strings.compare.heroTitle}>
-        <div className="rail-scroll">
-        <form id="cmp-run-form" onSubmit={handleSubmit} noValidate>
-          {renderSpecimenSection(
-            "A",
-            strings.compare.sideALabel,
-            "cmp-a",
-            sideA,
-            setSideA
-          )}
+  const planOptions: Array<{ key: ProbePreset; title: string; sub: string }> = [
+    { key: "standard", title: isZh ? "标准" : "Standard", sub: isZh ? "60 / 端" : "60 / side" },
+    { key: "deep", title: isZh ? "深度" : "Deep", sub: isZh ? "120 / 端" : "120 / side" },
+    { key: "stealth", title: isZh ? "伪装" : "Stealth", sub: isZh ? "32 / 端" : "32 / side" },
+    { key: "recommended", title: isZh ? "混合实验" : "Mixed", sub: isZh ? "72 / 端" : "72 / side" },
+  ];
 
-          {renderSpecimenSection(
-            "B",
-            strings.compare.sideBLabel,
-            "cmp-b",
-            sideB,
-            setSideB,
-            <button
-              type="button"
-              className="fl-link"
-              disabled={running}
-              onClick={handleSwapSides}
-            >
-              {strings.compare.swapSides}
-            </button>
-          )}
+  const renderErrorBar = () =>
+    errorMsg ? (
+      <div className={`notice-bar ${aborted ? "is-info" : "is-error"}`} role="alert">
+        <span>
+          {aborted ? "" : strings.common.errorPrefix}
+          {errorMsg}
+        </span>
+        <button
+          type="button"
+          className="ibtn"
+          onClick={() => setErrorMsg(null)}
+          aria-label={strings.common.close}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    ) : null;
 
-          <section className="rs">
-            <h3 className="rs-h">
-              <span className="idx">03</span>
-              {strings.compare.samplingTitle}
-            </h3>
+  // =========================================================================
+  // Stage B: Dual-Side Live Optical Spectrometer
+  // =========================================================================
+  if (showRunningStage) {
+    const compareInFlight = running
+      ? Math.min(concurrency * 2, Math.max(0, totalBoth - doneBoth))
+      : 0;
+    return (
+      <section className="run-page appear" aria-live="polite">
+        {renderErrorBar()}
 
-            <div className="fl">
-              <span>{strings.compare.compareModeLabel}</span>
+        <div className="acq-head">
+          <div>
+            <div className={`stamp ${running ? "run" : ""}`.trim()}>
+              {running ? (isZh ? "双端采样中" : "Comparing") : isZh ? "已中止" : "Stopped"}
             </div>
-            <CompareModeSwitch
-              value={compareMode}
-              onChange={setCompareMode}
-              strings={strings}
-            />
-
-            <div className="fl">
-              <span>{strings.check.modeLabel}</span>
-            </div>
-            <PresetModeGrid
-              name="cmp-preset"
-              value={preset}
-              onChange={setPreset}
-              locale={locale}
-              strings={strings}
-              compareMode={compareMode}
-            />
-
-            <details className="adv">
-              <summary>{strings.check.moreOptions}</summary>
-              <div className="fl">
-                <span>{strings.check.transportLabel}</span>
-              </div>
-              <TransportSwitch
-                value={transport}
-                onChange={onTransportChange}
-                strings={strings}
-              />
-            </details>
-          </section>
-
-          {/* The visible submit button is the pinned footer button (form="cmp-run-form").
-              This one only keeps Enter-to-submit working inside the form's text fields,
-              which needs a default submit button inside the form itself. */}
-          <button
-            type="submit"
-            className="sr-only"
-            tabIndex={-1}
-            aria-hidden="true"
-            disabled={!sideA.baseUrl.trim() || !sideA.model.trim() || !sideB.baseUrl.trim() || !sideB.model.trim()}
-          />
-        </form>
+            <h1>
+              {renderMidifiedText(
+                isZh
+                  ? `正在对比 ${displayLabelA} 与 ${displayLabelB}`
+                  : `Comparing ${displayLabelA} vs ${displayLabelB}`
+              )}
+            </h1>
+            <p>
+              {isZh
+                ? "同步收集两端回答，实时比对颜色分布距离与相似度。"
+                : "Collecting parallel replies from both endpoints to measure distribution distance."}
+            </p>
+          </div>
+          <div className="run-count" aria-label={`${doneBoth} / ${totalBoth}`}>
+            {doneBoth}
+            <small> / {totalBoth}</small>
+          </div>
         </div>
 
-        {/* Pinned action dock: the A/B pair being compared and the run / stop control
-            never scroll out of view (at 1440×900 both used to sit below the rail's fold). */}
-        <div className="rail-foot">
-          <p
-            className="rail-sum"
-            aria-label={locale === "zh-CN" ? "当前对比的模型" : "Models being compared"}
-          >
-            <span className="side-badge">A</span>
-            <span className="mono">{sideA.model.trim() ? shortModelId(sideA.model.trim()) : "—"}</span>
-            <span className="sep" aria-hidden="true">⇄</span>
-            <span className="side-badge">B</span>
-            <span className="mono">{sideB.model.trim() ? shortModelId(sideB.model.trim()) : "—"}</span>
-          </p>
+        <LiveSpectrometer
+          variant="compare"
+          running={running}
+          locale={locale}
+          strings={strings}
+          prompts={prompts}
+          totalExpected={totalBoth}
+          expectedSlotsPerCell={expectedSlotsPerCell}
+          inFlight={compareInFlight}
+          samplesA={samplesA}
+          samplesB={samplesB}
+          labelA={displayLabelA}
+          labelB={displayLabelB}
+          facts={runningFacts}
+        />
 
-          <RunActionButton
-            running={running}
-            disabled={!sideA.baseUrl.trim() || !sideA.model.trim() || !sideB.baseUrl.trim() || !sideB.model.trim()}
-            formId="cmp-run-form"
-            startLabel={strings.compare.startBtn}
-            stopLabel={strings.compare.stopBtn}
-            badgeContent={
-              <>
-                <span className="mono">{perSideCalls * 2}</span>{" "}
-                {strings.check.callsUnit}
-              </>
-            }
-            onStop={() => abortRef.current?.abort()}
-          />
+        <div className="run-footer">
+          <span>
+            <IconShield size={14} />
+            {transport === "direct"
+              ? strings.check.transportDirectHint
+              : strings.check.transportRelayHint}
+          </span>
+          <div style={{ display: "flex", gap: "8px" }}>
+            {running ? (
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => abortRef.current?.abort()}
+              >
+                {strings.compare.stopBtn}
+              </button>
+            ) : (
+              <button type="button" className="btn glass" onClick={() => setShowSetup(true)}>
+                <IconArrowLeft size={15} />
+                {isZh ? "返回配置" : "Back to setup"}
+              </button>
+            )}
+          </div>
         </div>
-      </aside>
+      </section>
+    );
+  }
 
-      {/* ================= Right Proof Canvas ================= */}
-      <div className="canvas">
-        {errorMsg && (
-          <div className={`notice-bar ${aborted ? "is-info" : "is-error"}`} role="alert">
-            <span>
-              {aborted ? "" : strings.common.errorPrefix}
-              {errorMsg}
-            </span>
+  // =========================================================================
+  // Stage C: Compare Proof Report
+  // =========================================================================
+  if (showReportStage && result) {
+    return (
+      <div className="report-page appear">
+        <div className="rep-top">
+          <div className="rep-name">
             <button
               type="button"
-              className="ibtn"
-              onClick={() => setErrorMsg(null)}
-              aria-label={strings.common.close}
+              className="btn glass rep-back-btn"
+              onClick={() => setShowSetup(true)}
+              aria-label={isZh ? "返回配置" : "Back to setup"}
             >
-              <CloseIcon />
+              <IconArrowLeft size={17} />
+            </button>
+            <div style={{ minWidth: 0 }}>
+              <b>{isZh ? "双端对比报告" : "Comparison Report"}</b>
+              <small>
+                A: {displayLabelA} ⇄ B: {displayLabelB}
+              </small>
+            </div>
+          </div>
+
+          <div className="rep-options">
+            <button type="button" className="btn glass sm" onClick={handleExportCompareJson}>
+              <IconDownload size={14} />
+              {strings.results.exportBtn}
+            </button>
+            <button type="button" className="btn primary sm" onClick={() => setShowSetup(true)}>
+              <IconCompare size={14} />
+              {isZh ? "新建对比" : "New Compare"}
             </button>
           </div>
-        )}
+        </div>
 
-        {showAcqPair && (
-          <div className="acq-pair">
-            {(
-              [
-                ["A", strings.compare.sideAProgress, samplesA],
-                ["B", strings.compare.sideBProgress, samplesB],
-              ] as const
-            ).map(([side, label, sideSamples]) => {
-              const inflight = Math.min(
-                concurrency,
-                Math.max(0, totalPerSide - sideSamples.length)
-              );
-              return (
-                <div className="acq-row" key={side}>
-                  <span className="side-badge">{side}</span>
-                  <span className="acq-l">{label}</span>
-                  <span className="acq-strip" aria-hidden="true">
-                    {Array.from({ length: totalPerSide }).map((_, i) => {
-                      const s = sideSamples[i];
-                      if (!s) {
-                        return (
-                          <i
-                            key={i}
-                            className={
-                              i < sideSamples.length + inflight ? "acq-c fly" : "acq-c wait"
-                            }
-                          />
-                        );
-                      }
-                      const hx =
-                        s.parsed?.status === "valid" && s.parsed.rgb
-                          ? s.parsed.canonical_hex ?? rgb255ToHex(s.parsed.rgb)
-                          : null;
-                      return hx ? (
-                        <i
-                          key={i}
-                          className="acq-c on"
-                          style={{ backgroundColor: safeCssHex(hx) }}
-                          data-hex={hx}
-                          data-tip={`${side} #${i + 1} ${s.task_id}`}
-                        />
-                      ) : (
-                        <i key={i} className="acq-c bad" />
-                      );
-                    })}
-                  </span>
-                  <span className="acq-n">
-                    {sideSamples.length}/{totalPerSide}
-                  </span>
-                </div>
-              );
-            })}
-            <AcqLegend strings={strings} />
-          </div>
-        )}
+        {renderErrorBar()}
 
         <ProofSheet
           mode="compare"
-          phase={phase}
+          phase="done"
           locale={locale}
           strings={strings}
           libraryCount={libraryModels.length}
           samples={combinedSamples}
-          totalExpected={totalPerSide * 2}
-          runningHeadline={
-            locale === "zh-CN"
-              ? `正在对比 ${displayLabelA} 与 ${displayLabelB}`
-              : `Comparing ${displayLabelA} and ${displayLabelB}`
-          }
-          runningSummary={
-            locale === "zh-CN"
-              ? "正在接收两端回答，完成后计算能量距离与相似度。"
-              : "Receiving responses from both endpoints to compute similarity."
-          }
-          runningFacts={runningFacts}
-          onAbort={() => abortRef.current?.abort()}
-          compareReport={result?.report}
+          totalExpected={totalBoth}
+          compareReport={result.report}
           doneFacts={doneFacts}
-          onExportJson={result ? handleExportCompareJson : undefined}
+          onExportJson={handleExportCompareJson}
           extraNotice={crossSigNotice}
           extraActions={
             canCrossSig ? (
@@ -964,9 +977,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 title={strings.compare.crossSigPrompt}
                 onClick={() => void handleRunCrossSig()}
               >
-                {crossSigRunning
-                  ? strings.compare.crossSigChecking
-                  : strings.compare.crossSigBtn}
+                {crossSigRunning ? strings.compare.crossSigChecking : strings.compare.crossSigBtn}
               </button>
             ) : undefined
           }
@@ -980,12 +991,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
             subtitle={strings.compare.dnaSubtitle}
             refLabel={displayLabelA}
             queryLabel={displayLabelB}
-            referencePointsByCell={result?.pointsAByCell ?? {}}
-            queryPointsByCell={result?.pointsBByCell ?? {}}
-            liveSamples={phase === "running" ? samplesA : result?.samplesA ?? samplesA}
-            liveSamplesB={phase === "running" ? samplesB : result?.samplesB ?? samplesB}
+            referencePointsByCell={result.pointsAByCell}
+            queryPointsByCell={result.pointsBByCell}
+            liveSamples={result.samplesA}
+            liveSamplesB={result.samplesB}
             expectedSlotsPerCell={expectedSlotsPerCell}
-            cellDistancesByCell={result?.cellDistancesByCell}
+            cellDistancesByCell={result.cellDistancesByCell}
             selectedCell={selectedCell}
             onSelectCell={handleSelectDnaCell}
             prompts={prompts}
@@ -994,42 +1005,202 @@ export const CompareView: React.FC<CompareViewProps> = ({
           />
         )}
 
-        {result && !running && (
-          <div className="reveal">
-            <DistanceReadoutTable
-              metrics={result.report.metrics}
-              tauMid={result.report.thresholdTauMid}
-              driftMax={result.report.thresholdDriftMax}
-              primaryMetric={result.report.thresholdMetric}
-              permutationPValue={result.report.permutationPValue}
-              permLabel={strings.compare.permLabel}
-              locale={locale}
-              strings={strings}
-            />
+        <div className="reveal">
+          <DistanceReadoutTable
+            metrics={result.report.metrics}
+            tauMid={result.report.thresholdTauMid}
+            driftMax={result.report.thresholdDriftMax}
+            primaryMetric={result.report.thresholdMetric}
+            permutationPValue={result.report.permutationPValue}
+            permLabel={strings.compare.permLabel}
+            locale={locale}
+            strings={strings}
+          />
 
-            <DeepInspectionPanel
-              sectionRef={deepSecRef}
-              idPrefix="cmp"
-              activeTab={deepTab}
-              onTabChange={setDeepTab}
-              title={strings.compare.deepTitle}
-              subtitle={strings.compare.cubeSubtitle}
-              referencePointsByCell={result.pointsAByCell}
-              queryPointsByCell={result.pointsBByCell}
-              refLabel={`A ${shortModelId(displayLabelA)}`}
-              queryLabel={`B ${shortModelId(displayLabelB)}`}
-              selectedCell={selectedCell}
-              onSelectCell={setSelectedCell}
-              taggedSamples={taggedCompareSamples}
-              prompts={prompts}
+          <DeepInspectionPanel
+            sectionRef={deepSecRef}
+            idPrefix="cmp"
+            activeTab={deepTab}
+            onTabChange={setDeepTab}
+            title={strings.compare.deepTitle}
+            subtitle={strings.compare.cubeSubtitle}
+            referencePointsByCell={result.pointsAByCell}
+            queryPointsByCell={result.pointsBByCell}
+            refLabel={`A ${shortModelId(displayLabelA)}`}
+            queryLabel={`B ${shortModelId(displayLabelB)}`}
+            selectedCell={selectedCell}
+            onSelectCell={setSelectedCell}
+            taggedSamples={taggedCompareSamples}
+            prompts={prompts}
+            locale={locale}
+            theme={theme}
+            strings={strings}
+            onExportJson={handleExportCompareJson}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // Stage A: Daylight Compare Split-Hero Setup (Unified Shell)
+  // =========================================================================
+  return (
+    <DaylightSetupShell
+      locale={locale}
+      libraryCount={libraryModels.length}
+      demos={demos}
+      onReplayDemo={onReplayDemo}
+      strings={strings}
+    >
+      <form id="cmp-run-form" className="form-surface" onSubmit={handleSubmit} noValidate>
+          {onDetectModeChange ? (
+            <DetectModeSwitcher
+              mode={detectMode}
+              onChange={onDetectModeChange}
               locale={locale}
-              theme={theme}
+            />
+          ) : (
+            <div className="form-head">
+              <h2>{isZh ? "双端对比" : "Compare"}</h2>
+            </div>
+          )}
+
+          {result && !running && (
+            <div className="last-report-bar">
+              <span>{isZh ? "已有本次对比报告" : "Previous compare report ready"}</span>
+              <button
+                type="button"
+                className="fl-link"
+                onClick={() => setShowSetup(false)}
+              >
+                {isZh ? "查看报告" : "View report"}
+                <IconArrowRight size={13} />
+              </button>
+            </div>
+          )}
+
+          {errorMsg && !running && renderErrorBar()}
+
+          <div className="cmp-sides-stack">
+            {renderSideBox("A", strings.compare.sideALabel, "cmp-a", sideA, setSideA)}
+            {renderSideBox("B", strings.compare.sideBLabel, "cmp-b", sideB, setSideB)}
+          </div>
+
+          <div className="line-field">
+            <div className="label-row">
+              <span className="field-title">{strings.compare.compareModeLabel}</span>
+              <label className="switch-label" htmlFor="cmp-direct-switch">
+                <span>{strings.check.transportDirect}</span>
+                <input
+                  id="cmp-direct-switch"
+                  type="checkbox"
+                  className="switch"
+                  checked={transport === "direct"}
+                  onChange={(e) => onTransportChange(e.target.checked ? "direct" : "relay")}
+                />
+              </label>
+            </div>
+            <CompareModeSwitch
+              value={compareMode}
+              onChange={setCompareMode}
               strings={strings}
-              onExportJson={handleExportCompareJson}
             />
           </div>
-        )}
-      </div>
-    </div>
+
+          <div className="line-field">
+            <div className="label-row">
+              <span className="field-title">{strings.compare.samplingTitle}</span>
+              <span>
+                {compareMode === "cross_provider"
+                  ? isZh
+                    ? "跨供应商推荐深度档"
+                    : "Deep recommended cross-provider"
+                  : isZh
+                    ? "同网关推荐标准档"
+                    : "Standard recommended"}
+              </span>
+            </div>
+            <div className="plans" role="radiogroup" aria-label={strings.check.modeLabel}>
+              {planOptions.map((opt) => (
+                <label
+                  key={opt.key}
+                  className={`plan-tile surface-raised${
+                    preset === opt.key ? " is-selected" : ""
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="cmp-preset"
+                    value={opt.key}
+                    checked={preset === opt.key}
+                    onChange={() => setPreset(opt.key)}
+                  />
+                  <span className="plan-dot" aria-hidden="true" />
+                  <span>
+                    <b>{opt.title}</b>
+                    <small>{opt.sub}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {preset === "recommended" && (
+              <p className="field-warn" role="note">
+                {isZh
+                  ? "混合档尚未独立校准（每端隐式 32 + 显式 40）。同网关建议标准档，跨供应商建议深度档。"
+                  : "Mixed probes lack separate calibration (32 stealth + 40 explicit per side). Use Standard on the same gateway or Deep across providers."}
+              </p>
+            )}
+          </div>
+
+          <div className="cost-line">
+            <div className="cost-meta">
+              <span>
+                <b className="mono">{perSideCalls * 2}</b> {strings.check.callsUnit}
+              </span>
+              <span>
+                A: <b className="mono">{sideA.model.trim() ? shortModelId(sideA.model.trim()) : "—"}</b>
+              </span>
+              <span>
+                B: <b className="mono">{sideB.model.trim() ? shortModelId(sideB.model.trim()) : "—"}</b>
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn ghost sm adv-toggle-btn"
+              aria-expanded={showAdv}
+              onClick={() => setShowAdv((v) => !v)}
+            >
+              <IconSliders size={13} />
+              <span>{isZh ? "高级" : "Advanced"}</span>
+              <IconChevronDown size={13} className="adv-chev" />
+            </button>
+          </div>
+
+          <button
+            type="submit"
+            className="btn primary btn-run"
+            disabled={
+              !sideA.baseUrl.trim() ||
+              !sideA.model.trim() ||
+              !sideB.baseUrl.trim() ||
+              !sideB.model.trim()
+            }
+          >
+            <IconPlay size={15} filled />
+            <span>{strings.compare.startBtn}</span>
+            <IconArrowRight size={15} />
+          </button>
+
+          <div className="safe-line">
+            <IconShield size={13} />
+            <span>
+              {isZh
+                ? "两端同步发起探测，密钥仅在本次对比使用"
+                : "Both endpoints probed in parallel; keys never persisted"}
+            </span>
+          </div>
+      </form>
+    </DaylightSetupShell>
   );
 };

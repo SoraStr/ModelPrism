@@ -8,8 +8,8 @@
 
 dialog.app-dialog {
   padding: 0;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-xl);
+  border: 1px solid var(--shine);
+  border-radius: var(--r-card);
   background: var(--panel);
   color: var(--ink);
   box-shadow: var(--shadow-float);
@@ -282,25 +282,25 @@ dialog::backdrop {
 }
 
 /* literal hex on purpose: a thumbnail depicts a theme that is not the current one */
-.theme-opt.is-light .thumb { background: #f5f5f8; }
-.theme-opt.is-light .t-bar { background: #19191c; }
-.theme-opt.is-light .t-dot { background: #3757df; }
-.theme-opt.is-light .t-line { background: #86868b; }
+.theme-opt.is-light .thumb { background: #edf3fc; }
+.theme-opt.is-light .t-bar { background: #0f1623; }
+.theme-opt.is-light .t-dot { background: #305eca; }
+.theme-opt.is-light .t-line { background: #818fa7; }
 
-.theme-opt.is-dark .thumb { background: #0a0a0b; }
-.theme-opt.is-dark .t-bar { background: #f3f3f5; }
-.theme-opt.is-dark .t-dot { background: #4366e8; }
-.theme-opt.is-dark .t-line { background: #6e6e73; }
+.theme-opt.is-dark .thumb { background: #121b2e; }
+.theme-opt.is-dark .t-bar { background: #eef1f7; }
+.theme-opt.is-dark .t-dot { background: #416be1; }
+.theme-opt.is-dark .t-line { background: #6f7c93; }
 
 .theme-opt.is-system .thumb {
-  background: linear-gradient(105deg, #f5f5f8 0 50%, #0a0a0b 50% 100%);
+  background: linear-gradient(105deg, #edf3fc 0 50%, #121b2e 50% 100%);
 }
 .theme-opt.is-system .t-bar {
-  background: linear-gradient(105deg, #19191c 0 50%, #f3f3f5 50% 100%);
+  background: linear-gradient(105deg, #0f1623 0 50%, #eef1f7 50% 100%);
 }
-.theme-opt.is-system .t-dot { background: #3757df; }
+.theme-opt.is-system .t-dot { background: #305eca; }
 .theme-opt.is-system .t-line {
-  background: linear-gradient(105deg, #86868b 0 50%, #6e6e73 50% 100%);
+  background: linear-gradient(105deg, #818fa7 0 50%, #6f7c93 50% 100%);
 }
 
 /* ==========================================================================
@@ -605,30 +605,76 @@ dialog.app-dialog.is-whatsnew {
 
 .insp-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding-bottom: 14px;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 18px;
+  margin-bottom: 6px;
   border-bottom: 1px solid var(--line-2);
 }
 
-.insp-id {
+.insp-specimen {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.insp-specimen-head {
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.insp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  font: 450 12.5px/1.4 var(--f-mono);
+  color: var(--ink-2);
   min-width: 0;
 }
 
-.insp-sw {
-  display: grid;
+.insp-vendor {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  justify-items: start;
+  font-weight: 600;
+  color: var(--ink);
 }
 
-.insp-sw .sig {
-  gap: 2px;
+.insp-family {
+  color: var(--ink-2);
+}
+
+.insp-count {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.insp-sep {
+  width: 1px;
+  height: 11px;
+  background: var(--line-soft);
+  flex: none;
+}
+
+.insp-cap {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.insp-ribbon-frame {
+  width: 100%;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--data);
+  border: 1px solid var(--line-2);
+  box-shadow: inset 0 1px 2px rgba(20, 36, 71, 0.04);
 }
 
 /* 22 × 22 data chips with a neutral edge, never a tinted strip (F2.2) */
@@ -641,33 +687,12 @@ dialog.app-dialog.is-whatsnew {
   box-shadow: var(--swatch-ring);
 }
 
-.insp-cap {
-  font-size: var(--fs-micro);
-  color: var(--ink-3);
-}
-
-.insp-meta-stack {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.insp-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin: 0;
-  font: 400 12px/1.5 var(--f-mono);
-  color: var(--ink-2);
-}
-
 .insp-agent {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 0;
+  margin: 2px 0 0;
 }
 
 .insp-date {
@@ -676,35 +701,63 @@ dialog.app-dialog.is-whatsnew {
   font-variant-numeric: tabular-nums;
 }
 
-.insp-meta .badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--f-sans);
-}
-
-.insp-meta .imp {
-  color: var(--ink-2);
-}
-
-.insp-actions {
+.insp-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 12px 16px;
 }
 
-.insp-actions .seg {
+.insp-toolbar .seg {
   width: auto;
 }
 
-.insp-actions .seg button {
+.insp-toolbar .seg button {
   flex: none;
-  padding: 0 12px;
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.insp-cta-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.insp-verify-btn {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 11px;
+  font-size: 13.5px;
 }
 
 .insp-note {
   margin: 0;
+}
+
+.insp-subid {
+  margin: -2px 0 0;
+  font: 400 12px/1.4 var(--f-mono);
+  color: var(--ink-3);
+}
+
+.insp-subid code {
+  font: inherit;
+  color: inherit;
+}
+
+.insp-desc {
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  font: 400 13px/1.6 var(--f-sans);
+  color: var(--ink-2);
+  white-space: pre-wrap;
 }
 
 /* ==========================================================================
@@ -846,8 +899,12 @@ dialog.app-dialog.is-whatsnew {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .insp-head {
-    align-items: flex-start;
+  .insp-toolbar {
+    align-items: stretch;
+  }
+
+  .insp-cta-group {
+    margin-left: 0;
   }
 
   /* label on its own line, control full width below it */

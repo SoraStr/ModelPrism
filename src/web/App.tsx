@@ -21,11 +21,9 @@ import {
   SettingsDialog,
   WhatsNewDialog,
 } from "./components/Dialogs.js";
-import { EasyWizardView } from "./components/EasyWizardView.js";
 import { Header } from "./components/Header.js";
 import { LibraryView } from "./components/LibraryView.js";
 import { CloseIcon } from "./components/shared/FormControls.js";
-import type { EasyInjectedAudit, EasyInjectedCompare } from "./easy/types.js";
 import { getWebStrings } from "./i18n/webI18n.js";
 import {
   APP_VERSION,
@@ -39,10 +37,10 @@ import type {
   ColorbarPreference,
   DemoScenarioSummary,
   DensityPreference,
+  DetectMode,
   LabelsPreference,
   LibraryModelSummary,
   ThemePreference,
-  UiMode,
 } from "./types.js";
 import { hexToRgb100 } from "./utils/color.js";
 
@@ -94,13 +92,16 @@ interface HoverLoupeState {
 }
 
 export const App: React.FC = () => {
-  const [uiMode, setUiMode] = useState<UiMode>(() =>
-    readDatasetPref("hueprint-ui-mode", ["easy", "expert"] as const, "easy")
-  );
   const [activeTab, setActiveTab] = useState<AppTab>("check");
-  const [injectedAudit, setInjectedAudit] = useState<EasyInjectedAudit | null>(null);
-  const [injectedCompare, setInjectedCompare] = useState<EasyInjectedCompare | null>(null);
+  const [detectMode, setDetectMode] = useState<DetectMode>("single");
+  const [demoTrigger, setDemoTrigger] = useState<{ id: string; token: number } | null>(null);
+  const [homeResetToken, setHomeResetToken] = useState(0);
+  const [modeSetupTokens, setModeSetupTokens] = useState<Record<DetectMode, number>>({
+    single: 0,
+    compare: 0,
+  });
   const injectCounterRef = React.useRef(0);
+
   const [locale, setLocale] = useState<Locale>(readInitialLocale);
   const [theme, setTheme] = useState<ThemePreference>(readInitialTheme);
   const [concurrency, setConcurrency] = useState<number>(readInitialConcurrency);
@@ -148,8 +149,6 @@ export const App: React.FC = () => {
     } catch {}
   }, []);
 
-  // Two-state header toggle per modern-web-guidance `dark-mode-toggle`:
-  // flips currently rendered scheme; clears stored override when matching OS default.
   const handleQuickToggleTheme = useCallback(() => {
     const sysDark = Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
     const renderedDark = theme === "system" ? sysDark : theme === "dark";
@@ -161,7 +160,6 @@ export const App: React.FC = () => {
     }
   }, [theme, applyTheme]);
 
-  // Cross-tab theme sync per modern-web-guidance `dark-mode-toggle`
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== "color-scheme") return;
@@ -197,12 +195,30 @@ export const App: React.FC = () => {
 
   // Global Darkroom Swatch Loupe on any `[data-hex]` swatch element
   useEffect(() => {
+    let activeEl: HTMLElement | null = null;
+    let observer: MutationObserver | null = null;
+
+    const clearLoupe = () => {
+      if (!activeEl) return;
+      activeEl = null;
+      observer?.disconnect();
+      observer = null;
+      setLoupe(null);
+    };
+
     const onOver = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       const el = target?.closest?.("[data-hex]") as HTMLElement | null;
-      if (!el) return;
+      if (!el) {
+        clearLoupe();
+        return;
+      }
       const hex = el.dataset.hex;
-      if (!hex) return;
+      if (!hex) {
+        clearLoupe();
+        return;
+      }
+      activeEl = el;
       const rgb100 = hexToRgb100(hex).map((v) => v.toFixed(1)).join(", ");
       const rect = el.getBoundingClientRect();
       setLoupe({
@@ -212,18 +228,45 @@ export const App: React.FC = () => {
         x: Math.min(window.innerWidth - 260, Math.max(12, rect.left + rect.width / 2 + 12)),
         y: Math.min(window.innerHeight - 64, rect.bottom + 8),
       });
+
+      if (!observer && typeof MutationObserver !== "undefined") {
+        observer = new MutationObserver(() => {
+          if (!activeEl || !activeEl.isConnected || activeEl.getBoundingClientRect().width === 0) {
+            clearLoupe();
+          }
+        });
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["hidden", "style", "class"],
+        });
+      }
     };
+
     const onOut = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest?.("[data-hex]")) {
-        setLoupe(null);
+        clearLoupe();
       }
     };
+
+    const onScroll = () => clearLoupe();
+    const onPointerDown = () => clearLoupe();
+    const onBlur = () => clearLoupe();
+
     document.addEventListener("pointerover", onOver);
     document.addEventListener("pointerout", onOut);
+    window.addEventListener("scroll", onScroll, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("blur", onBlur);
     return () => {
+      observer?.disconnect();
       document.removeEventListener("pointerover", onOver);
       document.removeEventListener("pointerout", onOut);
+      window.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 
@@ -349,52 +392,32 @@ export const App: React.FC = () => {
     }
   }, [refreshLibrary]);
 
+  const handleSelectDetectMode = useCallback((next: DetectMode) => {
+    setActiveTab("check");
+    setDetectMode(next);
+    // Ensure switching from the Setup card's 3-way switcher shows the target mode's Setup card (unless it's actively running)
+    setModeSetupTokens((prev) => ({ ...prev, [next]: prev[next] + 1 }));
+  }, []);
+
   const handleVerifyModelFromLibrary = useCallback((id: string) => {
     setPrefillModel(id);
-    setUiMode("expert");
-    try {
-      localStorage.setItem("hueprint-ui-mode", "expert");
-    } catch {}
     setActiveTab("check");
+    setDetectMode("single");
+    setHomeResetToken((t) => t + 1);
   }, []);
 
-  const handleUiModeChange = useCallback((next: UiMode) => {
-    setUiMode(next);
-    try {
-      localStorage.setItem("hueprint-ui-mode", next);
-    } catch {}
+  const handleTriggerDemo = useCallback((scenarioId: string) => {
+    injectCounterRef.current += 1;
+    setActiveTab("check");
+    setDetectMode("single");
+    setDemoTrigger({ id: scenarioId, token: injectCounterRef.current });
   }, []);
-
-  const handleOpenAuditInExpert = useCallback(
-    (req: Omit<EasyInjectedAudit, "token">) => {
-      injectCounterRef.current += 1;
-      setInjectedAudit({ ...req, token: injectCounterRef.current });
-      handleUiModeChange("expert");
-      setActiveTab("check");
-    },
-    [handleUiModeChange]
-  );
-
-  const handleOpenCompareInExpert = useCallback(
-    (req: Omit<EasyInjectedCompare, "token">) => {
-      injectCounterRef.current += 1;
-      setInjectedCompare({ ...req, token: injectCounterRef.current });
-      handleUiModeChange("expert");
-      setActiveTab("compare");
-    },
-    [handleUiModeChange]
-  );
 
   return (
     <>
       <svg width="0" height="0" className="sr-only" aria-hidden="true">
         <symbol id="mp-mark" viewBox="0 0 32 32">
           <defs>
-            {/* The glass facet is fixed hex, like the favicon: url(#mpGlass) inside a
-                <use> shadow tree resolves to this original gradient, so a token
-                override on .mp-logo could never reach it, and the light-theme
-                --logo-facet-1/2 (graphite on a graphite tile) does not match the
-                approved mark. Raw hex is allowed in the logo SVG (spec A1). */}
             <linearGradient id="mpGlass" x1="0" y1="0" x2=".62" y2="1">
               <stop offset="0" stopColor="#FFFFFF" />
               <stop offset="1" stopColor="#C9CCD5" />
@@ -435,10 +458,11 @@ export const App: React.FC = () => {
       </div>
 
       <Header
-        uiMode={uiMode}
-        onUiModeChange={handleUiModeChange}
         activeTab={activeTab}
         onTabChange={setActiveTab}
+        onBrandHome={() => setHomeResetToken((t) => t + 1)}
+        demos={demos}
+        onReplayDemo={handleTriggerDemo}
         locale={locale}
         onToggleLocale={() =>
           handleLocaleChange(locale === "zh-CN" ? "en-US" : "zh-CN")
@@ -469,26 +493,8 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Easy Mode guided 4-step wizard (mounted via hidden to preserve results on mode switch) */}
-        <div hidden={uiMode !== "easy"}>
-          <EasyWizardView
-            libraryModels={libraryModels}
-            demos={demos}
-            locale={locale}
-            concurrency={concurrency}
-            transport={transport}
-            onTransportChange={handleTransportChange}
-            onActiveSwatchesChange={setStampColors}
-            strings={strings}
-            onAnnounce={setAnnouncement}
-            onInspectModel={handleInspectModel}
-            onOpenAuditInExpert={handleOpenAuditInExpert}
-            onOpenCompareInExpert={handleOpenCompareInExpert}
-          />
-        </div>
-
-        {/* Keep all 3 expert views mounted via `hidden` so switching tabs preserves form inputs & paid results */}
-        <div hidden={uiMode !== "expert" || activeTab !== "check"}>
+        {/* Keep all detection modes & library mounted via `hidden` so switching preserves inputs & paid results */}
+        <div hidden={activeTab !== "check" || detectMode !== "single"}>
           <CheckView
             libraryModels={libraryModels}
             demos={demos}
@@ -501,33 +507,43 @@ export const App: React.FC = () => {
             prefillModel={prefillModel}
             onPrefillConsumed={() => setPrefillModel(null)}
             onInspectModel={handleInspectModel}
+            onOpenLibrary={() => setActiveTab("library")}
+            onOpenSettings={() => setSettingsOpen(true)}
             onActiveSwatchesChange={setStampColors}
             strings={strings}
             onAnnounce={setAnnouncement}
             onBaselineSaved={() => {
               void refreshLibrary();
             }}
-            injectedAudit={injectedAudit}
+            demoTrigger={demoTrigger}
+            detectMode={detectMode}
+            onDetectModeChange={handleSelectDetectMode}
+            homeResetToken={homeResetToken + modeSetupTokens.single}
           />
         </div>
 
-        <div hidden={uiMode !== "expert" || activeTab !== "compare"}>
+        <div hidden={activeTab !== "check" || detectMode !== "compare"}>
           <CompareView
             libraryModels={libraryModels}
+            demos={demos}
+            onReplayDemo={handleTriggerDemo}
             prompts={prompts}
             locale={locale}
             theme={theme}
             concurrency={concurrency}
             transport={transport}
             onTransportChange={handleTransportChange}
+            onOpenSettings={() => setSettingsOpen(true)}
             onActiveSwatchesChange={setStampColors}
             strings={strings}
             onAnnounce={setAnnouncement}
-            injectedCompare={injectedCompare}
+            detectMode={detectMode}
+            onDetectModeChange={handleSelectDetectMode}
+            homeResetToken={homeResetToken + modeSetupTokens.compare}
           />
         </div>
 
-        <div hidden={uiMode !== "expert" || activeTab !== "library"}>
+        <div hidden={activeTab !== "library"}>
           <LibraryView
             models={libraryModels}
             locale={locale}

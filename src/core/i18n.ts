@@ -875,25 +875,34 @@ export function getQuantTwinNotice(
 /**
  * Default legacy score cutoff when evaluating Top-N neighbors without ABG-Core context.
  */
-export const LOW_NEIGHBOR_SCORE_CUTOFF = 82;
+export const LOW_NEIGHBOR_SCORE_CUTOFF = 90;
 
+/** Mode-aware ABG-Core attribution cutoffs calibrated on the unified 0-100 composite color scale (tau -> 75). */
 export const ABG_CORE_MODE_CUTOFFS: Record<AttributionMode, number> = {
-  quick: 74,
-  stealth: 78,
-  standard: 82,
-  deep: 84,
+  quick: 87,
+  stealth: 88,
+  standard: 90,
+  deep: 91,
 };
 export const ABG_CORE_SMALL_N_MAX_REF_REPS = 3;
 export const ABG_CORE_SMALL_N_MAX_QUERY_REPS = 2;
-export const ABG_CORE_SMALL_N_MIN_SCORE = 72;
+export const ABG_CORE_SMALL_N_MIN_SCORE = 84;
 export const ABG_CORE_SMALL_N_MIN_SCORE_U = 80;
 export const ABG_CORE_SMALL_N_MIN_SCORE_U_WITH_GAP = 76;
 export const ABG_CORE_SMALL_N_MIN_GAP_U = 6;
-export const ABG_CORE_SMALL_N_MIN_GAP12 = 4;
-export const ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE = 58;
+export const ABG_CORE_SMALL_N_MIN_GAP12 = 3;
+export const ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE = 74;
 export const ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U = 86;
-export const ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 = 9;
+export const ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 = 5;
 export const ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U = 12;
+export const ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE = 84;
+export const ABG_CORE_GEOMETRY_RESCUE_MIN_GAP12 = 10;
+export const ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_U = 82;
+export const ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_U = 12;
+export const ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_E = 83;
+export const ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_E = 12;
+export const ABG_CORE_GEOMETRY_RESCUE_MIN_ALIGNED_RATE = 0.7;
+export const ABG_CORE_GEOMETRY_RESCUE_MAX_EXCESS_DISPERSION = 0.05;
 export const ABG_CORE_MAX_EXCESS_DISPERSION = 0.08;
 
 export const LOW_NEIGHBOR_COPY_ZH = "未能可靠归因，原因待核实";

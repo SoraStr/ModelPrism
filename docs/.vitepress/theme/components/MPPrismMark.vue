@@ -19,7 +19,7 @@ const maskId = `mp-tri-${uid}`;
 <template>
   <span
     class="mp-logo"
-    :style="{ width: `${size}px`, height: `${size}px`, borderRadius: size >= 28 ? '8px' : '6px' }"
+    :style="{ width: `${size}px`, height: `${size}px`, borderRadius: size >= 28 ? '9px' : '6px' }"
     aria-hidden="true"
   >
     <svg viewBox="0 0 32 32" :width="size" :height="size">
@@ -50,7 +50,7 @@ const maskId = `mp-tri-${uid}`;
       <g :mask="`url(#${maskId})`">
         <path d="M16 0 0 30h20.5z" :fill="`url(#${glassId})`" />
         <path d="M16 0 20.5 30H32V0z" :fill="`url(#${specId})`" />
-        <path d="M16 2.6 20.3 28" style="stroke: var(--logo-seam)" stroke-width=".8" />
+        <path d="M16 2.6 20.3 28" style="stroke: var(--mp-logo-seam)" stroke-width=".8" />
       </g>
     </svg>
   </span>
@@ -62,6 +62,7 @@ const maskId = `mp-tri-${uid}`;
   place-items: center;
   flex: none;
   background: var(--mp-logo-tile);
+  box-shadow: 0 3px 8px rgba(32, 54, 112, 0.16), 0 0 0 1px var(--mp-shine);
   forced-color-adjust: none;
 }
 

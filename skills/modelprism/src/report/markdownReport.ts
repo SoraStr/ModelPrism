@@ -194,7 +194,12 @@ export function renderForensicsMarkdownReport(options: {
                 ? `，${c.alignedCells}/${c.sharedCells} 格贴合`
                 : `, ${c.alignedCells}/${c.sharedCells} cells`
               : "";
-          return `\`${formatModelDisplayLabel(c.modelId, c.agentEnrollment)}\` (${c.matchScore}/100${alignTxt})`;
+          const label = c.displayNameZh
+            ? isZh
+              ? `${c.displayNameZh} (${c.modelId})`
+              : `${c.displayName} (${c.modelId})`
+            : formatModelDisplayLabel(c.modelId, c.agentEnrollment);
+          return `\`${label}\` (${c.matchScore}/100${alignTxt})`;
         })
         .join(isZh ? "；" : "; ");
       lines.push(`- **${isZh ? "最接近模型 Top-5" : "Top-5 closest models"}**：${topRanked}`);
@@ -214,6 +219,29 @@ export function renderForensicsMarkdownReport(options: {
       lines.push(
         `- **${isZh ? "最近邻子代理封装基准提示" : "Nearest Agent-Baseline Notice"}**：${agentNotice.message}`
       );
+    }
+    const describedWeight =
+      ep.verdict.verdict === "match" && ep.verdict.claimedModelResolved?.description
+        ? ep.verdict.claimedModelResolved
+        : ep.verdict.topCandidate?.description
+          ? ep.verdict.topCandidate
+          : null;
+    if (describedWeight?.description) {
+      const descText =
+        describedWeight.description[locale]?.trim() ||
+        describedWeight.description["zh-CN"]?.trim() ||
+        describedWeight.description["en-US"]?.trim() ||
+        "";
+      if (descText) {
+        const wName = describedWeight.displayNameZh
+          ? isZh
+            ? describedWeight.displayNameZh
+            : describedWeight.displayName
+          : describedWeight.displayName || describedWeight.modelId;
+        lines.push(
+          `- **${isZh ? `关于该权重的说明（${wName}）` : `About this weight (${wName})`}**：${descText.replace(/\n+/g, " ")}`
+        );
+      }
     }
     const sig = options.sigChecks?.[ep.label];
     if (sig) {

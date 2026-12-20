@@ -1,7 +1,7 @@
 /* ==========================================================================
-   ModelPrism 棱镜 — "Spectral Glass" VitePress theme overrides
-   Applies Spectral Glass elevation, pill buttons, opaque chrome, home canvas
-   and sidebar/doc/code treatments across DefaultTheme.
+   ModelPrism 棱镜 v2 — "Daylight × KuraKit" VitePress Theme Overrides
+   Mirrors the main WebUI's luminous sky backdrop, KuraKit rim-glass cards,
+   tactile rounded controls, and crisp reading typography across Light & Dark.
    ========================================================================== */
 
 html {
@@ -12,7 +12,10 @@ html {
 body {
   font-family: var(--mp-f-sans);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   text-wrap: pretty;
+  color: var(--mp-ink);
+  transition: background-color var(--mp-dur-2) var(--mp-ease), color var(--mp-dur-2) var(--mp-ease);
 }
 
 ::selection {
@@ -25,10 +28,40 @@ body {
   outline-offset: 2px;
 }
 
-/* Home page uses the deeper L0 canvas (--mp-bg #eceef2 / #0a0a0c) and fills
-   viewport height so the hero sits cleanly balanced above the footer. */
+/* ==========================================================================
+   Home Canvas — Luminous Daylight Sky + Subtle Diagonal Light Shafts
+   ========================================================================== */
 .Layout:has(.VPHome) {
-  background: var(--mp-bg);
+  position: relative;
+  isolation: isolate;
+  background-color: var(--mp-bg);
+  background-image: var(--mp-sky-bloom), var(--mp-sky-base);
+  background-attachment: fixed;
+}
+
+.Layout:has(.VPHome)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    125deg,
+    transparent 8%,
+    rgba(255, 255, 255, 0.28) 18%,
+    transparent 29%,
+    rgba(255, 255, 255, 0.20) 32%,
+    transparent 41%,
+    rgba(255, 255, 255, 0.14) 47%,
+    transparent 54%
+  );
+  opacity: var(--mp-sky-ray-opacity, 1);
+}
+
+.Layout:has(.VPHome) > .VPContent,
+.Layout:has(.VPHome) > footer {
+  position: relative;
+  z-index: 1;
 }
 
 .VPContent.is-home {
@@ -42,138 +75,282 @@ body {
   flex-direction: column;
   justify-content: center;
   margin-bottom: 0 !important;
+  padding-bottom: 3.25rem !important;
 }
 
 /* ==========================================================================
-   Home Hero — Spectral Glass aurora, spectral brackets & prism art
+   Home Hero — Daylight Split Layout, Crisp Tracking & 3D Prism Art
    ========================================================================== */
 .VPHome .VPHero {
   position: relative;
   isolation: isolate;
   width: 100%;
-  padding-top: calc(var(--vp-nav-height) + var(--vp-layout-top-height, 0px) + 3rem);
-  padding-bottom: 3rem;
+  margin-top: 0 !important;
+  padding: clamp(2.5rem, 6vh, 4.5rem) var(--mp-gap) clamp(2rem, 4.5vh, 3.25rem) !important;
 }
 
-.VPHome .VPHero::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -40px -80px 0 38%;
-  pointer-events: none;
-  background:
-    radial-gradient(closest-side, var(--aurora-1), transparent) 70% 0 / 60% 70% no-repeat,
-    radial-gradient(closest-side, var(--aurora-2), transparent) 100% 10% / 55% 60% no-repeat,
-    radial-gradient(closest-side, var(--aurora-3), transparent) 40% 30% / 50% 55% no-repeat;
-}
-
-@media (max-width: 60rem) {
-  .VPHome .VPHero::before {
-    inset: -20px -24px 10% 10%;
+@media (min-width: 60rem) {
+  .VPHome .VPHero {
+    padding-top: calc(var(--vp-nav-height) + var(--vp-layout-top-height, 0px) + clamp(2.4rem, 5.5vh, 4.25rem)) !important;
   }
 }
 
 .VPHome .VPHero .container {
   max-width: 1180px;
   align-items: center;
-  gap: 28px;
+  justify-content: space-between;
+  gap: clamp(24px, 4.4vw, 64px);
 }
 
 .VPHome .VPHero.has-image .main {
-  max-width: 38rem;
+  max-width: 36.5rem;
 }
 
 .VPHome .VPHero .image {
-  margin: 0;
+  margin: 0 !important;
   width: 100%;
-  max-width: 500px;
+  max-width: 470px;
 }
 
 @media (min-width: 60rem) {
   .VPHome .VPHero .image {
-    flex-grow: 1;
+    flex: 1 1 420px;
     width: auto;
-    max-width: 520px;
+    max-width: 500px;
   }
 }
 
 @media (max-width: 59.99rem) {
+  .VPHome .VPHero .container {
+    text-align: center;
+  }
+
   .VPHome .VPHero .main {
     order: 1;
     width: 100%;
+    max-width: 100%;
   }
 
   .VPHome .VPHero .image {
     order: 2;
-    margin-top: 1.5rem;
+    margin-top: 1.5rem !important;
+    max-width: 420px;
   }
 }
 
 .VPHome .VPHero .image-container {
-  width: 100%;
-  height: auto;
+  width: 100% !important;
+  height: auto !important;
   max-width: 500px;
-  transform: none;
+  transform: none !important;
 }
 
 .VPHome .VPHero .image-bg {
-  display: none;
+  display: none !important;
+}
+
+.mp-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 5px 12px;
+  border-radius: var(--mp-r-pill);
+  border: var(--mp-hairline) solid var(--mp-glass-border);
+  background: var(--mp-surface-translucent);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: inset 0 1px 0 var(--mp-glass-highlight), 0 2px 8px -3px var(--mp-glass-shadow);
+  font: 600 11.5px/1.2 var(--mp-f-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mp-accent-text);
 }
 
 .mp-hero-title {
   margin: 0;
-  font-size: clamp(2rem, 3.6vw, 2.625rem);
-  line-height: 1.18;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-size: clamp(2.1rem, 3.8vw, 3.25rem);
+  line-height: 1.15;
+  font-weight: 680;
+  letter-spacing: -0.045em;
   color: var(--mp-ink);
   text-wrap: balance;
 }
 
-.mp-spec-mark {
-  font-weight: 800;
+.mp-hero-title-sub {
+  color: var(--mp-ink);
 }
 
-:lang(zh-CN) .mp-spec-mark {
-  -webkit-text-stroke: 0.04em currentColor;
+.mp-hero-tagline {
+  margin: 18px 0 0;
+  max-width: 35em;
+  font-size: clamp(15px, 1.15vw, 17px);
+  line-height: 1.72;
+  font-weight: 450;
+  color: var(--mp-ink-2);
 }
 
-:lang(zh-CN) .mp-spec-mark--open {
-  color: var(--spec-1);
+@media (max-width: 59.99rem) {
+  .mp-hero-tagline {
+    margin-inline: auto;
+  }
 }
 
-:lang(zh-CN) .mp-spec-mark--close {
-  color: var(--spec-7);
-}
-
-/* Pill CTA buttons matching .btn.lg */
+/* ==========================================================================
+   KuraKit Hero CTA Buttons (.VPButton.medium)
+   ========================================================================== */
 .VPHome .VPHero .actions {
-  padding-top: 1.5rem;
+  padding-top: 1.75rem !important;
+  gap: 10px;
+  margin: 0 !important;
+}
+
+.VPHome .VPHero .action {
+  padding: 0 !important;
 }
 
 .VPButton.medium {
-  border-radius: var(--mp-r-pill) !important;
-  height: 44px;
-  line-height: 42px;
+  border-radius: 14px !important;
+  height: 46px;
+  line-height: 44px;
   padding: 0 22px !important;
   font-size: 14.5px !important;
   font-weight: 600 !important;
   transition:
     background-color var(--mp-dur-1) var(--mp-ease),
+    border-color var(--mp-dur-1) var(--mp-ease),
     box-shadow var(--mp-dur-1) var(--mp-ease),
-    transform var(--mp-dur-1) var(--mp-ease) !important;
+    color var(--mp-dur-1) var(--mp-ease),
+    transform var(--mp-dur-1) var(--mp-ease-press) !important;
 }
 
 .VPButton.medium.brand {
-  box-shadow: var(--mp-shadow-accent), inset 0 1px 0 rgb(255 255 255 / 0.16);
+  border: 1px solid transparent !important;
+  box-shadow: var(--mp-shadow-accent), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.VPButton.medium.brand:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--mp-shadow-accent), inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
 .VPButton.medium.alt {
-  box-shadow: var(--mp-shadow-1);
+  border: var(--mp-hairline) solid var(--mp-glass-border) !important;
+  background: var(--mp-surface-translucent) !important;
+  -webkit-backdrop-filter: var(--mp-glass-backdrop);
+  backdrop-filter: var(--mp-glass-backdrop);
+  box-shadow:
+    inset 0 var(--mp-hairline) 0 var(--mp-glass-highlight),
+    0 2px 10px -3px var(--mp-glass-shadow);
+  color: var(--mp-ink) !important;
+}
+
+.VPButton.medium.alt:hover {
+  background: var(--mp-panel) !important;
+  border-color: var(--mp-line-soft) !important;
+  color: var(--mp-accent-text) !important;
+  transform: translateY(-1px);
 }
 
 .VPButton.medium:active {
-  transform: scale(0.98);
+  transform: scale(0.98) !important;
+}
+
+/* ==========================================================================
+   Home Feature Cards — Daylight Frosted Crystal Glass Grid
+   ========================================================================== */
+.VPHome .VPFeatures {
+  padding: 0 var(--mp-gap) !important;
+  margin-top: 0.5rem;
+}
+
+.VPHome .VPFeatures .container {
+  max-width: 1180px !important;
+}
+
+.VPHome .VPFeatures .items {
+  margin: -8px !important;
+}
+
+.VPHome .VPFeatures .item {
+  padding: 8px !important;
+}
+
+.VPHome .VPFeature {
+  display: block;
+  height: 100%;
+  border-radius: var(--mp-r-xl) !important;
+  border: var(--mp-hairline) solid var(--mp-shine) !important;
+  background: var(--mp-crystal) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: var(--mp-shadow-2);
+  transition:
+    transform var(--mp-dur-2) var(--mp-ease),
+    border-color var(--mp-dur-2) var(--mp-ease),
+    box-shadow var(--mp-dur-2) var(--mp-ease),
+    background-color var(--mp-dur-2) var(--mp-ease) !important;
+}
+
+.VPHome .VPFeature.link:hover {
+  transform: translateY(-3px);
+  border-color: var(--mp-accent-line) !important;
+  background: var(--mp-panel) !important;
+  box-shadow: var(--mp-shadow-float);
+}
+
+.VPHome .VPFeature .box {
+  padding: 22px 24px !important;
+}
+
+.VPHome .VPFeature .icon {
+  width: 42px !important;
+  height: 42px !important;
+  margin-bottom: 16px !important;
+  border-radius: 12px !important;
+  background: var(--mp-accent-soft) !important;
+  color: var(--mp-accent-text);
+  border: var(--mp-hairline) solid color-mix(in oklab, var(--mp-accent-line) 48%, transparent);
+}
+
+.VPHome .VPFeature .icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.VPHome .VPFeature .title {
+  font-size: 16.5px !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.02em;
+  color: var(--mp-ink);
+  line-height: 1.4 !important;
+}
+
+.VPHome .VPFeature .details {
+  padding-top: 8px !important;
+  font-size: 13.8px !important;
+  line-height: 1.66 !important;
+  font-weight: 450 !important;
+  color: var(--mp-ink-2) !important;
+}
+
+.VPHome .VPFeature .link-text {
+  padding-top: 14px !important;
+}
+
+.VPHome .VPFeature .link-text-value {
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+  color: var(--mp-accent-text) !important;
+}
+
+.VPHome .VPFeature.link:hover .link-text-icon {
+  transform: translateX(3px);
+}
+
+.VPHome .VPFeature .link-text-icon {
+  transition: transform var(--mp-dur-1) var(--mp-ease);
 }
 
 .VPHomeContent {
@@ -181,11 +358,11 @@ body {
 }
 
 /* ==========================================================================
-   Sidebar & LocalNav — opaque rail separated by 1px hairline
+   Sidebar, LocalNav & Mobile NavScreen — Daylight Frosted Chrome
    ========================================================================== */
 @media (min-width: 60rem) {
   .VPSidebar {
-    border-inline-end: 1px solid var(--mp-line-2);
+    border-inline-end: var(--mp-hairline) solid var(--mp-line-2);
     background-color: var(--mp-surface-rail) !important;
   }
 
@@ -194,64 +371,203 @@ body {
   }
 }
 
-.VPLocalNav {
-  backdrop-filter: none !important;
+.VPSidebarItem.level-0 > .item > .text {
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.01em;
+  color: var(--mp-ink) !important;
 }
 
-.VPLocalNav::before {
-  backdrop-filter: none !important;
+.VPSidebarItem.level-1 > .item > .link,
+.VPSidebarItem.level-2 > .item > .link {
+  padding: 5px 10px;
+  margin: 1px -10px;
+  border-radius: 10px;
+  transition:
+    background-color var(--mp-dur-1) var(--mp-ease),
+    color var(--mp-dur-1) var(--mp-ease);
+}
+
+.VPSidebarItem.level-1 > .item > .link:hover,
+.VPSidebarItem.level-2 > .item > .link:hover {
+  background-color: color-mix(in oklab, var(--mp-sunken) 78%, transparent);
+}
+
+.VPSidebarItem.is-active > .item > .link {
+  background-color: var(--mp-accent-soft) !important;
+  color: var(--mp-accent-text) !important;
+}
+
+.VPSidebarItem.is-active > .item > .link > .text {
+  color: var(--mp-accent-text) !important;
+  font-weight: 600 !important;
+}
+
+.VPLocalNav {
+  background-color: color-mix(in oklab, var(--mp-bg) 82%, transparent) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
+  backdrop-filter: blur(16px) saturate(140%) !important;
+  border-bottom: var(--mp-hairline) solid var(--mp-line-2) !important;
+}
+
+.VPNavScreen {
+  background-color: var(--mp-panel) !important;
 }
 
 /* ==========================================================================
-   Doc Content — typography, tables, custom blocks, code blocks
+   Doc Content — Precision Typography, Code Blocks, Tables, Callouts & Pager
    ========================================================================== */
-.vp-doc h1,
-.vp-doc h2,
+.vp-doc h1 {
+  font-weight: 680;
+  letter-spacing: -0.032em;
+  color: var(--mp-ink);
+}
+
+.vp-doc h2 {
+  font-weight: 650;
+  letter-spacing: -0.022em;
+  color: var(--mp-ink);
+  border-top-color: var(--mp-line-2);
+}
+
 .vp-doc h3,
 .vp-doc h4 {
-  font-weight: 600;
+  font-weight: 620;
+  letter-spacing: -0.015em;
   color: var(--mp-ink);
+}
+
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.74;
+}
+
+.vp-doc a {
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
 }
 
 .vp-doc div[class*="language-"],
 .vp-block {
-  border: 1px solid var(--mp-line-2);
-  border-radius: var(--mp-r) !important;
+  border: var(--mp-hairline) solid var(--mp-line-2);
+  border-radius: var(--mp-r-lg) !important;
+  box-shadow: var(--mp-shadow-1);
+}
+
+.vp-doc .vp-code-group .tabs {
+  border-top-left-radius: var(--mp-r-lg) !important;
+  border-top-right-radius: var(--mp-r-lg) !important;
+  border-bottom: var(--mp-hairline) solid var(--mp-line-2);
+  background-color: var(--mp-slab);
+}
+
+.vp-doc .vp-code-group .blocks div[class*="language-"] {
+  border-top-left-radius: 0 !important;
+  border-top-right-radius: 0 !important;
+  border-top: 0;
+}
+
+.vp-doc div[class*="language-"] > button.copy {
+  border-radius: 10px !important;
+  border: var(--mp-hairline) solid var(--mp-line-soft);
 }
 
 .vp-doc :not(pre) > code {
   font-family: var(--mp-f-mono);
   font-variant-numeric: tabular-nums;
-  border: 1px solid var(--mp-line-2);
+  border-radius: 6px;
+  border: var(--mp-hairline) solid var(--mp-line-2);
+  padding: 2px 6px;
 }
 
 .vp-doc table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: var(--mp-hairline) solid var(--mp-line-2);
   border-radius: var(--mp-r);
+  overflow: hidden;
+}
+
+.vp-doc th,
+.vp-doc td {
+  border-color: var(--mp-line-2);
 }
 
 .vp-doc th {
-  background-color: var(--mp-surface-rail);
+  background-color: var(--mp-slab);
   color: var(--mp-ink-2);
+  font-weight: 600;
+}
+
+.vp-doc tr:nth-child(2n) {
+  background-color: color-mix(in oklab, var(--mp-slab) 52%, transparent);
 }
 
 .vp-doc .custom-block {
-  border-radius: var(--mp-r) !important;
-  border-width: 1px !important;
+  border-radius: var(--mp-r-lg) !important;
+  border-width: var(--mp-hairline) !important;
+  padding: 16px 20px !important;
 }
 
-/* Local Search modal — opaque chroma-0 Spectral Glass */
+.vp-doc .custom-block .custom-block-title {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+/* Right-side Outline TOC */
+.VPDocAsideOutline .outline-marker {
+  width: 2.5px;
+  border-radius: var(--mp-r-pill);
+  background-color: var(--mp-accent);
+}
+
+/* Prev / Next Doc Footer Cards */
+.VPDocFooter .pager-link {
+  border-radius: var(--mp-r-lg) !important;
+  border: var(--mp-hairline) solid var(--mp-line-2) !important;
+  background-color: var(--mp-slab);
+  transition:
+    border-color var(--mp-dur-1) var(--mp-ease),
+    background-color var(--mp-dur-1) var(--mp-ease),
+    box-shadow var(--mp-dur-1) var(--mp-ease),
+    transform var(--mp-dur-1) var(--mp-ease) !important;
+}
+
+.VPDocFooter .pager-link:hover {
+  border-color: var(--mp-accent-line) !important;
+  background-color: var(--mp-panel);
+  box-shadow: var(--mp-shadow-1);
+  transform: translateY(-1px);
+}
+
+/* ==========================================================================
+   Local Search Modal — Daylight Frosted Dialog
+   ========================================================================== */
 .VPLocalSearchBox .backdrop {
-  backdrop-filter: none !important;
   background-color: var(--mp-scrim) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  backdrop-filter: blur(8px) !important;
 }
 
 .VPLocalSearchBox .shell {
-  border: 1px solid var(--mp-line-soft);
+  border: var(--mp-hairline) solid var(--mp-line-soft) !important;
   border-radius: var(--mp-r-xl) !important;
+  background-color: var(--mp-panel) !important;
   box-shadow: var(--mp-shadow-float) !important;
 }
 
-/* Reduced motion & forced colors safety */
+.VPLocalSearchBox .search-bar {
+  border-radius: 13px !important;
+  border-color: var(--mp-line-soft) !important;
+}
+
+.VPLocalSearchBox .result {
+  border-radius: 12px !important;
+}
+
+/* ==========================================================================
+   Reduced Motion & Forced Colors Accessibility
+   ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -263,8 +579,10 @@ body {
 }
 
 @media (forced-colors: active) {
+  .VPHome .VPFeature,
   .vp-doc div[class*="language-"],
   .vp-doc .custom-block,
+  .VPDocFooter .pager-link,
   .VPLocalSearchBox .shell {
     border: 1px solid CanvasText !important;
   }

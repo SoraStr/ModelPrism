@@ -1,93 +1,55 @@
 /* ==========================================================================
-   ModelPrism 棱镜 — "Spectral Glass" design tokens  (final v2, 2026-12)
+   ModelPrism 棱镜 v2 — "Daylight × KuraKit" design tokens (2026-12)
    Powered by the HuePrint (影色舞) colour-fingerprint method.
 
-   This file replaces src/web/styles/tokens.css wholesale. It is the only
-   place colours, radii, type and motion are defined; every other stylesheet
-   consumes these names.
-
-   THE FOUR RULES THIS FILE ENFORCES
-   1. Two families of colour, never mixed.
-        BRAND  = the continuous spectrum (logo, hero art, progress fill, the
-                 eyebrow dot) + ONE interactive accent, "Refraction Blue".
-                 Brand is ALWAYS a smooth gradient or a solid accent fill.
-        SIGNAL = measured model swatches (data) + exactly three verdict tones
-                 (ok / warn / bad) + a hue-less info tone.
-                 Data is ALWAYS flat, discrete chips with a 1 px neutral edge.
-      A gradient is never data; a chip is never brand.
-   2. Every surface that can hold a swatch (--panel, --raised, --sunken,
-      --data, --chrome, --tip-bg) is chroma 0 in both themes. No gradient,
-      glow, tint, filter or blend mode ever sits behind or under a swatch.
-   3. NO TRANSLUCENCY OVER CONTENT. There is no backdrop-filter anywhere in
-      the system: the sticky header, the dialogs and the loupe are opaque, so
-      a measured colour can never be seen through a filter. The "glass"
-      character comes from layered soft shadows, hairline edges and the
-      spectrum motif, not from blur. (--overlay / --overlay-strong survive
-      as opaque aliases for compatibility.)
-   4. Non-text boundaries are contrast-checked. --line is the CONTROL border
-      and clears WCAG 1.4.11 (3:1) against --panel, --bg and --sunken in both
-      themes; --line-2 is the decorative hairline and is exempt.
-
-   THEME MECHANISM (all four paths work, no JS change required)
-   a. default                     -> light
-   b. prefers-color-scheme: dark  -> dark, unless an explicit light override
-   c. <html data-theme="dark|light">               (Settings / screenshot tool)
-   d. <meta name="color-scheme" content="dark|light">  (theme-init.js + syncThemeMeta)
-   Precedence: data-theme > meta > system > light default.
-
-   CANVAS-CRITICAL TOKENS
-   RgbCubeCanvas reads --line, --ink and --ink-3 with getComputedStyle and
-   paints them on a <canvas>. Those three are LITERAL HEX in every block of
-   this file, including forced-colors (never var(), never color-mix()).
-
-   MEASURED CONTRAST (sRGB relative luminance, WCAG 2.x, computed from the hex
-   values below; "panel" = --panel, "rail" = --surface-rail, "bg" = --bg, "sunken" = --sunken)
-   light  --line  #86868b : 3.62:1 panel | 3.38:1 rail | 3.12:1 bg | 3.18:1 sunken
-   dark   --line  #6e6e73 : 3.47:1 panel | 3.69:1 rail | 3.90:1 bg | 3.69:1 sunken
-   light  --ink   #19191c : 17.54:1 panel
-   light  --ink-2 #55555a :  7.41:1 panel
-   light  --ink-3 #69696f :  5.45:1 panel | 5.09:1 rail | 4.69:1 bg | 4.79:1 sunken
-   dark   --ink   #f3f3f5 : 15.87:1 panel
-   dark   --ink-2 #bababe :  9.09:1 panel
-   dark   --ink-3 #919197 :  5.61:1 panel | 5.97:1 rail | 6.31:1 bg
-   light  white on --accent #3757df : 5.85:1      dark: 4.88:1
+   CORE GUARANTEES
+   1. Two colour families, never mixed:
+      - BRAND = luminous Daylight sky backdrop, 5-pane glass prism hero art,
+        spectrum progress/mark, and Refraction Blue (#305eca / #416be1).
+      - SIGNAL = measured model swatches (flat discrete chips on chroma-0
+        opaque `--data` surfaces) + semantic verdict tones (ok / warn / bad).
+   2. Strict chroma-0 data neutrality:
+      `--data` is opaque #ffffff (light) and #202020 (dark). Measured color
+      swatches, Color DNA strips, live acquisition tiles, and the 3D RGB cube
+      always render directly on opaque `--data` — never through a blur or tint.
+   3. Theme mechanism (4 paths, zero FOUC, CSS-first):
+      :root base stays `color-scheme: light dark` per Modern Web Guidance
+      `dark-mode-toggle`, reflecting `<meta name="color-scheme">` and
+      `[data-theme]` cleanly.
+   4. Canvas-critical tokens:
+      `--line`, `--ink`, `--ink-3` are LITERAL HEX in every block (including
+      forced-colors) so RgbCubeCanvas `getComputedStyle` always paints cleanly.
    ========================================================================== */
 
-/* -------------------------------------------------------------------------
-   1. Theme-independent scales
-   ------------------------------------------------------------------------- */
 :root {
-  /* --- Type families ------------------------------------------------------
-     Latin + numerals: Inter Variable. CJK: system faces, PingFang SC first.
-     Mono: JetBrains Mono Variable. Both are self-hosted through
-     @fontsource-variable and imported in src/web/main.tsx. */
-  --f-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC",
-    "Source Han Sans SC", system-ui, sans-serif;
-  --f-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo,
-    Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+  color-scheme: light dark;
+
+  /* --- Typography --------------------------------------------------------- */
+  --f-sans: "Inter Variable", "Inter", "Avenir Next", -apple-system, BlinkMacSystemFont,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+    "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular",
+    Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
   --font-sans: var(--f-sans);
   --font-mono: var(--f-mono);
 
-  /* --- Type scale ---------------------------------------------------------
-     CJK reads larger than Latin at the same px, so body stays 15px and
-     headings use weight 600 (PingFang Semibold), never 700+. */
-  --fs-display: 64px;   --lh-display: 1;     --fw-display: 600;  /* score numeral   */
-  --fs-hero: 40px;      --lh-hero: 1.18;     --fw-hero: 650;     /* Easy landing H1 */
-  --fs-h1: 26px;        --lh-h1: 1.3;        --fw-h1: 600;       /* verdict headline, page titles */
-  --fs-h2: 20px;        --lh-h2: 1.35;       --fw-h2: 600;       /* section titles  */
-  --fs-h3: 16px;        --lh-h3: 1.45;       --fw-h3: 600;       /* card titles     */
-  --fs-body: 15px;      --lh-body: 1.65;     --fw-body: 400;
-  --fs-body-sm: 14px;   --lh-body-sm: 1.6;
+  /* --- Type scale --------------------------------------------------------- */
+  --fs-display: 64px;   --lh-display: 1.02;  --fw-display: 600;
+  --fs-hero: clamp(34px, 3.65vw, 56px); --lh-hero: 1.24; --fw-hero: 650;
+  --fs-h1: 26px;        --lh-h1: 1.3;        --fw-h1: 600;
+  --fs-h2: 20px;        --lh-h2: 1.34;       --fw-h2: 600;
+  --fs-h3: 16px;        --lh-h3: 1.45;       --fw-h3: 600;
+  --fs-body: 15px;      --lh-body: 1.62;     --fw-body: 400;
+  --fs-body-sm: 14px;   --lh-body-sm: 1.58;
   --fs-small: 13px;     --lh-small: 1.5;
-  --fs-micro: 12px;     --lh-micro: 1.4;     --fw-micro: 500;    /* labels, never uppercase CJK */
+  --fs-micro: 12px;     --lh-micro: 1.4;     --fw-micro: 500;
   --fs-mono: 13px;      --lh-mono: 1.45;     --fw-mono: 450;
   --fs-mono-sm: 11.5px;
-  --tracking-display: -0.045em;
-  --tracking-tight: -0.02em;
-  --tracking-micro: 0.02em;
+  --tracking-display: -0.055em;
+  --tracking-tight: -0.03em;
+  --tracking-micro: 0.015em;
 
-  /* --- Spacing (4-pt grid) ---------------------------------------------- */
+  /* --- Spacing ------------------------------------------------------------ */
   --s-1: 4px;
   --s-2: 8px;
   --s-3: 12px;
@@ -99,56 +61,56 @@
   --s-10: 40px;
   --s-12: 48px;
   --s-16: 64px;
+  --gap: clamp(20px, 4.4vw, 84px);
 
-  /* --- Radii --------------------------------------------------------------
-     Chrome is 12 / 16 / 22 + pill. DATA is deliberately square-ish so a
-     colour chip can never be mistaken for a control:
-     --r-chip 3 (measured slot, signature cell), --r-band 4 (reference band). */
+  /* --- Radii (KuraKit scale + square-ish data chips) ---------------------- */
   --r-chip: 3px;
   --r-band: 4px;
-  --r-xs: 6px;
-  --r-sm: 9px;
-  --r: 12px;        /* inputs, list rows, callouts */
-  --r-lg: 16px;     /* tiles, inner cards, notices */
-  --r-xl: 22px;     /* panels, dialogs, major cards */
-  --r-pill: 999px;  /* buttons, segmented controls, badges, stamps */
+  --r-xs: 7px;
+  --r-sm: 10px;
+  --r: 12px;
+  --r-lg: 15px;
+  --r-xl: 23px;
+  --r-card: 26px;
+  --r-lens: 34px;
+  --r-pill: 999px;
 
   /* --- Layout ------------------------------------------------------------- */
-  --header-h: 64px;
+  --header-h: 76px;
   --rail: 360px;
   --page-max: 1180px;
   --gutter: 24px;
-  --ctl-h: 40px;
-  --ctl-h-sm: 32px;
-  --ctl-h-lg: 46px;
-  --band: 28px;        /* DNA band + slot height */
-  --rowpad: 12px;      /* DNA / table row vertical padding */
+  --ctl-h: 44px;
+  --ctl-h-sm: 34px;
+  --ctl-h-lg: 50px;
+  --band: 26px;
+  --rowpad: 12px;
   --slot-gap: 3px;
-  --swatch-gap: 1px;
+  --swatch-gap: 2px;
   --ruler-h: 62px;
-  --bar-h: 6px;        /* top measured-colour bar */
+  --bar-h: 4px;
+  --hairline: 1px;
 
-  /* --- Motion -------------------------------------------------------------- */
-  --dur-1: 120ms;   /* press, hover colour */
-  --dur-2: 200ms;   /* toggles, segmented thumb */
-  --dur-3: 320ms;   /* cards, reveal, dialog */
-  --dur-4: 640ms;   /* score count-up, ruler pin, colour-bar cells */
+  /* --- Motion (KuraKit fluid + gentle spring) ----------------------------- */
+  --dur-1: 140ms;
+  --dur-2: 220ms;
+  --dur-3: 320ms;
+  --dur-4: 640ms;
+  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-out: cubic-bezier(0.22, 0.8, 0.24, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --ease-spring: cubic-bezier(0.34, 1.36, 0.5, 1);   /* switch thumb, check pop only */
-  --ease: var(--ease-out);                            /* legacy alias */
+  --ease-press: cubic-bezier(0.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.5, 1);
+  --ease: var(--ease-fluid);
 
-  /* --- Brand spectrum: the dispersed-light motif ---------------------------
-     Seven stops at matched OKLCH lightness so the gradient never bands.
-     Allowed in exactly four places: the logo, the Easy hero art, the hero
-     eyebrow dot, and the progress fill. Never next to a swatch. */
-  --spec-1: oklch(0.68 0.22 12);    /* rose   */
-  --spec-2: oklch(0.76 0.17 52);    /* amber  */
-  --spec-3: oklch(0.88 0.165 96);   /* yellow */
-  --spec-4: oklch(0.78 0.17 152);   /* green  */
-  --spec-5: oklch(0.76 0.13 218);   /* cyan   */
-  --spec-6: oklch(0.6 0.2 266);     /* blue   */
-  --spec-7: oklch(0.58 0.23 300);   /* violet */
+  /* --- Brand spectrum ----------------------------------------------------- */
+  --spec-1: oklch(0.68 0.22 12);
+  --spec-2: oklch(0.76 0.17 52);
+  --spec-3: oklch(0.88 0.165 96);
+  --spec-4: oklch(0.78 0.17 152);
+  --spec-5: oklch(0.76 0.13 218);
+  --spec-6: oklch(0.6 0.2 266);
+  --spec-7: oklch(0.58 0.23 300);
   --spectrum: linear-gradient(90deg, var(--spec-1), var(--spec-2) 18%, var(--spec-3) 34%,
     var(--spec-4) 52%, var(--spec-5) 68%, var(--spec-6) 84%, var(--spec-7));
   --spectrum-v: linear-gradient(180deg, var(--spec-1), var(--spec-2) 18%, var(--spec-3) 34%,
@@ -158,15 +120,9 @@
   --spectrum-conic: conic-gradient(from 200deg, var(--spec-1), var(--spec-2), var(--spec-3),
     var(--spec-4), var(--spec-5), var(--spec-6), var(--spec-7), var(--spec-1));
 
-  /* --- App-icon / favicon tile: identical in both themes ------------------- */
   --logo-tile: #16171c;
 
-  /* --- Icon masks ----------------------------------------------------------
-     VERDICT icons (icon + label, never colour alone): circle-check,
-     triangle-bang, octagon-cross, circle-i.
-     ZONE glyphs (solid shapes that survive a monochrome display and fit in
-     10 px beside a distance value): circle = 吻合 / ok, triangle = 微偏 /
-     warn, square = 偏离 / bad. */
+  /* --- Icon masks (shape-coded verdict & zone indicators) ----------------- */
   --ico-ok: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cpath d='M4.7 8.3l2.2 2.2 4.4-4.7' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='7.25' mask='url(%23m)'/%3E%3C/svg%3E");
   --ico-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cpath d='M8 5.7v3.5' stroke='%23000' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='11.7' r='1.05'/%3E%3C/mask%3E%3Cpath d='M6.55 1.95a1.66 1.66 0 0 1 2.9 0l5.7 10.1a1.66 1.66 0 0 1-1.45 2.47H2.3A1.66 1.66 0 0 1 .85 12.05z' mask='url(%23m)'/%3E%3C/svg%3E");
   --ico-bad: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cpath d='M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6' stroke='%23000' stroke-width='1.8' stroke-linecap='round'/%3E%3C/mask%3E%3Cpath d='M5.2.9h5.6l4.3 4.3v5.6l-4.3 4.3H5.2L.9 10.8V5.2z' stroke='%23000' stroke-width='.8' stroke-linejoin='round' mask='url(%23m)'/%3E%3C/svg%3E");
@@ -184,101 +140,128 @@
   accent-color: var(--accent);
 }
 
-/* -------------------------------------------------------------------------
-   2. Light theme (default) — "Clear Glass"
-   ------------------------------------------------------------------------- */
-:root,
-:root[data-theme="light"],
-:root:not([data-theme="dark"]):has(> head > meta[name="color-scheme"][content="light"]),
-:root:not([data-theme="dark"]):has(meta[name="color-scheme"][content="light"]) {
-  color-scheme: light;
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: linear(0, 0.062 6%, 0.193 12%, 0.388 20%, 0.597 30%, 0.772 42%, 0.888 56%, 0.953 72%, 0.979 86%, 1);
+  }
+}
 
-  /* Surfaces — 4-level neutral hierarchy; every surface that can hold a swatch is chroma 0 */
-  --bg: #eceef2;              /* L0 page canvas — deep enough that pure-white panels lift clearly */
-  --bg-deep: #e4e6ec;         /* footer / outer zones */
-  --surface-rail: #f6f7f9;    /* L1 stepped-back tool bench (rail, library toolbar) */
-  --panel: #ffffff;           /* L2/L3 cards, the chroma-0 data surface */
-  --raised: #f7f7f7;          /* chroma-0 hover / recessed inner cards */
-  --sunken: #f0f0f2;          /* tracks, wells, segmented rail */
-  --data: var(--panel);       /* the only surface a swatch may sit on */
-  --chrome: #ffffff;          /* sticky header: OPAQUE, no blur */
-  --tip-bg: #ffffff;          /* loupe: OPAQUE, carries a data chip */
-  --scrim: oklch(0.2 0.01 286 / 0.56);   /* flat dim, no backdrop-filter */
-  --overlay: var(--chrome);              /* legacy alias, now opaque */
-  --overlay-strong: var(--panel);        /* legacy alias, now opaque */
+@media (min-resolution: 2dppx) {
+  :root {
+    --hairline: 0.75px;
+  }
+}
+
+/* -------------------------------------------------------------------------
+   2. Light theme (default) — "Daylight 天光 × KuraKit"
+   ------------------------------------------------------------------------- */
+:root {
+  /* Sky backdrop */
+  --sky-base: linear-gradient(133deg, #fcfdff 4%, #f3f7fe 49%, #ecf2fd 96%);
+  --sky-bloom:
+    radial-gradient(ellipse 39% 46% at 28% 64%, #c6d8fe8a 0%, transparent 95%),
+    radial-gradient(ellipse 38% 35% at 86% 19%, #e6eefe 0%, transparent 93%);
+  --sky-ray-opacity: 1;
+
+  /* Surfaces */
+  --bg: #f1f5fb;
+  --bg-deep: #e7ecf5;
+  --surface-rail: #f7f9fe;
+  --panel: #ffffff;
+  --crystal: rgba(255, 255, 255, 0.94);
+  --slab: #f5f8fd;
+  --raised: #fafbfd;
+  --sunken: #eaf0fa;
+  --data: #ffffff;            /* STRICT chroma-0 opaque surface for swatches */
+  --chrome: rgba(252, 253, 255, 0.84);
+  --tip-bg: #ffffff;          /* opaque loupe carrying a data chip */
+  --scrim: rgba(16, 26, 46, 0.44);
+  --overlay: var(--chrome);
+  --overlay-strong: var(--panel);
+
+  /* KuraKit rimglass & raised surfaces */
+  --shine: rgba(255, 255, 255, 0.74);
+  --surface-translucent: rgba(255, 255, 255, 0.46);
+  --glass-border: rgba(255, 255, 255, 0.82);
+  --glass-highlight: rgba(255, 255, 255, 0.96);
+  --glass-bottom-refract: rgba(30, 66, 120, 0.08);
+  --glass-contact: rgba(21, 40, 76, 0.09);
+  --glass-shadow: rgba(30, 66, 120, 0.24);
+  --glass-backdrop: blur(18px) saturate(145%);
+  --surface-raised-bg: #fafbfd;
+  --surface-raised-border: rgba(35, 53, 92, 0.16);
+  --surface-raised-highlight: rgba(255, 255, 255, 0.9);
+  --surface-raised-bottom: rgba(35, 53, 92, 0.04);
 
   /* Lines */
-  --line: #86868b;            /* CONTROL / input border, 3.62:1 on panel. Literal for the canvas. */
-  --line-soft: #d5d7dc;       /* passive / secondary control border (unselected cards, pills) */
-  --line-2: #e7e8ec;          /* hairline divider (decorative, exempt) */
-  --line-hair: var(--line-2); /* same thing, clearer name at call sites */
-  --line-strong: #6b6b70;     /* hovered / pressed control border, 5.30:1 on panel */
+  --line: #7a88a0;            /* CONTROL border >= 3.3:1 on panel. Literal hex for canvas. */
+  --line-soft: rgba(35, 54, 85, 0.14);
+  --line-2: rgba(35, 54, 85, 0.10);
+  --line-hair: var(--line-2);
+  --line-strong: #556680;
 
   /* Ink */
-  --ink: #19191c;             /* 17.54:1 on panel. Literal for the canvas. */
-  --ink-2: #55555a;           /* 7.41:1 */
-  --ink-3: #69696f;           /* 5.45:1 on panel, 4.69:1 on bg. Literal for the canvas. */
-  --ink-4: #9e9ea3;           /* disabled / non-text only (exempt from 1.4.3) */
-  --placeholder: var(--ink-3);/* placeholder text must clear 4.5:1, so it uses ink-3 */
-  --ink-inv: #fcfcfd;
+  --ink: #142036;             /* 16.2:1 on panel. Literal hex for canvas. */
+  --ink-2: #495a72;           /* 6.8:1 on panel */
+  --ink-3: #586783;           /* 5.5:1 on panel. Literal hex for canvas. */
+  --ink-4: #8d9ab0;
+  --placeholder: var(--ink-3);
+  --ink-inv: #fcfdff;
 
-  /* Brand accent — "Refraction Blue" 折射蓝 (the most-refracted wavelength).
-     Hue 268 is far from the three verdict hues (152 / 66 / 25), so a blue
-     element can never be read as a verdict. */
-  --accent: #3757df;          /* primary fill; white label 5.84:1 */
-  --accent-hover: #2c48cb;
-  --accent-press: #243cae;
+  /* Brand accent — Daylight Refraction Blue */
+  --accent: #305eca;          /* white label 6.08:1 */
+  --accent-hover: #264fb3;
+  --accent-press: #1e429a;
   --accent-ink: #ffffff;
-  --accent-text: #304ccc;     /* accent-coloured text and links, 6.93:1 on panel */
-  --accent-soft: #ebf1ff;     /* selected wash (chrome only, never under data) */
-  --accent-line: #9db2f5;
-  --focus-color: #3757df;
-  --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgb(55 87 223 / 0.5);
+  --accent-text: #2854bf;     /* 6.85:1 on panel */
+  --accent-soft: #e9f0ff;
+  --accent-line: #9ab5f6;
+  --focus-color: #2854bf;
+  --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgba(48, 94, 202, 0.34);
 
-  /* Verdict + info tones: base (marks, bars, icons) / text (AA) / soft (badge
-     fill) / line (badge edge). Every use pairs the tone with an icon or a
-     word, so nothing depends on colour alone. */
-  --ok: #0c994f;              /* marks, bars, icons: 3.4:1 on panel */
-  --ok-text: #006e35;         /* 6.4:1 on panel, 5.8:1 on ok-soft */
-  --ok-soft: #e2fae7;
-  --ok-line: #aae1b7;
-  --warn: #d58000;            /* 3.04:1 on panel: the lightest mark, still >= 3:1 */
-  --warn-text: #995600;       /* 5.7:1 on panel, 5.1:1 on warn-soft */
-  --warn-soft: #fff2d3;
-  --warn-line: #f9cc87;
-  --bad: #e0383b;
-  --bad-text: #b51e26;        /* 6.6:1 on panel, 5.8:1 on bad-soft */
-  --bad-soft: #ffeceb;
-  --bad-line: #fbbbba;
-  --info: #55555a;            /* info is deliberately hue-less: ink + icon */
-  --info-text: #4a4a4f;
-  --info-soft: #f3f3f3;
-  --info-line: #d2d2d6;
+  /* Verdict + info tones */
+  --ok: #18654c;
+  --ok-text: #135942;
+  --ok-soft: #e6f6ef;
+  --ok-line: #a4dec7;
+  --warn: #b4690e;
+  --warn-text: #825114;
+  --warn-soft: #fff4df;
+  --warn-line: #f3ce8a;
+  --bad: #c73e2c;
+  --bad-text: #b13928;
+  --bad-soft: #ffedea;
+  --bad-line: #f7b8ae;
+  --info: #495a72;
+  --info-text: #3e4f68;
+  --info-soft: #f0f4fb;
+  --info-line: rgba(35, 54, 85, 0.14);
 
   /* Data presentation */
-  --swatch-ring: inset 0 0 0 1px rgb(0 0 0 / 0.08);   /* edge only, never tints the chip */
-  --hatch: #e6e6e6;                                /* empty / waiting slot hatching */
+  --swatch-ring: inset 0 0 0 1px rgba(0, 0, 0, 0.10);
+  --hatch: #e4e7ee;
 
-  /* Elevation (light: hairline + layered soft drop) */
-  --shadow-0: 0 0 0 1px rgb(20 20 30 / 0.06);
-  --shadow-1: 0 0 0 1px rgb(20 20 30 / 0.06), 0 1px 2px rgb(20 20 30 / 0.05),
-    0 4px 12px -4px rgb(20 20 30 / 0.08);
-  --shadow-2: 0 0 0 1px rgb(20 20 30 / 0.07), 0 4px 10px -2px rgb(20 20 30 / 0.07),
-    0 16px 36px -14px rgb(20 20 30 / 0.16);
-  --shadow-3: 0 0 0 1px rgb(20 20 30 / 0.07), 0 8px 20px -4px rgb(20 20 30 / 0.11),
-    0 26px 56px -18px rgb(20 20 30 / 0.24);
-  --shadow-float: 0 0 0 1px rgb(20 20 30 / 0.08), 0 12px 32px -8px rgb(20 20 30 / 0.16),
-    0 40px 100px -24px rgb(20 20 30 / 0.32);
-  --shadow-accent: 0 1px 2px rgb(40 60 160 / 0.28), 0 6px 16px -6px rgb(55 87 223 / 0.5);
+  /* Elevation */
+  --shadow-0: 0 0 0 1px rgba(35, 54, 85, 0.08);
+  --shadow-1: 0 0 0 1px rgba(35, 54, 85, 0.07), 0 2px 5px -1px rgba(20, 36, 71, 0.05),
+    0 8px 20px -10px rgba(20, 36, 71, 0.10);
+  --shadow-2: 0 24px 60px -38px rgba(17, 36, 71, 0.28), 0 4px 10px -5px rgba(48, 61, 91, 0.08);
+  --shadow-3: 0 0 0 1px rgba(35, 54, 85, 0.08), 0 12px 28px -8px rgba(17, 36, 71, 0.14),
+    0 28px 60px -20px rgba(17, 36, 71, 0.24);
+  --shadow-float: 0 0 0 1px rgba(35, 54, 85, 0.09), 0 16px 40px -10px rgba(17, 36, 71, 0.18),
+    0 42px 96px -24px rgba(17, 36, 71, 0.30);
+  --shadow-accent: 0 1px 2px rgba(25, 56, 138, 0.26), 0 8px 20px -8px rgba(48, 94, 202, 0.52);
 
-  /* Aurora: page-background zone only (Easy hero). Never near a data card. */
-  --aurora-1: oklch(0.86 0.1 300 / 0.36);
-  --aurora-2: oklch(0.9 0.09 215 / 0.34);
-  --aurora-3: oklch(0.93 0.08 60 / 0.3);
+  /* Hero prism glow & caustics */
+  --shadow-art: rgba(52, 76, 140, 0.30);
+  --shade: rgba(178, 202, 250, 0.42);
+  --aurora-1: oklch(0.86 0.1 260 / 0.32);
+  --aurora-2: oklch(0.9 0.09 215 / 0.30);
+  --aurora-3: oklch(0.93 0.08 40 / 0.26);
 
-  /* Brand art: logo facet + hero prism (chrome only, never near data) */
-  --logo-facet-1: #474a54;    /* graphite glass facet, top-left */
-  --logo-facet-2: #15161b;    /* bottom-right */
+  /* Logo & prism art */
+  --logo-facet-1: #474a54;
+  --logo-facet-2: #15161b;
   --logo-seam: rgb(255 255 255 / 0.5);
   --prism-a: rgb(255 255 255 / 0.96);
   --prism-b: rgb(236 236 240 / 0.9);
@@ -291,77 +274,111 @@
   --beam-halo: rgb(120 120 135 / 0.38);
 }
 
+:root[data-theme="light"],
+:root:not([data-theme="dark"]):has(> head > meta[name="color-scheme"][content="light"]),
+:root:not([data-theme="dark"]):has(meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
 /* -------------------------------------------------------------------------
-   3. Dark theme — "Obsidian Glass"
-   Written twice on purpose: once inside prefers-color-scheme (system), once
-   as the explicit override (data-theme / meta). Same token names.
+   3. Dark theme — "Night Sky 夜光 × KuraKit"
    ------------------------------------------------------------------------- */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])):not(:has(meta[name="color-scheme"][content="light"])) {
-    color-scheme: dark;
-    --bg: #0a0a0c;
-    --bg-deep: #060608;
-    --surface-rail: #121214;
-    --panel: #191919;
-    --raised: #222222;
-    --sunken: #121212;
-    --data: var(--panel);
-    --chrome: #161618;
-    --tip-bg: #2c2c2e;
-    --scrim: oklch(0.05 0.005 286 / 0.6);
+    --sky-base: linear-gradient(130deg, #101824 2%, #151f33 50%, #121b2e 98%);
+    --sky-bloom:
+      radial-gradient(ellipse 39% 46% at 28% 64%, rgba(52, 88, 169, 0.48), transparent 95%),
+      radial-gradient(ellipse 38% 35% at 86% 19%, rgba(38, 52, 101, 0.44), transparent 93%);
+    --sky-ray-opacity: 0.1;
+
+    --bg: #121a2a;
+    --bg-deep: #0b111e;
+    --surface-rail: #172033;
+    --panel: #1a2233;
+    --crystal: rgba(28, 36, 52, 0.96);
+    --slab: #222c41;
+    --raised: #242f44;
+    --sunken: #1d273b;
+    --data: #202020;            /* STRICT chroma-0 neutral gray for swatches */
+    --chrome: rgba(20, 28, 44, 0.86);
+    --tip-bg: #262930;
+    --scrim: rgba(4, 8, 18, 0.68);
     --overlay: var(--chrome);
     --overlay-strong: var(--panel);
-    --line: #6e6e73;          /* 3.47:1 on panel. Literal for the canvas. */
-    --line-soft: #323236;
-    --line-2: #27272a;
+
+    --shine: rgba(255, 255, 255, 0.18);
+    --surface-translucent: rgba(33, 45, 66, 0.66);
+    --glass-border: rgba(189, 206, 255, 0.22);
+    --glass-highlight: rgba(220, 233, 255, 0.22);
+    --glass-bottom-refract: rgba(4, 9, 31, 0.34);
+    --glass-contact: rgba(4, 9, 31, 0.30);
+    --glass-shadow: rgba(0, 8, 27, 0.62);
+    --glass-backdrop: blur(20px) saturate(155%);
+    --surface-raised-bg: #242f44;
+    --surface-raised-border: rgba(189, 204, 251, 0.22);
+    --surface-raised-highlight: rgba(217, 228, 255, 0.18);
+    --surface-raised-bottom: rgba(155, 179, 255, 0.06);
+
+    --line: #6d7c98;            /* >= 3.5:1 on panel. Literal hex for canvas. */
+    --line-soft: rgba(189, 204, 251, 0.18);
+    --line-2: rgba(222, 230, 255, 0.14);
     --line-hair: var(--line-2);
-    --line-strong: #8e8e93;
-    --ink: #f3f3f5;            /* 15.87:1 on panel. Literal for the canvas. */
-    --ink-2: #bababe;
-    --ink-3: #919197;          /* 5.61:1 on panel. Literal for the canvas. */
-    --ink-4: #6f6f73;
+    --line-strong: #8fa0bf;
+
+    --ink: #f0f4ff;             /* 14.9:1 on panel. Literal hex for canvas. */
+    --ink-2: #b9c4d8;
+    --ink-3: #9ba8c2;           /* 6.1:1 on panel. Literal hex for canvas. */
+    --ink-4: #707e98;
     --placeholder: var(--ink-3);
-    --ink-inv: #1c1c1e;
-    --accent: #4366e8;         /* white label 4.89:1 */
-    --accent-hover: #5778ee;
-    --accent-press: #3757df;
+    --ink-inv: #141d2e;
+
+    --accent: #416be1;
+    --accent-hover: #537cf0;
+    --accent-press: #355cc9;
     --accent-ink: #ffffff;
-    --accent-text: #9cb8ff;    /* 8.94:1 on panel */
-    --accent-soft: #1d2848;
-    --accent-line: #4a5f9e;
-    --focus-color: #8fb0ff;
-    --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgb(143 176 255 / 0.55);
-    --ok: #4ac777;
-    --ok-text: #7fe0a2;
-    --ok-soft: #14261c;
-    --ok-line: #2c5a3f;
-    --warn: #f9b73f;
-    --warn-text: #f7c86a;
-    --warn-soft: #2a2214;
+    --accent-text: #a7c6ff;
+    --accent-soft: #243b67;
+    --accent-line: #5677c4;
+    --focus-color: #a7c6ff;
+    --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgba(167, 198, 255, 0.42);
+
+    --ok: #50c99a;
+    --ok-text: #80d7b9;
+    --ok-soft: #152e27;
+    --ok-line: #2d6854;
+    --warn: #f0ba5a;
+    --warn-text: #ffdb8d;
+    --warn-soft: #2d2415;
     --warn-line: #6b5324;
-    --bad: #f75d59;
-    --bad-text: #ff9c98;
-    --bad-soft: #2b1717;
-    --bad-line: #6e2f2e;
-    --info: #bababe;
-    --info-text: #c8c8cc;
-    --info-soft: #242426;
-    --info-line: #3b3b3e;
-    --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.1);
-    --hatch: #2e2e2e;
-    --shadow-0: 0 0 0 1px rgb(255 255 255 / 0.06);
-    --shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
-      0 2px 6px rgb(0 0 0 / 0.45);
-    --shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
-      0 18px 44px -14px rgb(0 0 0 / 0.78);
-    --shadow-3: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08),
-      0 28px 60px -20px rgb(0 0 0 / 0.8);
-    --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
-      0 48px 120px -30px rgb(0 0 0 / 0.9);
-    --shadow-accent: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 20px -8px rgb(67 102 232 / 0.6);
-    --aurora-1: oklch(0.42 0.15 295 / 0.3);
+    --bad: #f2745d;
+    --bad-text: #ffaf98;
+    --bad-soft: #311a1a;
+    --bad-line: #7a3630;
+    --info: #b9c4d8;
+    --info-text: #cbd5e8;
+    --info-soft: #222c41;
+    --info-line: rgba(189, 204, 251, 0.18);
+
+    --swatch-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    --hatch: #333742;
+
+    --shadow-0: 0 0 0 1px rgba(222, 230, 255, 0.10);
+    --shadow-1: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(189, 204, 251, 0.11),
+      0 4px 12px rgba(2, 7, 18, 0.42);
+    --shadow-2: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 36px -16px rgba(5, 10, 28, 0.68),
+      0 3px 8px rgba(2, 7, 16, 0.26);
+    --shadow-3: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 1px rgba(189, 204, 251, 0.12),
+      0 26px 56px -18px rgba(0, 6, 20, 0.80);
+    --shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 0 0 1px rgba(189, 204, 251, 0.14),
+      0 44px 108px -24px rgba(0, 6, 20, 0.88);
+    --shadow-accent: 0 1px 2px rgba(0, 0, 0, 0.48), 0 8px 22px -8px rgba(65, 107, 225, 0.62);
+
+    --shadow-art: rgba(14, 22, 61, 0.42);
+    --shade: rgba(71, 140, 250, 0.22);
+    --aurora-1: oklch(0.42 0.15 265 / 0.30);
     --aurora-2: oklch(0.45 0.11 220 / 0.24);
-    --aurora-3: oklch(0.45 0.1 50 / 0.16);
+    --aurora-3: oklch(0.45 0.1 45 / 0.16);
+
     --logo-facet-1: #ffffff;
     --logo-facet-2: #b6bac5;
     --logo-seam: rgb(255 255 255 / 0);
@@ -381,69 +398,100 @@
 :root:not([data-theme="light"]):has(> head > meta[name="color-scheme"][content="dark"]),
 :root:not([data-theme="light"]):has(meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --bg: #0a0a0c;
-  --bg-deep: #060608;
-  --surface-rail: #121214;
-  --panel: #191919;
-  --raised: #222222;
-  --sunken: #121212;
-  --data: var(--panel);
-  --chrome: #161618;
-  --tip-bg: #2c2c2e;
-  --scrim: oklch(0.05 0.005 286 / 0.6);
+  --sky-base: linear-gradient(130deg, #101824 2%, #151f33 50%, #121b2e 98%);
+  --sky-bloom:
+    radial-gradient(ellipse 39% 46% at 28% 64%, rgba(52, 88, 169, 0.48), transparent 95%),
+    radial-gradient(ellipse 38% 35% at 86% 19%, rgba(38, 52, 101, 0.44), transparent 93%);
+  --sky-ray-opacity: 0.1;
+
+  --bg: #121a2a;
+  --bg-deep: #0b111e;
+  --surface-rail: #172033;
+  --panel: #1a2233;
+  --crystal: rgba(28, 36, 52, 0.96);
+  --slab: #222c41;
+  --raised: #242f44;
+  --sunken: #1d273b;
+  --data: #202020;
+  --chrome: rgba(20, 28, 44, 0.86);
+  --tip-bg: #262930;
+  --scrim: rgba(4, 8, 18, 0.68);
   --overlay: var(--chrome);
   --overlay-strong: var(--panel);
-  --line: #6e6e73;
-  --line-soft: #323236;
-  --line-2: #27272a;
+
+  --shine: rgba(255, 255, 255, 0.18);
+  --surface-translucent: rgba(33, 45, 66, 0.66);
+  --glass-border: rgba(189, 206, 255, 0.22);
+  --glass-highlight: rgba(220, 233, 255, 0.22);
+  --glass-bottom-refract: rgba(4, 9, 31, 0.34);
+  --glass-contact: rgba(4, 9, 31, 0.30);
+  --glass-shadow: rgba(0, 8, 27, 0.62);
+  --glass-backdrop: blur(20px) saturate(155%);
+  --surface-raised-bg: #242f44;
+  --surface-raised-border: rgba(189, 204, 251, 0.22);
+  --surface-raised-highlight: rgba(217, 228, 255, 0.18);
+  --surface-raised-bottom: rgba(155, 179, 255, 0.06);
+
+  --line: #6d7c98;
+  --line-soft: rgba(189, 204, 251, 0.18);
+  --line-2: rgba(222, 230, 255, 0.14);
   --line-hair: var(--line-2);
-  --line-strong: #8e8e93;
-  --ink: #f3f3f5;
-  --ink-2: #bababe;
-  --ink-3: #919197;
-  --ink-4: #6f6f73;
+  --line-strong: #8fa0bf;
+
+  --ink: #f0f4ff;
+  --ink-2: #b9c4d8;
+  --ink-3: #9ba8c2;
+  --ink-4: #707e98;
   --placeholder: var(--ink-3);
-  --ink-inv: #1c1c1e;
-  --accent: #4366e8;
-  --accent-hover: #5778ee;
-  --accent-press: #3757df;
+  --ink-inv: #141d2e;
+
+  --accent: #416be1;
+  --accent-hover: #537cf0;
+  --accent-press: #355cc9;
   --accent-ink: #ffffff;
-  --accent-text: #9cb8ff;
-  --accent-soft: #1d2848;
-  --accent-line: #4a5f9e;
-  --focus-color: #8fb0ff;
-  --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgb(143 176 255 / 0.55);
-  --ok: #4ac777;
-  --ok-text: #7fe0a2;
-  --ok-soft: #14261c;
-  --ok-line: #2c5a3f;
-  --warn: #f9b73f;
-  --warn-text: #f7c86a;
-  --warn-soft: #2a2214;
+  --accent-text: #a7c6ff;
+  --accent-soft: #243b67;
+  --accent-line: #5677c4;
+  --focus-color: #a7c6ff;
+  --focus-ring: 0 0 0 1.5px var(--panel), 0 0 0 4px rgba(167, 198, 255, 0.42);
+
+  --ok: #50c99a;
+  --ok-text: #80d7b9;
+  --ok-soft: #152e27;
+  --ok-line: #2d6854;
+  --warn: #f0ba5a;
+  --warn-text: #ffdb8d;
+  --warn-soft: #2d2415;
   --warn-line: #6b5324;
-  --bad: #f75d59;
-  --bad-text: #ff9c98;
-  --bad-soft: #2b1717;
-  --bad-line: #6e2f2e;
-  --info: #bababe;
-  --info-text: #c8c8cc;
-  --info-soft: #242426;
-  --info-line: #3b3b3e;
-  --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.1);
-  --hatch: #2e2e2e;
-  --shadow-0: 0 0 0 1px rgb(255 255 255 / 0.06);
-  --shadow-1: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07),
-    0 2px 6px rgb(0 0 0 / 0.45);
-  --shadow-2: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
-    0 18px 44px -14px rgb(0 0 0 / 0.78);
-  --shadow-3: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08),
-    0 28px 60px -20px rgb(0 0 0 / 0.8);
-  --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 1px rgb(255 255 255 / 0.09),
-    0 48px 120px -30px rgb(0 0 0 / 0.9);
-  --shadow-accent: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 20px -8px rgb(67 102 232 / 0.6);
-  --aurora-1: oklch(0.42 0.15 295 / 0.3);
+  --bad: #f2745d;
+  --bad-text: #ffaf98;
+  --bad-soft: #311a1a;
+  --bad-line: #7a3630;
+  --info: #b9c4d8;
+  --info-text: #cbd5e8;
+  --info-soft: #222c41;
+  --info-line: rgba(189, 204, 251, 0.18);
+
+  --swatch-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  --hatch: #333742;
+
+  --shadow-0: 0 0 0 1px rgba(222, 230, 255, 0.10);
+  --shadow-1: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(189, 204, 251, 0.11),
+    0 4px 12px rgba(2, 7, 18, 0.42);
+  --shadow-2: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 36px -16px rgba(5, 10, 28, 0.68),
+    0 3px 8px rgba(2, 7, 16, 0.26);
+  --shadow-3: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 1px rgba(189, 204, 251, 0.12),
+    0 26px 56px -18px rgba(0, 6, 20, 0.80);
+  --shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 0 0 1px rgba(189, 204, 251, 0.14),
+    0 44px 108px -24px rgba(0, 6, 20, 0.88);
+  --shadow-accent: 0 1px 2px rgba(0, 0, 0, 0.48), 0 8px 22px -8px rgba(65, 107, 225, 0.62);
+
+  --shadow-art: rgba(14, 22, 61, 0.42);
+  --shade: rgba(71, 140, 250, 0.22);
+  --aurora-1: oklch(0.42 0.15 265 / 0.30);
   --aurora-2: oklch(0.45 0.11 220 / 0.24);
-  --aurora-3: oklch(0.45 0.1 50 / 0.16);
+  --aurora-3: oklch(0.45 0.1 45 / 0.16);
+
   --logo-facet-1: #ffffff;
   --logo-facet-2: #b6bac5;
   --logo-seam: rgb(255 255 255 / 0);
@@ -459,13 +507,13 @@
 }
 
 /* -------------------------------------------------------------------------
-   4. Legacy aliases (names the current CSS and inline styles already use)
+   4. Legacy aliases (backward compatibility across all stylesheets)
    ------------------------------------------------------------------------- */
 :root {
   --raise: var(--raised);
   --backdrop-scrim: var(--scrim);
   --ring: var(--focus-ring);
-  --glass: var(--chrome);        /* legacy name, now an OPAQUE surface */
+  --glass: var(--chrome);
   --bg-2: var(--bg-deep);
   --accent-2: var(--accent-hover);
   --aurora-a: var(--aurora-1);
@@ -481,23 +529,20 @@
   --text-primary: var(--ink);
   --text-secondary: var(--ink-2);
   --text-tertiary: var(--ink-3);
-  /* --bg --panel --line --line-2 --ink --ink-2 --ink-3 --ink-inv --hatch
-     --ok --warn --bad --r --rail --band --rowpad --ease --f-sans --f-mono
-     --shadow-float are defined above under their own names. */
 }
 
 /* -------------------------------------------------------------------------
-   5. Density: compact  (html[data-density="compact"], written by Settings)
+   5. Density: compact
    ------------------------------------------------------------------------- */
 :root[data-density="compact"] {
   --fs-body: 14px;
   --fs-body-sm: 13px;
   --fs-display: 54px;
-  --ctl-h: 36px;
-  --ctl-h-sm: 28px;
-  --ctl-h-lg: 42px;
+  --ctl-h: 38px;
+  --ctl-h-sm: 30px;
+  --ctl-h-lg: 44px;
   --band: 20px;
-  --rowpad: 6px;
+  --rowpad: 7px;
   --slot-gap: 2px;
   --gutter: 16px;
   --ruler-h: 54px;
@@ -506,47 +551,45 @@
 }
 
 /* -------------------------------------------------------------------------
-   6. Increased contrast (macOS "Increase contrast", Windows HC off)
-   Control edges and hairlines move up; tertiary ink moves up one step.
+   6. Increased contrast
    ------------------------------------------------------------------------- */
 @media (prefers-contrast: more) {
   :root {
-    --line: #6b6b70;          /* 5.30:1 on panel */
-    --line-soft: #86868b;
-    --line-2: #c6c6ca;
-    --line-strong: #55555a;
-    --ink-3: #55555a;
-    --ink-4: #6e6e74;
-    --swatch-ring: inset 0 0 0 1px rgb(0 0 0 / 0.35);
+    --line: #556680;
+    --line-soft: #7a88a0;
+    --line-2: #b4bfd0;
+    --line-strong: #37465e;
+    --ink-3: #3e4f68;
+    --ink-4: #586783;
+    --swatch-ring: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
   }
 }
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])) {
-    --line: #8e8e93;
-    --line-soft: #6e6e73;
-    --line-2: #4b4c4f;
-    --line-strong: #b4b4b9;
-    --ink-3: #b4b4b9;
-    --ink-4: #919197;
-    --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.32);
+    --line: #94a5c6;
+    --line-soft: #6d7c98;
+    --line-2: #4b5872;
+    --line-strong: #bfd0ef;
+    --ink-3: #c5d1e8;
+    --ink-4: #94a5c6;
+    --swatch-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
   }
 }
 @media (prefers-contrast: more) {
   :root[data-theme="dark"],
   :root:not([data-theme="light"]):has(> head > meta[name="color-scheme"][content="dark"]) {
-    --line: #8e8e93;
-    --line-soft: #6e6e73;
-    --line-2: #4b4c4f;
-    --line-strong: #b4b4b9;
-    --ink-3: #b4b4b9;
-    --ink-4: #919197;
-    --swatch-ring: inset 0 0 0 1px rgb(255 255 255 / 0.32);
+    --line: #94a5c6;
+    --line-soft: #6d7c98;
+    --line-2: #4b5872;
+    --line-strong: #bfd0ef;
+    --ink-3: #c5d1e8;
+    --ink-4: #94a5c6;
+    --swatch-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
   }
 }
 
 /* -------------------------------------------------------------------------
-   7. Reduced motion: keep state changes, drop travel and ALL looping motion
-   (base.css also sets animation-iteration-count: 1 !important)
+   7. Reduced motion
    ------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   :root {
@@ -555,26 +598,23 @@
     --dur-3: 1ms;
     --dur-4: 1ms;
     --ease-spring: linear;
+    --ease-fluid: linear;
   }
 }
 
 /* -------------------------------------------------------------------------
    8. Windows forced colors
-   Chrome maps to system colours; data keeps its measured colour through
-   forced-color-adjust: none in base.css. box-shadow is dropped by the UA in
-   this mode, so every control that draws its edge as an inset ring must also
-   carry a real border: base.css / primitives.css reserve a 1 px transparent
-   border on those controls and the forced-colors blocks in each file set it
-   to CanvasText. --line / --ink / --ink-3 deliberately stay LITERAL HEX here
-   so RgbCubeCanvas keeps painting; CSS borders are forced to CanvasText by
-   the user agent anyway.
    ------------------------------------------------------------------------- */
 @media (forced-colors: active) {
   :root {
+    --sky-base: Canvas;
+    --sky-bloom: none;
     --bg: Canvas;
     --bg-deep: Canvas;
     --surface-rail: Canvas;
     --panel: Canvas;
+    --crystal: Canvas;
+    --slab: Canvas;
     --raised: Canvas;
     --sunken: Canvas;
     --data: Canvas;
@@ -583,16 +623,20 @@
     --scrim: transparent;
     --overlay: Canvas;
     --overlay-strong: Canvas;
+    --surface-translucent: Canvas;
+    --surface-raised-bg: Canvas;
+    --surface-raised-border: CanvasText;
+    --glass-border: CanvasText;
 
-    --line: #86868b;           /* canvas only; CSS borders are UA-forced */
+    --line: #7a88a0;           /* canvas only */
     --line-soft: CanvasText;
     --line-2: GrayText;
     --line-hair: GrayText;
     --line-strong: CanvasText;
 
-    --ink: #19191c;            /* canvas only */
+    --ink: #142036;            /* canvas only */
     --ink-2: CanvasText;
-    --ink-3: #69696f;          /* canvas only */
+    --ink-3: #586783;          /* canvas only */
     --ink-4: GrayText;
     --placeholder: GrayText;
     --ink-inv: Canvas;
@@ -638,11 +682,5 @@
     --logo-facet-1: CanvasText;
     --logo-facet-2: CanvasText;
     --logo-seam: Canvas;
-    --prism-a: Canvas;
-    --prism-b: Canvas;
-    --prism-c: Canvas;
-    --prism-edge: CanvasText;
-    --beam-core: CanvasText;
-    --beam-halo: transparent;
   }
 }

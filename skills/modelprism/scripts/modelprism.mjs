@@ -461,24 +461,32 @@ var ZH_CN = {
 function getDictionary(locale = "en-US") {
   return locale === "zh-CN" ? ZH_CN : EN_US;
 }
-var LOW_NEIGHBOR_SCORE_CUTOFF = 82;
+var LOW_NEIGHBOR_SCORE_CUTOFF = 90;
 var ABG_CORE_MODE_CUTOFFS = {
-  quick: 74,
-  stealth: 78,
-  standard: 82,
-  deep: 84
+  quick: 87,
+  stealth: 88,
+  standard: 90,
+  deep: 91
 };
 var ABG_CORE_SMALL_N_MAX_REF_REPS = 3;
 var ABG_CORE_SMALL_N_MAX_QUERY_REPS = 2;
-var ABG_CORE_SMALL_N_MIN_SCORE = 72;
+var ABG_CORE_SMALL_N_MIN_SCORE = 84;
 var ABG_CORE_SMALL_N_MIN_SCORE_U = 80;
 var ABG_CORE_SMALL_N_MIN_SCORE_U_WITH_GAP = 76;
 var ABG_CORE_SMALL_N_MIN_GAP_U = 6;
-var ABG_CORE_SMALL_N_MIN_GAP12 = 4;
-var ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE = 58;
+var ABG_CORE_SMALL_N_MIN_GAP12 = 3;
+var ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE = 74;
 var ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U = 86;
-var ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 = 9;
+var ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 = 5;
 var ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U = 12;
+var ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE = 84;
+var ABG_CORE_GEOMETRY_RESCUE_MIN_GAP12 = 10;
+var ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_U = 82;
+var ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_U = 12;
+var ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_E = 83;
+var ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_E = 12;
+var ABG_CORE_GEOMETRY_RESCUE_MIN_ALIGNED_RATE = 0.7;
+var ABG_CORE_GEOMETRY_RESCUE_MAX_EXCESS_DISPERSION = 0.05;
 var ABG_CORE_MAX_EXCESS_DISPERSION = 0.08;
 var LOW_NEIGHBOR_COPY_ZH = "\u672A\u80FD\u53EF\u9760\u5F52\u56E0\uFF0C\u539F\u56E0\u5F85\u6838\u5B9E";
 var LOW_NEIGHBOR_COPY_EN = "Attribution inconclusive, cause unknown";
@@ -8596,7 +8604,7 @@ function applySignatureCheckToReport(report, signatureCheck) {
     const sameBaseTopAgent = report.topCandidate && report.topCandidate.agentEnrollment && report.topCandidate.modelId !== report.claimedModelResolved.modelId && report.topCandidate.agentEnrollment.baseModelId.toLowerCase() === report.claimedModelResolved.modelId.toLowerCase() && report.topCandidate.metrics.energy_reg <= report.claimedModelResolved.metrics.energy_reg ? report.topCandidate : null;
     const matchedCandidate = sameBaseTopAgent ?? report.claimedModelResolved;
     const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
-    const claimedDisplay = formatModelDisplayLabel(
+    const claimedDisplay = report.claimedModelResolved.displayNameZh ? report.locale === "zh-CN" ? report.claimedModelResolved.displayNameZh : report.claimedModelResolved.displayName : formatModelDisplayLabel(
       report.claimedModelResolved.modelId,
       report.claimedModelResolved.agentEnrollment
     );
@@ -8659,9 +8667,14 @@ function evaluateAttributionGate(params) {
   const gateThresh = selectThreshold(thresholds, queryCells, true, void 0, refMedianN);
   const protCutoffs = thresholds.cutoffs[gateThresh.protocol] ?? thresholds.cutoffs[protocol];
   const tauU = protCutoffs?.u_reg_clipped?.tau_mid;
+  const tauE = protCutoffs?.energy_reg?.tau_mid;
   const top1ScoreU = topCandidate.metrics.u_reg_clipped !== null && tauU !== void 0 && tauU > 0 ? distanceToMatchScore(topCandidate.metrics.u_reg_clipped, tauU) : null;
   const rivalScoreU = rivalCandidate && rivalCandidate.metrics.u_reg_clipped !== null && tauU !== void 0 && tauU > 0 ? distanceToMatchScore(rivalCandidate.metrics.u_reg_clipped, tauU) : null;
   const gapU = top1ScoreU !== null && rivalScoreU !== null ? top1ScoreU - rivalScoreU : null;
+  const top1ScoreE = tauE !== void 0 && tauE > 0 ? distanceToMatchScore(topCandidate.metrics.energy_reg, tauE) : null;
+  const rivalScoreE = rivalCandidate && tauE !== void 0 && tauE > 0 ? distanceToMatchScore(rivalCandidate.metrics.energy_reg, tauE) : null;
+  const gapE = top1ScoreE !== null && rivalScoreE !== null ? top1ScoreE - rivalScoreE : null;
+  const alignedRate = topCandidate.sharedCells > 0 && typeof topCandidate.alignedCells === "number" ? topCandidate.alignedCells / topCandidate.sharedCells : 0;
   const gap12 = rivalCandidate ? topCandidate.matchScore - rivalCandidate.matchScore : topCandidate.matchScore;
   const excessDispersion = top1RefCells ? computeExcessDispersion(top1RefCells, queryCells) : null;
   const passModeCutoff = topCandidate.matchScore >= modeCutoff;
@@ -8669,10 +8682,11 @@ function evaluateAttributionGate(params) {
   const passSmallNCore = hasSmallSampleSide && topCandidate.matchScore >= ABG_CORE_SMALL_N_MIN_SCORE && top1ScoreU !== null && gap12 >= ABG_CORE_SMALL_N_MIN_GAP12 && (top1ScoreU >= ABG_CORE_SMALL_N_MIN_SCORE_U || top1ScoreU >= ABG_CORE_SMALL_N_MIN_SCORE_U_WITH_GAP && gapU !== null && gapU >= ABG_CORE_SMALL_N_MIN_GAP_U);
   const passStealthSparseURescue = mode === "stealth" && queryMedianN !== null && queryMedianN <= ABG_CORE_SMALL_N_MAX_QUERY_REPS && topCandidate.matchScore >= ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE && top1ScoreU !== null && top1ScoreU >= ABG_CORE_STEALTH_U_RESCUE_MIN_SCORE_U && gap12 >= ABG_CORE_STEALTH_U_RESCUE_MIN_GAP12 && gapU !== null && gapU >= ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U;
   const passSmallNRescue = passSmallNCore || passStealthSparseURescue;
+  const passGeometryRescue = (mode === "standard" || mode === "deep") && topCandidate.sharedCells >= 12 && topCandidate.matchScore >= ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE && gap12 >= ABG_CORE_GEOMETRY_RESCUE_MIN_GAP12 && top1ScoreU !== null && top1ScoreU >= ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_U && gapU !== null && gapU >= ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_U && top1ScoreE !== null && top1ScoreE >= ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_E && gapE !== null && gapE >= ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_E && alignedRate >= ABG_CORE_GEOMETRY_RESCUE_MIN_ALIGNED_RATE && (excessDispersion === null || excessDispersion <= ABG_CORE_GEOMETRY_RESCUE_MAX_EXCESS_DISPERSION);
   const dispersionRejected = excessDispersion !== null && excessDispersion > ABG_CORE_MAX_EXCESS_DISPERSION;
-  const candidateCleared = passModeCutoff || passSmallNRescue;
+  const candidateCleared = passModeCutoff || passSmallNRescue || passGeometryRescue;
   const passed = candidateCleared && !dispersionRejected;
-  const reason = !candidateCleared ? "below_cutoff" : dispersionRejected ? "excess_dispersion" : passModeCutoff ? "mode_cutoff" : "small_n_rescue";
+  const reason = !candidateCleared ? "below_cutoff" : dispersionRejected ? "excess_dispersion" : passModeCutoff ? "mode_cutoff" : passSmallNRescue ? "small_n_rescue" : "geometry_rescue";
   return {
     policy: "abg-core",
     mode,
@@ -8828,18 +8842,17 @@ function candidateEffectiveMetric(metrics, thresh) {
   }
   return { metric: "energy_reg", dist: metrics.energy_reg, tau: thresh.tauEnergy };
 }
-var ATTRIBUTION_U_SQRT_SCALE = 0.72;
 function attributionCompositeRatio(metrics, tauEnergy, tauHybrid, tauU) {
   const uSqrt = metrics.u_reg_sqrt_mean;
   if (uSqrt != null && Number.isFinite(uSqrt) && tauU != null && Number.isFinite(tauU) && tauU > 0) {
-    return (0.25 * (metrics.energy_reg / tauEnergy) + 0.35 * (uSqrt / tauU) + 0.4 * (metrics.hybrid / tauHybrid)) / ATTRIBUTION_U_SQRT_SCALE;
+    return 0.25 * (metrics.energy_reg / tauEnergy) + 0.35 * (uSqrt / tauU) + 0.4 * (metrics.hybrid / tauHybrid);
   }
   return 0.5 * (metrics.energy_reg / tauEnergy) + 0.5 * (metrics.hybrid / tauHybrid);
 }
 function countAlignedCells(cellMetrics, tauEnergy, tauHybrid, tauU) {
   let aligned = 0;
   for (const cm of cellMetrics) {
-    const r = cm.u_reg_clipped !== null && tauU > 0 ? (0.25 * (cm.energy_reg / tauEnergy) + 0.35 * (cm.u_reg_clipped / tauU) + 0.4 * (cm.hybrid / tauHybrid)) / ATTRIBUTION_U_SQRT_SCALE : 0.5 * (cm.energy_reg / tauEnergy) + 0.5 * (cm.hybrid / tauHybrid);
+    const r = cm.u_reg_clipped !== null && tauU > 0 ? 0.25 * (cm.energy_reg / tauEnergy) + 0.35 * (cm.u_reg_clipped / tauU) + 0.4 * (cm.hybrid / tauHybrid) : 0.5 * (cm.energy_reg / tauEnergy) + 0.5 * (cm.hybrid / tauHybrid);
     if (r <= 1) aligned += 1;
   }
   return aligned;
@@ -9060,13 +9073,16 @@ async function verifyEndpoint(options) {
     candidates.push({
       modelId: model.id,
       displayName: model.displayName,
+      ...model.displayNameZh ? { displayNameZh: model.displayNameZh } : {},
+      ...model.sourceLabel ? { sourceLabel: model.sourceLabel } : {},
+      ...model.description ? { description: model.description } : {},
       vendor: model.vendor,
       family: model.family,
       sublineage: model.sublineage,
       signatureSwatches: model.signatureSwatches.length > 0 ? model.signatureSwatches : extractQuerySwatches(refCells),
       sharedCells: agg.sharedCells.length,
       alignedCells,
-      matchScore: distanceToMatchScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
+      matchScore: distanceToCompositeColorScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
       metrics: agg.metrics,
       sameFamilyAsClaimed: claimedRef ? model.family === claimedRef.family : false,
       sameModelVariantAsClaimed: isSameBaseModelPair(claimedDescriptor, model),
@@ -9167,8 +9183,8 @@ async function verifyEndpoint(options) {
   const hasRoutingOrTokenMutation = anomalies.some(
     (a) => a.code === "mixed_upstream_telemetry" || a.code === "input_token_variance"
   );
-  const claimedDisplay = claimedRef ? formatModelDisplayLabel(claimedRef.id, claimedRef.agentEnrollment) : formatModelDisplayLabel(options.claimedModel);
-  const topDisplay = topCandidate ? formatModelDisplayLabel(topCandidate.modelId, topCandidate.agentEnrollment) : null;
+  const claimedDisplay = claimedRef ? claimedRef.displayNameZh ? locale === "zh-CN" ? claimedRef.displayNameZh : claimedRef.displayName : formatModelDisplayLabel(claimedRef.id, claimedRef.agentEnrollment) : formatModelDisplayLabel(options.claimedModel);
+  const topDisplay = topCandidate ? topCandidate.displayNameZh ? locale === "zh-CN" ? topCandidate.displayNameZh : topCandidate.displayName : formatModelDisplayLabel(topCandidate.modelId, topCandidate.agentEnrollment) : null;
   let sameBaseAgentMatch = null;
   if (!claimedRef || !claimedCandidate) {
     const missingStealthBaseline = Boolean(claimedRef) && !claimedCandidate && isImplicit && (!claimedRef?.implicitCells || Object.keys(claimedRef.implicitCells).length < 2);
@@ -9247,7 +9263,7 @@ async function verifyEndpoint(options) {
     const suspiciousCeiling = tau * 1.35;
     const topIsSameBaseAgentCluster = topCandidate !== null && isSameBaseModelPair(claimedRef, topCandidate);
     const topIsClaimedOrTwin = topCandidate !== null && (topCandidate.modelId === claimedCandidate.modelId || topIsSameBaseAgentCluster);
-    const hasBetterOther = topCandidate !== null && topCandidate.modelId !== claimedCandidate.modelId && !topIsSameBaseAgentCluster && !claimedRef.isCustom && attrTop < attrClaimed - 0.25 && topCandidate.metrics.energy_reg < claimedCandidate.metrics.energy_reg && topCandidate.metrics.hybrid < claimedCandidate.metrics.hybrid;
+    const hasBetterOther = topCandidate !== null && topCandidate.modelId !== claimedCandidate.modelId && !topIsSameBaseAgentCluster && !claimedRef.isCustom && attrTop < attrClaimed - 0.18 && topCandidate.metrics.energy_reg < claimedCandidate.metrics.energy_reg && topCandidate.metrics.hybrid < claimedCandidate.metrics.hybrid;
     if (options.scoringMode === "subagent_self_audit" && !claimedRef.agentEnrollment && topIsSameBaseAgentCluster && topCandidate) {
       const topAgentCells = modelCellsCache.get(topCandidate.modelId);
       const topAgentSharedNs = [];
@@ -9390,12 +9406,12 @@ async function verifyEndpoint(options) {
     } else {
       verdict = "mismatch";
       const otherTop = topCandidate !== null && topCandidate.modelId !== claimedCandidate.modelId && !topIsSameBaseAgentCluster;
-      const confirmedSwap = !lowNeighbors && otherTop && (attributionGate.reason === "small_n_rescue" || (thresh.stageUsed === "stage1" ? topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.05 && topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.15 && (attrSecond - attrTop >= 0.06 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75) : topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.15 && topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.25));
+      const confirmedSwap = !lowNeighbors && otherTop && (attributionGate.reason === "small_n_rescue" || attributionGate.reason === "geometry_rescue" || (thresh.stageUsed === "stage1" ? topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.05 && topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.15 && (attrSecond - attrTop >= 0.045 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75) : topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.15 && topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.25));
       if (lowNeighbors) {
         attributionConfirmed = false;
         sameFamilyDowngrade = false;
         recommendStage2 = thresh.stageUsed === "stage1";
-        const hasStrongNearClue = otherTop && topCandidate !== null && attributionGate.reason !== "excess_dispersion" && (attributionGate.excessDispersion === null || attributionGate.excessDispersion <= 0.04) && (attributionGate.gap12 ?? 0) >= 12 && ((attributionGate.top1ScoreU ?? 0) >= 68 || topCandidate.matchScore >= 68 && topCandidate.sameFamilyAsClaimed);
+        const hasStrongNearClue = otherTop && topCandidate !== null && attributionGate.reason !== "excess_dispersion" && (attributionGate.excessDispersion === null || attributionGate.excessDispersion <= 0.04) && (attributionGate.gap12 ?? 0) >= 7 && ((attributionGate.top1ScoreU ?? 0) >= 68 || topCandidate.matchScore >= 75 && topCandidate.sameFamilyAsClaimed);
         if (hasStrongNearClue && topCandidate) {
           headline = dict.verdictHeadlines.mismatchNearNeighborClue(
             claimedDisplay,
@@ -11973,7 +11989,8 @@ function renderForensicsMarkdownReport(options) {
     if (ep.verdict.topCandidates.length > 0) {
       const topRanked = ep.verdict.topCandidates.slice(0, 5).map((c) => {
         const alignTxt = typeof c.alignedCells === "number" && c.sharedCells > 0 ? isZh ? `\uFF0C${c.alignedCells}/${c.sharedCells} \u683C\u8D34\u5408` : `, ${c.alignedCells}/${c.sharedCells} cells` : "";
-        return `\`${formatModelDisplayLabel(c.modelId, c.agentEnrollment)}\` (${c.matchScore}/100${alignTxt})`;
+        const label = c.displayNameZh ? isZh ? `${c.displayNameZh} (${c.modelId})` : `${c.displayName} (${c.modelId})` : formatModelDisplayLabel(c.modelId, c.agentEnrollment);
+        return `\`${label}\` (${c.matchScore}/100${alignTxt})`;
       }).join(isZh ? "\uFF1B" : "; ");
       lines.push(`- **${isZh ? "\u6700\u63A5\u8FD1\u6A21\u578B Top-5" : "Top-5 closest models"}**\uFF1A${topRanked}`);
     }
@@ -11988,6 +12005,16 @@ function renderForensicsMarkdownReport(options) {
       lines.push(
         `- **${isZh ? "\u6700\u8FD1\u90BB\u5B50\u4EE3\u7406\u5C01\u88C5\u57FA\u51C6\u63D0\u793A" : "Nearest Agent-Baseline Notice"}**\uFF1A${agentNotice.message}`
       );
+    }
+    const describedWeight = ep.verdict.verdict === "match" && ep.verdict.claimedModelResolved?.description ? ep.verdict.claimedModelResolved : ep.verdict.topCandidate?.description ? ep.verdict.topCandidate : null;
+    if (describedWeight?.description) {
+      const descText = describedWeight.description[locale]?.trim() || describedWeight.description["zh-CN"]?.trim() || describedWeight.description["en-US"]?.trim() || "";
+      if (descText) {
+        const wName = describedWeight.displayNameZh ? isZh ? describedWeight.displayNameZh : describedWeight.displayName : describedWeight.displayName || describedWeight.modelId;
+        lines.push(
+          `- **${isZh ? `\u5173\u4E8E\u8BE5\u6743\u91CD\u7684\u8BF4\u660E\uFF08${wName}\uFF09` : `About this weight (${wName})`}**\uFF1A${descText.replace(/\n+/g, " ")}`
+        );
+      }
     }
     const sig = options.sigChecks?.[ep.label];
     if (sig) {
@@ -12164,8 +12191,8 @@ async function generateSubagentAuditPlan(options = {}) {
       j.lang
     )
   }));
-  const modeDescZh = spec.suite === "mixed" ? "\u63A8\u8350\u8054\u5408\u6A21\u5F0F\uFF08\u9690\u5F0F 32 + \u663E\u5F0F 40\uFF0C\u517C\u987E\u9632\u8BC6\u522B\u4E0E\u9AD8\u7F6E\u4FE1\u663E\u5F0F\u6307\u7EB9\uFF09" : spec.suite === "implicit_css" ? "\u9690\u5F0F\u524D\u7AEF CSS \u914D\u8272\u6A21\u5F0F\uFF08\u6297\u7F16\u7801\u52A9\u624B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5E72\u6270\uFF0C\u8986\u76D6 213/224 \u5957\u57FA\u7EBF\uFF09" : "\u6807\u51C6\u8272\u5F69\u6307\u7EB9\u6A21\u5F0F\uFF08\u8986\u76D6\u5168\u5E93 224 \u5957\u57FA\u7EBF\uFF09";
-  const modeDescEn = spec.suite === "mixed" ? "Recommended combined mode (32 Stealth + 40 Explicit for both anti-evasion and dense explicit confirmation)" : spec.suite === "implicit_css" ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 213/224 baselines)" : "Standard color fingerprint mode (covers all 224 baselines in the library)";
+  const modeDescZh = spec.suite === "mixed" ? "\u63A8\u8350\u8054\u5408\u6A21\u5F0F\uFF08\u9690\u5F0F 32 + \u663E\u5F0F 40\uFF0C\u517C\u987E\u9632\u8BC6\u522B\u4E0E\u9AD8\u7F6E\u4FE1\u663E\u5F0F\u6307\u7EB9\uFF09" : spec.suite === "implicit_css" ? "\u9690\u5F0F\u524D\u7AEF CSS \u914D\u8272\u6A21\u5F0F\uFF08\u6297\u7F16\u7801\u52A9\u624B\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5E72\u6270\uFF0C\u8986\u76D6 215/226 \u5957\u57FA\u7EBF\uFF09" : "\u6807\u51C6\u8272\u5F69\u6307\u7EB9\u6A21\u5F0F\uFF08\u8986\u76D6\u5168\u5E93 226 \u5957\u57FA\u7EBF\uFF09";
+  const modeDescEn = spec.suite === "mixed" ? "Recommended combined mode (32 Stealth + 40 Explicit for both anti-evasion and dense explicit confirmation)" : spec.suite === "implicit_css" ? "Stealth implicit CSS mode (resilient to coding-agent system prompt bias, covers 215/226 baselines)" : "Standard color fingerprint mode (covers all 226 baselines in the library)";
   const outputNoteZh = spec.suite === "implicit_css" || spec.suite === "mixed" ? "\u90E8\u5206\u7F16\u7801\u52A9\u624B\u5B50\u4EE3\u7406\u5728\u8F93\u51FA CSS \u4EE3\u7801\u65F6\u53EF\u80FD\u9644\u5E26\u7B80\u77ED\u8BF4\u660E\u6587\u5B57" : "\u6BCF\u9898\u8F93\u51FA\u6781\u77ED";
   const outputNoteEn = spec.suite === "implicit_css" || spec.suite === "mixed" ? "coding subagents may occasionally include brief explanations alongside CSS snippets" : "each reply is tiny";
   return {

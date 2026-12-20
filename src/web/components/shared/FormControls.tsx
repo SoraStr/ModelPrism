@@ -272,36 +272,30 @@ export const PresetModeGrid: React.FC<PresetModeGridProps> = ({
     featured?: boolean;
   }> = [
     {
-      key: "recommended",
-      title: locale === "zh-CN" ? "混合实验" : "Mixed (beta)",
-      n: 72,
-      sub: locale === "zh-CN" ? "隐式 32 + 显式 40" : "32 Stealth + 40 Explicit",
-    },
-    {
-      key: "quick",
-      title: locale === "zh-CN" ? "快速" : "Quick",
-      n: 30,
-      sub: locale === "zh-CN" ? "显式 · 基础" : "Explicit · Fast",
-    },
-    {
       key: "standard",
       featured: !isCrossProvider,
       title: locale === "zh-CN" ? "标准" : "Standard",
       n: 60,
-      sub: locale === "zh-CN" ? "显式 · 均衡" : "Explicit · Balanced",
+      sub: locale === "zh-CN" ? "显式 / 均衡" : "Explicit / Balanced",
     },
     {
       key: "deep",
       featured: isCrossProvider,
       title: locale === "zh-CN" ? "深度" : "Deep",
       n: 120,
-      sub: isCrossProvider ? "20×6" : locale === "zh-CN" ? "显式 · 全面" : "Explicit · Full",
+      sub: isCrossProvider ? "20×6" : locale === "zh-CN" ? "显式 / 全面" : "Explicit / Full",
     },
     {
       key: "stealth",
       title: locale === "zh-CN" ? "伪装" : "Stealth",
       n: 32,
-      sub: locale === "zh-CN" ? "隐式 · 防识别" : "Implicit · Stealth",
+      sub: locale === "zh-CN" ? "隐式 / 防识别" : "Implicit / Stealth",
+    },
+    {
+      key: "recommended",
+      title: locale === "zh-CN" ? "混合实验" : "Mixed (beta)",
+      n: 72,
+      sub: locale === "zh-CN" ? "隐式 32 + 显式 40" : "32 Stealth + 40 Explicit",
     },
   ];
 

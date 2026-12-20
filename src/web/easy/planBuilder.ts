@@ -178,7 +178,7 @@ function formatAbgRejectionReason(report: VerificationReport, locale: Locale): s
       ? `观测到回答分散度偏高（Δ=${gate.excessDispersion.toFixed(3)} > 0.080），可能存在多供应商路由或混合渠道。`
       : `Observed elevated reply dispersion (Δ=${gate.excessDispersion.toFixed(3)} > 0.080), which may reflect multi-provider routing or mixed channels.`;
   }
-  const cutoff = gate?.modeCutoff ?? 74;
+  const cutoff = gate?.modeCutoff ?? 87;
   return zh
     ? `与模型库前 10 名匹配度均低于 ${cutoff} 分，可能是混用渠道、系统提示词干扰或未收录模型。`
     : `All Top-10 library matches scored below ${cutoff}, pointing to mixed channels, system-prompt interference, or an unlisted model.`;

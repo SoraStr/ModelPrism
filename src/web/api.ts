@@ -59,6 +59,7 @@ import {
   saveBrowserCustomBaseline,
   validateBaselineModelOrThrow,
 } from "./browserStore.js";
+import { extractModelSpectrumHexes } from "./components/shared/SpectrumRibbon.js";
 import type {
   AuditResultPayload,
   AuditRoundUsage,
@@ -119,8 +120,10 @@ function summarizeLibraryModel(model: ReferenceModel): LibraryModelSummary {
       totalPoints += c.rgb.length;
     }
   }
+  const spectrumRibbon = extractModelSpectrumHexes(cells, implicitCells, cotCells, 2);
   return {
     ...rest,
+    ...(spectrumRibbon.length > 0 ? { spectrumRibbon } : {}),
     hasImplicitCanary: implicitCellCount > 0,
     implicitCellCount,
     hasCotProfile: cotCellCount > 0,

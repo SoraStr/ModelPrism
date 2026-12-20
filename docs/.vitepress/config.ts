@@ -12,7 +12,7 @@ export default defineConfig({
   lastUpdated: false,
   head: [
     ["link", { rel: "icon", type: "image/svg+xml", href: PRISM_FAVICON }],
-    ["meta", { name: "theme-color", content: "#3757df" }],
+    ["meta", { name: "theme-color", content: "#305eca" }],
   ],
   markdown: {
     theme: {

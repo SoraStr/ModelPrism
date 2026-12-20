@@ -10,6 +10,13 @@ import type {
 } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import { renderMidifiedText, rgb255ToHex, safeCssHex } from "../utils/color.js";
+import {
+  IconCircleCheck,
+  IconCircleX,
+  IconInfo,
+  IconTriangleAlert,
+} from "./shared/BrandIcons.js";
+import { resolveDescribedWeight, WeightInfoPill } from "./shared/WeightInfoPill.js";
 
 export interface FactEntry {
   label: string;
@@ -21,7 +28,8 @@ export interface FactEntry {
 export const ScoreBreakdownStrip: React.FC<{
   breakdown: CompositeScoreBreakdown;
   baseLabel: string;
-}> = ({ breakdown, baseLabel }) => {
+  isMatch?: boolean;
+}> = ({ breakdown, baseLabel, isMatch = false }) => {
   const hasVisibleAdjustments = breakdown.adjustments.length > 0;
   if (!hasVisibleAdjustments && breakdown.finalScore === breakdown.baseColorScore) {
     return null;
@@ -33,16 +41,19 @@ export const ScoreBreakdownStrip: React.FC<{
         <b>{breakdown.baseColorScore}</b>
       </span>
       {breakdown.adjustments.map((adj) => {
+        const isMildNoise = isMatch && adj.category !== "integrity_cap" && adj.delta < 0 && adj.delta >= -3;
         const cls =
           adj.category === "integrity_cap"
             ? "sb-chip is-bad"
-            : adj.category === "channel_purity"
-              ? adj.delta < 0
-                ? "sb-chip is-warn"
-                : "sb-chip"
-              : adj.delta > 0
-                ? "sb-chip is-ok"
-                : "sb-chip";
+            : isMildNoise
+              ? "sb-chip"
+              : adj.category === "channel_purity"
+                ? adj.delta < 0
+                  ? "sb-chip is-warn"
+                  : "sb-chip"
+                : adj.delta > 0
+                  ? "sb-chip is-ok"
+                  : "sb-chip";
         const valText =
           adj.delta !== 0
             ? adj.delta > 0
@@ -417,108 +428,56 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
 
   const slotCount = Math.max(12, Math.min(120, totalExpected || 30));
 
-  const renderLinearRuler = () => {
+  const isZh = locale === "zh-CN";
+
+  const renderDaylightRuler = () => {
     if (!rulerData) return null;
-    const { d, tau, driftMax, colorVar } = rulerData;
-    const step0 = Math.max(driftMax * 1.4, tau * 2.2, d * 1.18, 0.1);
+    const { d, tau, driftMax } = rulerData;
+    const step0 = Math.max(driftMax * 1.35, tau * 2.1, d * 1.18, 0.1);
     const step = niceStep(step0);
     const max = Math.ceil(step0 / step) * step;
     const pct = (v: number) => Math.max(0, Math.min(100, (v / max) * 100));
     const b1 = pct(tau);
     const b2 = pct(driftMax);
     const pinLeft = pinReady ? pct(d) : 0;
-    const zone = d <= tau ? "ok" : d <= driftMax ? "warn" : "bad";
-    const driftRatioLabel = `${(driftMax / Math.max(tau, 1e-6)).toFixed(2)} τ`;
-
-    const tickValues: number[] = [];
-    for (let v = 0; v <= max + 1e-9; v += step) {
-      tickValues.push(Number(v.toFixed(4)));
-    }
 
     return (
-      <>
-        <div
-          className="ruler"
-          role="img"
-          aria-label={
-            locale === "zh-CN"
-              ? `能量距离 ${d.toFixed(4)}，判定阈值 τ ${tau.toFixed(4)}`
-              : `Energy distance ${d.toFixed(4)}, threshold tau ${tau.toFixed(4)}`
-          }
-        >
-          <div className="track">
-            <span className={`z ok${zone === "ok" ? " is-active" : ""}`} style={{ width: `${b1}%` }} />
-            <span
-              className={`z warn${zone === "warn" ? " is-active" : ""}`}
-              style={{ width: `${Math.max(0, b2 - b1)}%` }}
-            />
-            <span
-              className={`z bad${zone === "bad" ? " is-active" : ""}`}
-              style={{ width: `${Math.max(0, 100 - b2)}%` }}
-            />
-          </div>
-
-          {tickValues.map((tv, i) => (
-            <React.Fragment key={tv}>
-              <span className="tick" style={{ left: `${pct(tv)}%` }} />
-              <span
-                className={`tl${i === 0 ? " is-first" : ""}${
-                  i === tickValues.length - 1 ? " is-last" : ""
-                }${i % 2 === 1 ? " is-alt" : ""}`}
-                style={{ left: `${pct(tv)}%` }}
-              >
-                {tv.toFixed(2)}
-              </span>
-            </React.Fragment>
-          ))}
-
-          <span className="tau" style={{ left: `${b1}%` }} />
-          <span className="tau-l" style={{ left: `${b1}%` }}>
-            τ {tau.toFixed(4)}
+      <div
+        className="distance"
+        role="img"
+        aria-label={
+          isZh
+            ? `分布距离 ${d.toFixed(4)}，判定门槛 τ ${tau.toFixed(4)}`
+            : `Distribution distance ${d.toFixed(4)}, threshold tau ${tau.toFixed(4)}`
+        }
+      >
+        <div className="distance-top">
+          <span>
+            <i className="dot" aria-hidden="true" />
+            {isZh ? "实测距离 d" : "Observed d"} <b>{d.toFixed(4)}</b>
           </span>
+          <span>
+            <i className="dash" aria-hidden="true" />
+            {isZh ? "门槛 τ" : "Cutoff τ"} <b>{tau.toFixed(4)}</b>
+          </span>
+        </div>
 
-          <span
-            className="pin"
-            style={
-              {
-                left: `${pinLeft}%`,
-                "--c": `var(--${colorVar})`,
-              } as React.CSSProperties
-            }
+        <div className="dl-gauge">
+          <div className="dl-gauge-safe" style={{ width: `${b1}%` }} />
+          <div
+            className="dl-gauge-warn"
+            style={{ left: `${b1}%`, width: `${Math.max(0, b2 - b1)}%` }}
           />
-          <span
-            className="pin-l"
-            style={
-              {
-                left: `${pinLeft}%`,
-                "--c": `var(--${colorVar})`,
-              } as React.CSSProperties
-            }
-          >
-            d {d.toFixed(4)}
-          </span>
+          <div className="dl-gauge-tau" style={{ left: `${b1}%` }} />
+          <div className="dl-gauge-pin" style={{ left: `${pinLeft}%` }} />
         </div>
 
-        <p className="ruler-readout" aria-hidden="true">
-          <span>d {d.toFixed(4)}</span>
-          <span>τ {tau.toFixed(4)}</span>
-        </p>
-
-        <div className="ruler-zones" aria-hidden="true">
-          <span className="ok">
-            <i />
-            {strings.results.gaugeSafe} ≤ τ
-          </span>
-          <span className="warn">
-            <i />
-            {strings.results.gaugeBorderline} ≤ {driftRatioLabel}
-          </span>
-          <span className="bad">
-            <i />
-            {strings.results.gaugeMismatch} &gt; {driftRatioLabel}
-          </span>
+        <div className="distance-ends">
+          <small>0.00</small>
+          <span>{isZh ? "距离越小，回答分布越接近" : "Smaller distance means closer distribution"}</span>
+          <small>{max.toFixed(2)}</small>
         </div>
-      </>
+      </div>
     );
   };
 
@@ -564,16 +523,7 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
   };
 
   const showRuler = phase === "done" && Boolean(rulerData);
-  // Compare carries its own per-side acquisition rows above the sheet.
-  const showStrip = !showRuler && !(mode === "compare" && phase === "running");
-  const showGauge = showRuler || showStrip;
-
-  const scorePct =
-    phase === "running"
-      ? totalExpected > 0
-        ? (samples.length / totalExpected) * 100
-        : 0
-      : animatedScore;
+  const showStrip = !showRuler && phase === "running" && mode !== "compare";
 
   const proofToneClass =
     phase === "done"
@@ -586,6 +536,64 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
             : ""
       : "";
 
+  const isCleanMatch = Boolean(
+    phase === "done" &&
+      mode === "verify" &&
+      verifyReport &&
+      verifyReport.verdict === "match" &&
+      !verifyReport.insufficientData &&
+      !verifyReport.insufficientReference &&
+      verifyReport.scoreBreakdown?.standardScore?.reason !== "coverage"
+  );
+
+  const isScoreUnavailable =
+    phase === "idle" ||
+    (mode === "verify" && verifyReport?.verdict === "unknown") ||
+    (mode === "compare" && compareReport?.verdict === "insufficient_data");
+
+  const scoreTitle =
+    phase === "running"
+      ? isZh
+        ? "已回收样本"
+        : "Samples collected"
+      : mode === "compare"
+        ? isZh
+          ? "两端相似指数"
+          : "Similarity Index"
+        : phase === "done" && verifyReport?.scoreBreakdown?.standardScore?.reason === "coverage"
+          ? strings.results.limitedCoverage
+          : phase === "done" &&
+              verifyReport?.stageUsed === "stage1" &&
+              verifyReport.attributionGate?.mode === "quick"
+            ? strings.results.screeningLabel
+            : isZh
+              ? "指纹贴合指数"
+              : "Match Index";
+
+  const scoreSubCaption =
+    phase === "done" && mode === "verify" && !isScoreUnavailable
+      ? isZh
+        ? "非纯血概率，88–99 属正常区间"
+        : "Not purity %, 88–99 is typical"
+      : phase === "done" && mode === "compare" && !isScoreUnavailable
+        ? isZh
+          ? "衡量两端颜色分布贴合度"
+          : "Distribution closeness index"
+        : null;
+
+  const VerdictIcon = stampMeta.cls.includes("ok")
+    ? IconCircleCheck
+    : stampMeta.cls.includes("bad")
+      ? IconCircleX
+      : stampMeta.cls.includes("warn")
+        ? IconTriangleAlert
+        : IconInfo;
+
+  const describedWeight =
+    phase === "done" && mode === "verify"
+      ? resolveDescribedWeight(verifyReport, locale)
+      : null;
+
   return (
     <section
       className={`proof${phase === "idle" ? " is-idle" : ""}${
@@ -593,176 +601,187 @@ export const ProofSheet: React.FC<ProofSheetProps> = ({
       }${proofToneClass}`.trim()}
       aria-live="polite"
     >
-      <div>
-        <div className={`stamp ${stampMeta.cls}`.trim()}>{stampMeta.text}</div>
-        <h1 className="headline">{renderMidifiedText(headlineText)}</h1>
-        {summaryText && <p className="summary">{renderMidifiedText(summaryText)}</p>}
-        {phase === "done" &&
-          mode === "verify" &&
-          verifyReport?.scoreBreakdown &&
-          !verifyReport.insufficientData &&
-          !verifyReport.insufficientReference &&
-          verifyReport.verdict !== "unknown" && (
-            <ScoreBreakdownStrip
-              breakdown={verifyReport.scoreBreakdown}
-              baseLabel={strings.results.scoreBaseLabel}
-            />
-          )}
-        {(anomalies.length > 0 ||
-          (phase === "done" &&
-            mode === "verify" &&
-            (Boolean(verifyReport?.rareColorEvidence?.hits.length) ||
-              Boolean(verifyReport?.nearestAgentBaselineNotice)))) && (
-          <ul className="anomaly-list">
-            {phase === "done" && mode === "verify" && verifyReport?.nearestAgentBaselineNotice && (
-              <li key="nearest-agent-baseline">
-                <span>
-                  <strong>
-                    {locale === "zh-CN" ? "最近邻命中子代理封装基准" : "Nearest Agent-Wrapped Baseline"}
-                  </strong>{" "}
-                  {verifyReport.nearestAgentBaselineNotice.message}
+      <div className="verdict-card">
+        <div className="verdict-grid">
+          <div className="verdict-word">
+            <div className="verdict-head-row">
+              {phase === "done" && (
+                <span className="verdict-icon-orb" aria-hidden="true">
+                  <VerdictIcon size={22} />
                 </span>
-              </li>
-            )}
-            {phase === "done" && mode === "verify" && verifyReport?.rareColorEvidence && (
-              <RareColorEvidenceItem
-                evidence={verifyReport.rareColorEvidence}
-                locale={locale}
-              />
-            )}
-            {anomalies.map((a) => (
-              <li key={a.code}>
+              )}
+              <div className={`stamp ${stampMeta.cls}`.trim()}>{stampMeta.text}</div>
+              {describedWeight && (
+                <WeightInfoPill candidate={describedWeight} locale={locale} />
+              )}
+            </div>
+
+            <h1 className="headline">{renderMidifiedText(headlineText)}</h1>
+            {summaryText && <p className="summary">{renderMidifiedText(summaryText)}</p>}
+
+            {isCleanMatch && (
+              <div className="purity-note" role="note">
+                <IconInfo size={15} />
                 <span>
-                  <strong>{a.title}</strong> {renderMidifiedText(a.detail)}
+                  {isZh ? (
+                    <>
+                      <b>为什么纯血模型通常不是 100？</b>
+                      单次 60 题随机采样存在自然波动，真实模型的贴合指数通常落在 <b>88–99</b>{" "}
+                      之间。未满 100 是正常采样方差，不代表被掺水或降级。
+                    </>
+                  ) : (
+                    <>
+                      <b>Why authentic models rarely score 100:</b>{" "}
+                      Random 60-probe sampling has natural variance, placing genuine endpoints in
+                      the <b>88–99</b> range. Below 100 is expected noise, not tampering.
+                    </>
+                  )}
                 </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <div
-        className={`readout${phase === "running" ? " is-count" : ""}`.trim()}
-        style={{ "--score": scorePct } as React.CSSProperties}
-      >
-        <div className="big-row">
-          <span
-            className="big"
-            style={
-              phase === "idle" ||
-              (mode === "verify" && verifyReport?.verdict === "unknown") ||
-              (mode === "compare" && compareReport?.verdict === "insufficient_data")
-                ? { color: "var(--ink-3)" }
-                : undefined
-            }
-          >
-            {phase === "idle"
-              ? "--"
-              : phase === "running"
-                ? String(samples.length)
-                : (mode === "verify" && verifyReport?.verdict === "unknown") ||
-                    (mode === "compare" && compareReport?.verdict === "insufficient_data")
-                  ? "--"
-                  : String(animatedScore)}
-          </span>
-          <span className="unit">{phase === "running" ? `/${totalExpected}` : "/100"}</span>
-        </div>
-        <div className="cap">
-          {phase === "running"
-            ? locale === "zh-CN"
-              ? "已回收样本"
-              : "Samples collected"
-            : mode === "compare"
-              ? strings.results.similarityScoreLabel
-              : phase === "done" && verifyReport?.scoreBreakdown?.standardScore?.reason === "coverage"
-                ? strings.results.limitedCoverage
-              : phase === "done" && verifyReport?.stageUsed === "stage1" &&
-                  verifyReport.attributionGate?.mode === "quick"
-                ? strings.results.screeningLabel
-                : strings.results.matchScoreLabel}
-        </div>
-      </div>
-
-      {showGauge && (
-        <div className="gauge">
-          {showRuler ? (
-            <>
-              <div className="gauge-h">
-                <b>{strings.results.gaugeTitle}</b>
-                <span>{strings.results.gaugeSubtitle}</span>
               </div>
-              {renderLinearRuler()}
-            </>
-          ) : (
-            <>
-              {renderAcqStrip()}
-              {phase === "running" && <AcqLegend strings={strings} />}
-            </>
+            )}
+
+            {phase === "done" &&
+              mode === "verify" &&
+              verifyReport?.scoreBreakdown &&
+              !verifyReport.insufficientData &&
+              !verifyReport.insufficientReference &&
+              verifyReport.verdict !== "unknown" && (
+                <ScoreBreakdownStrip
+                  breakdown={verifyReport.scoreBreakdown}
+                  baseLabel={strings.results.scoreBaseLabel}
+                  isMatch={isCleanMatch}
+                />
+              )}
+
+            {(anomalies.length > 0 ||
+              (phase === "done" &&
+                mode === "verify" &&
+                (Boolean(verifyReport?.rareColorEvidence?.hits.length) ||
+                  Boolean(verifyReport?.nearestAgentBaselineNotice)))) && (
+              <ul className="anomaly-list">
+                {phase === "done" &&
+                  mode === "verify" &&
+                  verifyReport?.nearestAgentBaselineNotice && (
+                    <li key="nearest-agent-baseline">
+                      <span>
+                        <strong>
+                          {isZh ? "最近邻命中子代理封装基准" : "Nearest Agent-Wrapped Baseline"}
+                        </strong>{" "}
+                        {verifyReport.nearestAgentBaselineNotice.message}
+                      </span>
+                    </li>
+                  )}
+                {phase === "done" && mode === "verify" && verifyReport?.rareColorEvidence && (
+                  <RareColorEvidenceItem
+                    evidence={verifyReport.rareColorEvidence}
+                    locale={locale}
+                  />
+                )}
+                {anomalies.map((a) => (
+                  <li key={a.code}>
+                    <span>
+                      <strong>{a.title}</strong> {renderMidifiedText(a.detail)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {phase !== "idle" && (
+            <div className="verdict-score">
+              <div className="score-hero-row">
+                <div className="score-num-wrap">
+                  <b style={isScoreUnavailable ? { color: "var(--ink-3)" } : undefined}>
+                    {phase === "running"
+                      ? String(samples.length)
+                      : isScoreUnavailable
+                        ? "--"
+                        : String(animatedScore)}
+                  </b>
+                  <span>{phase === "running" ? `/ ${totalExpected}` : "/ 100"}</span>
+                </div>
+                <div className="score-cap-meta">
+                  <span className="cap-title">{scoreTitle}</span>
+                  {scoreSubCaption && <span className="cap-sub">{scoreSubCaption}</span>}
+                </div>
+              </div>
+
+              {showRuler && renderDaylightRuler()}
+              {showStrip && (
+                <div>
+                  {renderAcqStrip()}
+                  <AcqLegend strings={strings} />
+                </div>
+              )}
+            </div>
           )}
         </div>
-      )}
+
+        {extraNotice && <div className="proof-extra-notice">{extraNotice}</div>}
+
+        <div className="actions">
+          {phase === "running" && onAbort && (
+            <button type="button" className="btn danger" onClick={onAbort}>
+              {mode === "compare" ? strings.compare.stopBtn : strings.check.stopBtn}
+            </button>
+          )}
+
+          {phase === "done" && canStage2 && onStage2 && (
+            <button type="button" className="btn primary" onClick={onStage2}>
+              {stage2Label ?? strings.results.stage2Btn(stage2ExtraCalls)}
+            </button>
+          )}
+
+          {phase === "done" &&
+            canStage2 &&
+            onStage2Append &&
+            stage2AppendExtraCalls != null && (
+              <button type="button" className="btn" onClick={onStage2Append}>
+                {strings.results.stage2AppendBtn(stage2AppendExtraCalls)}
+              </button>
+            )}
+
+          {phase === "done" && onExportJson && (
+            <button type="button" className="btn" onClick={onExportJson}>
+              {strings.results.exportBtn}
+            </button>
+          )}
+
+          {phase === "done" && mode === "verify" && onSaveBaseline && (
+            <button
+              type="button"
+              className="btn"
+              disabled={!canSaveBaseline || baselineSaved}
+              title={
+                !canSaveBaseline
+                  ? isZh
+                    ? "演示数据不可存为我的样本"
+                    : "Demo replays cannot be saved as references"
+                  : undefined
+              }
+              onClick={onSaveBaseline}
+            >
+              {baselineSaved ? strings.results.savedBaselineDone : strings.results.saveBaselineBtn}
+            </button>
+          )}
+
+          {phase === "done" && extraActions}
+        </div>
+      </div>
 
       {facts.length > 0 && (
-        <dl className="facts">
+        <dl className="facts-bar" style={{ marginTop: "8px" }}>
           {facts.map((f) => (
             <div key={f.label}>
               <dt>{f.label}</dt>
-              <dd className={f.plain ? "is-plain" : undefined}>{f.value}</dd>
+              <dd className={f.plain ? "is-plain" : undefined} title={f.value}>
+                {f.value}
+              </dd>
             </div>
           ))}
         </dl>
       )}
-
-      {extraNotice && <div className="proof-extra-notice">{extraNotice}</div>}
-
-      <div className="actions">
-        {phase === "running" && onAbort && (
-          <button type="button" className="btn danger" onClick={onAbort}>
-            {mode === "compare" ? strings.compare.stopBtn : strings.check.stopBtn}
-          </button>
-        )}
-
-        {phase === "done" && canStage2 && onStage2 && (
-          <button type="button" className="btn primary" onClick={onStage2}>
-            {stage2Label ?? strings.results.stage2Btn(stage2ExtraCalls)}
-          </button>
-        )}
-
-        {phase === "done" &&
-          canStage2 &&
-          onStage2Append &&
-          stage2AppendExtraCalls != null && (
-            <button type="button" className="btn" onClick={onStage2Append}>
-              {strings.results.stage2AppendBtn(stage2AppendExtraCalls)}
-            </button>
-          )}
-
-        {phase === "done" && onExportJson && (
-          <button type="button" className="btn" onClick={onExportJson}>
-            {strings.results.exportBtn}
-          </button>
-        )}
-
-        {phase === "done" && mode === "verify" && onSaveBaseline && (
-          <button
-            type="button"
-            className="btn"
-            disabled={!canSaveBaseline || baselineSaved}
-            title={
-              !canSaveBaseline
-                ? locale === "zh-CN"
-                  ? "演示数据不可存为我的样本"
-                  : "Demo replays cannot be saved as references"
-                : undefined
-            }
-            onClick={onSaveBaseline}
-          >
-            {baselineSaved ? strings.results.savedBaselineDone : strings.results.saveBaselineBtn}
-          </button>
-        )}
-
-        {phase === "done" && extraActions}
-      </div>
     </section>
   );
 };

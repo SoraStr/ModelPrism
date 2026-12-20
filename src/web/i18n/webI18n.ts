@@ -536,7 +536,7 @@ const ZH_CN: WebStrings = {
     matchedLibraryBadge: "已收录",
     blindTestBadge: "未收录，将与全库比对",
     stealthMissingWarn: (modelId) =>
-      `${modelId} 暂无伪装参考样本，请改用快速、标准或深度模式。`,
+      `${modelId} 暂无伪装参考样本，请改用标准或深度模式。`,
     deepseekV41FlashVersionWarn:
       "注意：DeepSeek V4.1 Flash 有多个日期快照版本（含原版、1017、1214），由于后训练，指纹并不相同，请核对后继续",
     blindStandardHint:
@@ -735,7 +735,7 @@ const ZH_CN: WebStrings = {
     emptyState: "没有找到匹配的模型。",
     inspectorTitle: "模型样本详情",
     inspectorVariantLabel: "基准来源",
-    inspectorSwatches: "代表色",
+    inspectorSwatches: "光谱指纹",
     inspectorProbes: "各题颜色分布",
     inspectorStandardTab: "常规样本",
     inspectorStealthTab: "伪装样本",
@@ -750,7 +750,7 @@ const ZH_CN: WebStrings = {
     enrollVendorLabel: "厂商 / 分类",
     enrollFamilyLabel: "所属系列",
     enrollSubmitBtn: "开始采集并保存",
-    legendSwatches: "6 个代表色",
+    legendSwatches: "光谱指纹带",
     legendCounts: "题组数 / 样本量",
     resetFilters: "清除筛选",
     enrollIdInvalid: "请填写样本标识",
@@ -1064,7 +1064,7 @@ const EN_US: WebStrings = {
     matchedLibraryBadge: "In library",
     blindTestBadge: "Unlisted, will search full library",
     stealthMissingWarn: (modelId) =>
-      `${modelId} has no Stealth reference yet. Switch to Quick, Standard, or Deep mode.`,
+      `${modelId} has no Stealth reference yet. Switch to Standard or Deep mode.`,
     deepseekV41FlashVersionWarn:
       "Note: DeepSeek V4.1 Flash has multiple dated versions (base, 1017, 1214) with different fingerprints due to post-training. Please verify before continuing.",
     blindStandardHint:
@@ -1263,7 +1263,7 @@ const EN_US: WebStrings = {
     emptyState: "No matching models found.",
     inspectorTitle: "Reference Details",
     inspectorVariantLabel: "Baseline",
-    inspectorSwatches: "Signature Colors",
+    inspectorSwatches: "Spectrum Ribbon",
     inspectorProbes: "Per-Prompt Colors",
     inspectorStandardTab: "Standard",
     inspectorStealthTab: "Stealth",
@@ -1278,7 +1278,7 @@ const EN_US: WebStrings = {
     enrollVendorLabel: "Vendor",
     enrollFamilyLabel: "Family",
     enrollSubmitBtn: "Sample & Save",
-    legendSwatches: "6 signature colors",
+    legendSwatches: "Spectrum ribbon",
     legendCounts: "groups / samples",
     resetFilters: "Clear filters",
     enrollIdInvalid: "Enter a reference ID",

@@ -268,6 +268,11 @@ export function variantMatchesQuery(
   return (
     m.id.toLowerCase().includes(qLower) ||
     m.displayName.toLowerCase().includes(qLower) ||
+    Boolean(m.displayNameZh?.toLowerCase().includes(qLower)) ||
+    Boolean(m.sourceLabel?.["zh-CN"]?.toLowerCase().includes(qLower)) ||
+    Boolean(m.sourceLabel?.["en-US"]?.toLowerCase().includes(qLower)) ||
+    Boolean(m.description?.["zh-CN"]?.toLowerCase().includes(qLower)) ||
+    Boolean(m.description?.["en-US"]?.toLowerCase().includes(qLower)) ||
     m.family.toLowerCase().includes(qLower) ||
     m.vendor.toLowerCase().includes(qLower) ||
     vendorLabelLower.includes(qLower) ||

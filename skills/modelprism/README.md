@@ -4,7 +4,7 @@
 
 Standalone, zero-dependency Agent Skill edition of **ModelPrism (HuePrint / 影色舞)** for black-box LLM identity verification, A/B endpoint comparison, Claude 1-bit thinking-signature checks, offline audit forensics, custom baseline enrollment, and zero-API-key Subagent Self-Audit.
 
-Ships a prebuilt single-file Node.js CLI (`scripts/modelprism.mjs`) and a compressed built-in reference library (`data/reference-library.json.gz`, **224 baselines across 48 vendors**) — no main repository checkout and no runtime `npm install` required.
+Ships a prebuilt single-file Node.js CLI (`scripts/modelprism.mjs`) and a compressed built-in reference library (`data/reference-library.json.gz`, **226 baselines across 48 vendors**) — no main repository checkout and no runtime `npm install` required.
 
 Compatible with **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **OpenClaw**, and any coding assistant supporting the Agent Skills specification.
 
@@ -45,7 +45,7 @@ Before sending paid API probes or spawning subagents, the skill protocol (`SKILL
 ## Capabilities & Built-in Library
 
 - **Built-in Reference Library (`data/reference-library.json.gz`)**:
-  - **224 baselines across 48 vendors**, grouped into **217 model entries** (`213` with Stealth implicit CSS baselines, `133` with dual-profile `cot_low` reasoning baselines, and `7` host-wrapped Agent baselines across Antigravity Desktop, Codex Desktop, and ChatGPT Dot).
+  - **226 baselines across 48 vendors**, grouped into **218 model entries** (`215` with Stealth implicit CSS baselines, `134` with dual-profile `cot_low` reasoning baselines, and `8` host-wrapped Agent baselines across Antigravity Desktop, Codex Desktop, and ChatGPT Dot).
   - GPT Base and Pro tiers of the same version and codename share one scoring reference while keeping the exact request model ID you enter.
 - **Active Endpoint Auditing (`discover`, `check`, `audit`, `compare`, `sig-check`)**:
   - Supports `quick` (30-call screen), `standard` (60-call check), `deep`, `stealth` (32-call implicit CSS), and fresh independent 60-call Stage-2 confirmation (`stage2_confirm`), with strict `insufficient_data` sufficiency gates.
@@ -81,7 +81,7 @@ You can also invoke the standalone CLI directly without an agent (`node scripts/
 > **API Key Safety**: Avoid putting plaintext secrets directly in shell commands where they enter shell history. Prefer pre-exporting an environment variable (`--api-key-env <VAR>`) or reading from a restricted file (`--api-key-file <PATH>`). All CLI stdout JSON and `--out` archives automatically redact secrets.
 
 ```bash
-# 1. Inspect the built-in library (224 baselines across 48 vendors)
+# 1. Inspect the built-in library (226 baselines across 48 vendors)
 node scripts/modelprism.mjs library list --query claude
 
 # 2. Discover models on an endpoint (reads key from $RELAY_API_KEY)

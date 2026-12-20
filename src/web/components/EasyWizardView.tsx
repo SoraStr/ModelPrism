@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { rowsToExtraHeaders, type CustomHeaderRow } from "../../core/customHeaders.js";
+import { SELECTABLE_PROTOCOLS, formatProtocolLabel } from "../../core/i18n.js";
 import { resolveStage2Preset } from "../../core/prompts.js";
 import type {
   ApiProtocol,
-  CompareMode,
   Locale,
   ProbePreset,
   ProbeSample,
@@ -12,22 +12,18 @@ import type {
 } from "../../core/types.js";
 import {
   getPrompts,
-  reanalyzeCompare,
   reanalyzeVerify,
   runAuditStream,
-  runCompareStream,
-  runDemoStream,
 } from "../api.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import type {
   AuditResultPayload,
-  CompareResultPayload,
   DemoScenarioSummary,
+  DetectMode,
   LibraryModelSummary,
 } from "../types.js";
 import { rgb255ToHex } from "../utils/color.js";
 import { buildTimestampUuidFilename, downloadJson } from "../utils/download.js";
-import { ColophonFooter } from "./shared/FormControls.js";
 import {
   classifyDiscoveredModels,
   discoverEndpointModels,
@@ -36,7 +32,6 @@ import {
 import {
   MAX_EASY_BATCH_MODELS,
   buildEasyAuditPlan,
-  buildEasyComparePlan,
   buildEasySiteExportPayload,
   estimatePresetCalls,
   evaluateSuspicionChecklist,
@@ -44,9 +39,6 @@ import {
 } from "../easy/planBuilder.js";
 import type {
   DiscoveredModelEntry,
-  EasyCompareEndpointInput,
-  EasyCompareOutcome,
-  EasyCompareSuspicion,
   EasyInjectedAudit,
   EasyInjectedCompare,
   EasyModelOutcome,
@@ -55,16 +47,38 @@ import type {
   EasySingleSuspicion,
 } from "../easy/types.js";
 import { EasyReportView } from "./EasyReportView.js";
+import { Select } from "./Select.js";
 import {
-  EasyStep1Card,
-  EasyStep2Card,
-  EasyStep3CompareCard,
-  EasyStep3SingleCard,
-} from "./EasyStepCards.js";
+  IconArrowLeft,
+  IconArrowRight,
+  IconChevronDown,
+  IconDownload,
+  IconPlay,
+  IconRoute,
+  IconScanLine,
+  IconShield,
+  IconSliders,
+  VendorIcon,
+} from "./shared/BrandIcons.js";
+import {
+  DaylightSetupShell,
+  DetectModeSwitcher,
+} from "./shared/DaylightSetupShell.js";
+import {
+  ALL_PROVIDER_KEYS,
+  ApiKeyInput,
+  ColophonFooter,
+  CustomHeadersEditor,
+  EndpointHttpHint,
+  PROVIDER_PRESETS,
+  matchProviderPresetByUrl,
+  type ProviderKey,
+} from "./shared/FormControls.js";
 
 interface EasyWizardViewProps {
   libraryModels: readonly LibraryModelSummary[];
   demos: readonly DemoScenarioSummary[];
+  onReplayDemo?: (scenarioId: string) => void;
   locale: Locale;
   concurrency: number;
   transport: TransportMode;
@@ -73,186 +87,31 @@ interface EasyWizardViewProps {
   strings: WebStrings;
   onAnnounce: (msg: string) => void;
   onInspectModel: (id: string) => void;
+  onOpenLibrary?: () => void;
   onOpenAuditInExpert: (req: Omit<EasyInjectedAudit, "token">) => void;
   onOpenCompareInExpert: (req: Omit<EasyInjectedCompare, "token">) => void;
+  detectMode?: DetectMode;
+  onDetectModeChange?: (next: DetectMode) => void;
+  homeResetToken?: number;
 }
 
-function extractSwatchesFromSamples(samples: readonly ProbeSample[]): string[] {
-  return samples
-    .map((s) =>
-      s.parsed?.status === "valid" && s.parsed.rgb
-        ? s.parsed.canonical_hex ?? rgb255ToHex(s.parsed.rgb)
-        : null
-    )
-    .filter((h): h is string => Boolean(h));
+const SINGLE_SUSPICION_ORDER: readonly EasySingleSuspicion[] = [
+  "cheap_swap",
+  "mixed_routing",
+  "prompt_injection",
+  "cache_replay",
+  "billing_overhead",
+  "unsure",
+];
+
+function shortModelName(id: string): string {
+  return id.includes("/") ? id.split("/").pop()! : id;
 }
-
-/* The brand spectrum appears in exactly five places app-wide; three of them
-   are here (hero illustration, eyebrow dot, headline brackets — the brackets
-   carry spectrum colour in zh-CN only, the English quotes are just bold). */
-
-/* The headline's quoted word is emphasised through its brackets, never through
-   the word itself. The tuple in webI18n keeps the brackets as part of the copy;
-   we only split them out here so they can be styled on their own. */
-const MARK_OPEN = new Set(["「", "“", "『", "《", "〈", "（", "(", "【", "[", "‘", "'", '"']);
-const MARK_CLOSE = new Set(["」", "”", "』", "》", "〉", "）", ")", "】", "]", "’", "'", '"']);
-
-function splitMarks(text: string): [string, string, string] {
-  let start = 0;
-  let end = text.length;
-  while (start < end && MARK_OPEN.has(text[start])) start += 1;
-  while (end > start && MARK_CLOSE.has(text[end - 1])) end -= 1;
-  return [text.slice(0, start), text.slice(start, end), text.slice(end)];
-}
-const EasyHero: React.FC<{
-  strings: WebStrings;
-  locale: Locale;
-}> = ({ strings, locale }) => {
-  const hero = strings.easy.hero;
-  const [markOpen, markWord, markClose] = splitMarks(hero.title[1]);
-  return (
-    <section className="easy-hero">
-      <div className="easy-hero-copy">
-        <a
-          className="easy-eyebrow is-preview"
-          href="https://github.com/SoraStr/ModelPrismSkill"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <i className="spec-dot" aria-hidden="true" />
-          {hero.eyebrow}
-        </a>
-        <h1>
-          {hero.title[0]}
-          {locale === "zh-CN" ? null : " "}
-          <br />
-          {markOpen ? <span className="spec-mark spec-mark--open">{markOpen}</span> : null}
-          {markWord}
-          {markClose ? <span className="spec-mark spec-mark--close">{markClose}</span> : null}
-          {hero.title[2]}
-        </h1>
-        <p className="easy-hero-sub">{hero.sub}</p>
-      </div>
-
-      <div className="easy-hero-art" aria-hidden="true">
-        <svg className="prism-art" viewBox="0 0 520 236" preserveAspectRatio="xMidYMid meet">
-          <defs>
-            <linearGradient id="ehFan" gradientUnits="userSpaceOnUse" x1="0" y1="14" x2="0" y2="232">
-              <stop offset="0" style={{ stopColor: "var(--spec-1)" }} />
-              <stop offset=".18" style={{ stopColor: "var(--spec-2)" }} />
-              <stop offset=".34" style={{ stopColor: "var(--spec-3)" }} />
-              <stop offset=".52" style={{ stopColor: "var(--spec-4)" }} />
-              <stop offset=".68" style={{ stopColor: "var(--spec-5)" }} />
-              <stop offset=".84" style={{ stopColor: "var(--spec-6)" }} />
-              <stop offset="1" style={{ stopColor: "var(--spec-7)" }} />
-            </linearGradient>
-            <linearGradient id="ehFacet" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="0" y2="196">
-              <stop offset="0" style={{ stopColor: "var(--spec-1)" }} />
-              <stop offset=".22" style={{ stopColor: "var(--spec-2)" }} />
-              <stop offset=".4" style={{ stopColor: "var(--spec-3)" }} />
-              <stop offset=".58" style={{ stopColor: "var(--spec-4)" }} />
-              <stop offset=".74" style={{ stopColor: "var(--spec-5)" }} />
-              <stop offset=".88" style={{ stopColor: "var(--spec-6)" }} />
-              <stop offset="1" style={{ stopColor: "var(--spec-7)" }} />
-            </linearGradient>
-            <linearGradient id="ehIn" gradientUnits="userSpaceOnUse" x1="0" y1="96" x2="0" y2="127">
-              <stop offset="0" style={{ stopColor: "var(--spec-1)" }} />
-              <stop offset=".25" style={{ stopColor: "var(--spec-3)" }} />
-              <stop offset=".55" style={{ stopColor: "var(--spec-4)" }} />
-              <stop offset=".8" style={{ stopColor: "var(--spec-6)" }} />
-              <stop offset="1" style={{ stopColor: "var(--spec-7)" }} />
-            </linearGradient>
-            <linearGradient id="ehFade" gradientUnits="userSpaceOnUse" x1="300" y1="0" x2="520" y2="0">
-              <stop offset="0" stopColor="#fff" stopOpacity="1" />
-              <stop offset=".3" stopColor="#fff" stopOpacity=".9" />
-              <stop offset=".55" stopColor="#fff" stopOpacity=".55" />
-              <stop offset=".74" stopColor="#fff" stopOpacity=".22" />
-              <stop offset=".88" stopColor="#fff" stopOpacity=".05" />
-              <stop offset=".96" stopColor="#fff" stopOpacity="0" />
-            </linearGradient>
-            <mask id="ehMask" maskUnits="userSpaceOnUse" x="0" y="0" width="520" height="236">
-              <rect width="520" height="236" fill="url(#ehFade)" />
-            </mask>
-            <linearGradient id="ehBody" x1="0" y1="0" x2=".85" y2="1">
-              <stop offset="0" style={{ stopColor: "var(--prism-a)" }} />
-              <stop offset="1" style={{ stopColor: "var(--prism-b)" }} />
-            </linearGradient>
-            <radialGradient id="ehFloor" cx="0.5" cy="0.5" r="0.5">
-              <stop offset="0" style={{ stopColor: "var(--prism-shadow)", stopOpacity: 1 }} />
-              <stop offset="1" style={{ stopColor: "var(--prism-shadow)", stopOpacity: 0 }} />
-            </radialGradient>
-            <linearGradient id="ehBeam" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="208" y2="0">
-              <stop offset="0" style={{ stopColor: "var(--beam-core)", stopOpacity: 0 }} />
-              <stop offset=".35" style={{ stopColor: "var(--beam-core)", stopOpacity: 1 }} />
-            </linearGradient>
-            <linearGradient id="ehHalo" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="208" y2="0">
-              <stop offset="0" style={{ stopColor: "var(--beam-halo)", stopOpacity: 0 }} />
-              <stop offset=".4" style={{ stopColor: "var(--beam-halo)", stopOpacity: 1 }} />
-            </linearGradient>
-          </defs>
-          {/* soft glow behind the fan: brand art only, never near a swatch */}
-          <path d="M304 100 L500 44 L500 206 L318 124 Z" fill="url(#ehFan)" opacity=".2" />
-          <path
-            d="M299.5 95.2 L520 14 L520 232 L316 126.6 Z"
-            fill="url(#ehFan)"
-            mask="url(#ehMask)"
-            opacity=".92"
-          />
-          <ellipse cx="262" cy="204" rx="112" ry="10" fill="url(#ehFloor)" />
-          <path
-            d="M0 151 L208.4 126.6"
-            stroke="url(#ehHalo)"
-            strokeWidth="10"
-            strokeLinecap="round"
-            opacity=".55"
-          />
-          <path d="M0 151 L208.4 126.6" stroke="url(#ehBeam)" strokeWidth="2.6" strokeLinecap="round" />
-          <path d="M262 22 L172 196 L286 196 Z" fill="url(#ehBody)" />
-          <path d="M262 22 L286 196 L352 196 Z" style={{ fill: "var(--prism-c)" }} />
-          <path
-            d="M262 22 L286 196 L352 196 Z"
-            fill="url(#ehFacet)"
-            style={{ opacity: "var(--prism-facet-o)" }}
-          />
-          <path d="M208.4 126.6 L299.5 95.2 L316 126.6 Z" fill="url(#ehIn)" opacity=".85" />
-          <path
-            d="M262 22 L352 196 L172 196 Z"
-            fill="none"
-            style={{ stroke: "var(--prism-edge)" }}
-            strokeWidth="1.2"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M262 24 L285.6 194"
-            style={{ stroke: "var(--prism-hi)" }}
-            strokeWidth="1.3"
-            strokeLinecap="round"
-            opacity=".85"
-          />
-          <path
-            d="M258.6 30 L178.6 190.5"
-            style={{ stroke: "var(--prism-hi)" }}
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            opacity=".9"
-          />
-        </svg>
-        <div className="art-cap l">
-          <b>{locale === "zh-CN" ? "接口的回答" : "Endpoint answers"}</b>
-          {locale === "zh-CN" ? "看起来都一样" : "all look alike"}
-        </div>
-        <div className="art-cap r">
-          <b>{locale === "zh-CN" ? "折射后的光谱" : "Refracted spectrum"}</b>
-          {locale === "zh-CN" ? "每个模型都不同" : "every model differs"}
-        </div>
-      </div>
-    </section>
-  );
-};
 
 export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   libraryModels,
   demos,
+  onReplayDemo,
   locale,
   concurrency,
   transport,
@@ -261,75 +120,67 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   strings,
   onAnnounce,
   onInspectModel,
+  onOpenLibrary,
   onOpenAuditInExpert,
   onOpenCompareInExpert,
+  detectMode = "single",
+  onDetectModeChange,
+  homeResetToken = 0,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [scenario, setScenario] = useState<EasyScenario>("third_party_relay");
-  const [singleSuspicions, setSingleSuspicions] = useState<EasySingleSuspicion[]>(["cheap_swap"]);
-  const [compareSuspicions, setCompareSuspicions] = useState<EasyCompareSuspicion[]>([
-    "different_weights",
-  ]);
+  const isZh = locale === "zh-CN";
 
-  // Step 3 single-endpoint state (keys stay purely in memory)
-  const [baseUrl, setBaseUrl] = useState("");
+  // Unified single-screen setup state
+  const [showReport, setShowReport] = useState(false);
+  const [showAdv, setShowAdv] = useState(false);
+  const [scenario, setScenario] = useState<EasyScenario>("third_party_relay");
+  // Default to cheap_swap + mixed_routing so batch scan runs Standard (60 calls/model) by default
+  const [singleSuspicions, setSingleSuspicions] = useState<EasySingleSuspicion[]>([
+    "cheap_swap",
+    "mixed_routing",
+  ]);
+  const [provider, setProvider] = useState<ProviderKey>("openrouter");
+  const [baseUrl, setBaseUrl] = useState("https://openrouter.ai/api/v1");
   const [apiKey, setApiKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
   const [protocol, setProtocol] = useState<ApiProtocol>("auto");
   const [customHeaders, setCustomHeaders] = useState<CustomHeaderRow[]>([]);
+
+  // Model discovery & selection state
   const [discovered, setDiscovered] = useState<DiscoveredModelEntry[]>([]);
   const [manualModels, setManualModels] = useState<DiscoveredModelEntry[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
+  const [manualInput, setManualInput] = useState("");
+  const [modelSearch, setModelSearch] = useState("");
+  const [onlySupported, setOnlySupported] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
-  const [fetchAttempted, setFetchAttempted] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [upgradeToDeep, setUpgradeToDeep] = useState(false);
 
-  // Step 3 compare-two state
-  const [compareMode, setCompareMode] = useState<CompareMode>("same_gateway");
-  const [endpointA, setEndpointA] = useState<EasyCompareEndpointInput>({
-    baseUrl: "https://api.openai.com/v1",
-    apiKey: "",
-    model: "gpt-4o",
-    protocol: "auto",
-  });
-  const [endpointB, setEndpointB] = useState<EasyCompareEndpointInput>({
-    baseUrl: "",
-    apiKey: "",
-    model: "",
-    protocol: "auto",
-  });
-  const [customHeadersA, setCustomHeadersA] = useState<CustomHeaderRow[]>([]);
-  const [customHeadersB, setCustomHeadersB] = useState<CustomHeaderRow[]>([]);
-  const [discoveredA, setDiscoveredA] = useState<DiscoveredModelEntry[]>([]);
-  const [discoveredB, setDiscoveredB] = useState<DiscoveredModelEntry[]>([]);
-  const [fetchingA, setFetchingA] = useState(false);
-  const [fetchingB, setFetchingB] = useState(false);
-  const [errorA, setErrorA] = useState<string | null>(null);
-  const [errorB, setErrorB] = useState<string | null>(null);
-
-  // Step 4 execution & results state
+  // Execution & results state
   const [running, setRunning] = useState(false);
   const [aborted, setAborted] = useState(false);
-  const [activeDemoId, setActiveDemoId] = useState<string | null>(null);
-  const isDemoReplay = activeDemoId !== null;
   const [progressText, setProgressText] = useState("");
   const [progressCurrent, setProgressCurrent] = useState(0);
   const [progressTotal, setProgressTotal] = useState(0);
   const [modelOutcomes, setModelOutcomes] = useState<EasyModelOutcome[]>([]);
-  const [compareOutcome, setCompareOutcome] = useState<EasyCompareOutcome | null>(null);
+  const [plannedIds, setPlannedIds] = useState<string[] | null>(null);
+  const [plannedCalls, setPlannedCalls] = useState<Record<string, number>>({});
+  const [prompts, setPrompts] = useState<PromptsBatteryData | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const runSeqRef = useRef(0);
   const discoverAbortRef = useRef<AbortController | null>(null);
-  const discoverAAbortRef = useRef<AbortController | null>(null);
-  const discoverBAbortRef = useRef<AbortController | null>(null);
   const lastOutcomeLocaleRef = useRef<Locale>(locale);
+  const lastHomeTokenRef = useRef<number>(homeResetToken);
 
-  // The report's Color DNA strip needs the prompt battery. App.tsx does not
-  // pass it to Easy Mode, so fetch it here, lazily, only once a report exists.
-  const [prompts, setPrompts] = useState<PromptsBatteryData | null>(null);
   useEffect(() => {
-    if (step !== 4 || prompts) return;
+    if (homeResetToken === lastHomeTokenRef.current) return;
+    lastHomeTokenRef.current = homeResetToken;
+    if (!running) setShowReport(false);
+  }, [homeResetToken, running]);
+
+  useEffect(() => {
+    if (!showReport || prompts) return;
     let cancelled = false;
     void getPrompts()
       .then((res) => {
@@ -339,18 +190,12 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [step, prompts]);
-
-  // Running ledger: the models queued for the sweep currently in flight.
-  const [plannedIds, setPlannedIds] = useState<string[] | null>(null);
-  const [plannedCalls, setPlannedCalls] = useState<Record<string, number>>({});
+  }, [showReport, prompts]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
       discoverAbortRef.current?.abort();
-      discoverAAbortRef.current?.abort();
-      discoverBAbortRef.current?.abort();
     };
   }, []);
 
@@ -378,74 +223,33 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     [scenario, singleSuspicions, selectedModels, libraryModels, upgradeToDeep]
   );
 
-  const comparePlan = useMemo(
-    () => buildEasyComparePlan({ suspicions: compareSuspicions, compareMode }),
-    [compareSuspicions, compareMode]
+  const evaluation = useMemo(
+    () =>
+      evaluateSuspicionChecklist({
+        scenario,
+        suspicions: singleSuspicions,
+        modelOutcomes,
+        compareOutcome: null,
+        locale,
+        running,
+      }),
+    [scenario, singleSuspicions, modelOutcomes, locale, running]
   );
 
-  // Re-localize results cleanly when user toggles zh-CN <-> en-US after completion
-  useEffect(() => {
-    if (running) return;
-    if (scenario === "compare_two") {
-      if (!compareOutcome) return;
-      const cmp = compareOutcome;
-      const needStd = cmp.standardResult && cmp.standardResult.report.locale !== locale;
-      const needStl = cmp.stealthResult && cmp.stealthResult.report.locale !== locale;
-      if (!needStd && !needStl) return;
-      let cancelled = false;
-      (async () => {
-        try {
-          const nextStd =
-            needStd && cmp.standardResult
-              ? {
-                  ...cmp.standardResult,
-                  report: (
-                    await reanalyzeCompare({
-                      kind: "compare",
-                      samplesA: cmp.standardResult.samplesA,
-                      samplesB: cmp.standardResult.samplesB,
-                      compareMode: cmp.standardResult.report.compareMode ?? cmp.compareMode ?? compareMode,
-                      plannedCallsA: cmp.standardResult.report.samplingStats?.plannedCallsA,
-                      failedCallsA: cmp.standardResult.report.samplingStats?.failedCallsA,
-                      plannedCallsB: cmp.standardResult.report.samplingStats?.plannedCallsB,
-                      failedCallsB: cmp.standardResult.report.samplingStats?.failedCallsB,
-                      locale,
-                    })
-                  ).report,
-                }
-              : cmp.standardResult;
-          const nextStl =
-            needStl && cmp.stealthResult
-              ? {
-                  ...cmp.stealthResult,
-                  report: (
-                    await reanalyzeCompare({
-                      kind: "compare",
-                      samplesA: cmp.stealthResult.samplesA,
-                      samplesB: cmp.stealthResult.samplesB,
-                      compareMode: cmp.stealthResult.report.compareMode ?? cmp.compareMode ?? compareMode,
-                      plannedCallsA: cmp.stealthResult.report.samplingStats?.plannedCallsA,
-                      failedCallsA: cmp.stealthResult.report.samplingStats?.failedCallsA,
-                      plannedCallsB: cmp.stealthResult.report.samplingStats?.plannedCallsB,
-                      failedCallsB: cmp.stealthResult.report.samplingStats?.failedCallsB,
-                      locale,
-                    })
-                  ).report,
-                }
-              : cmp.stealthResult;
-          if (!cancelled) {
-            setCompareOutcome((prev) =>
-              prev ? { ...prev, standardResult: nextStd, stealthResult: nextStl } : prev
-            );
-          }
-        } catch {}
-      })();
-      return () => {
-        cancelled = true;
-      };
+  const ribbonByModelId = useMemo(() => {
+    const map = new Map<string, readonly string[]>();
+    for (const m of libraryModels) {
+      map.set(
+        m.id,
+        m.spectrumRibbon && m.spectrumRibbon.length > 0 ? m.spectrumRibbon : m.signatureSwatches
+      );
     }
+    return map;
+  }, [libraryModels]);
 
-    if (modelOutcomes.length === 0) return;
+  // Re-localize results cleanly on language switch
+  useEffect(() => {
+    if (running || modelOutcomes.length === 0) return;
     const localeChanged = lastOutcomeLocaleRef.current !== locale;
     const stale = modelOutcomes.some(
       (m) =>
@@ -511,52 +315,42 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [locale, running, scenario, modelOutcomes, compareOutcome]);
+  }, [locale, running, modelOutcomes]);
 
-  const activeSuspicions = useMemo(() => {
-    if (isDemoReplay) return ["cheap_swap"] as EasySingleSuspicion[];
-    return scenario === "compare_two" ? compareSuspicions : singleSuspicions;
-  }, [isDemoReplay, scenario, compareSuspicions, singleSuspicions]);
-
-  const evaluation = useMemo(
-    () =>
-      evaluateSuspicionChecklist({
-        scenario: isDemoReplay ? "third_party_relay" : scenario,
-        suspicions: activeSuspicions,
-        modelOutcomes,
-        compareOutcome,
-        locale,
-        running,
-      }),
-    [isDemoReplay, scenario, activeSuspicions, modelOutcomes, compareOutcome, locale, running]
-  );
-
-  const handleSelectScenario = (next: EasyScenario) => {
-    setScenario(next);
-    if (next === "third_party_relay") {
-      setProtocol("auto");
-    } else if (next === "official_cloud" && !baseUrl.trim()) {
-      setBaseUrl("https://api.openai.com/v1");
+  const handleSelectProvider = (k: ProviderKey) => {
+    setProvider(k);
+    const p = PROVIDER_PRESETS[k];
+    setBaseUrl(k === "custom" ? "" : p.baseUrl);
+    setProtocol(p.protocol);
+    setFetchError(null);
+    if (k === "openai" || k === "anthropic" || k === "deepseek") {
+      setScenario("official_cloud");
+    } else {
+      setScenario("third_party_relay");
     }
   };
 
   const handleToggleSingleSuspicion = (id: EasySingleSuspicion) => {
     setSingleSuspicions((prev) => {
       if (id === "unsure") {
-        return prev.includes("unsure") ? [] : ["unsure"];
+        return prev.includes("unsure") ? ["cheap_swap", "mixed_routing"] : ["unsure"];
       }
       const withoutUnsure = prev.filter((item) => item !== "unsure");
       if (withoutUnsure.includes(id)) {
-        return withoutUnsure.filter((item) => item !== id);
+        const next = withoutUnsure.filter((item) => item !== id);
+        return next.length > 0 ? next : ["cheap_swap"];
       }
       return [...withoutUnsure, id];
     });
   };
 
-  const handleToggleCompareSuspicion = (id: EasyCompareSuspicion) => {
-    setCompareSuspicions((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+  const stealthEnabled = singleSuspicions.includes("prompt_injection");
+  const handleToggleStealth = (checked: boolean) => {
+    setSingleSuspicions((prev) => {
+      const base = prev.filter((s) => s !== "prompt_injection");
+      if (checked) return [...base, "prompt_injection"];
+      return base.length > 0 ? base : ["cheap_swap", "mixed_routing"];
+    });
   };
 
   const handleToggleModel = (modelId: string) => {
@@ -592,6 +386,12 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     });
   };
 
+  const handleManualCommit = () => {
+    if (!manualInput.trim()) return;
+    handleAddManualModels(manualInput);
+    setManualInput("");
+  };
+
   const handlePickTop3 = () => {
     const picked = pickRecommendedModels(discovered, 3);
     if (picked.length > 0) setSelectedModels(picked);
@@ -603,7 +403,6 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     const controller = new AbortController();
     discoverAbortRef.current = controller;
     setFetchingModels(true);
-    setFetchAttempted(true);
     setFetchError(null);
     try {
       const res = await discoverEndpointModels({
@@ -618,7 +417,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
       setDiscovered(res.entries);
       if (res.entries.length === 0) {
         setFetchError(
-          locale === "zh-CN"
+          isZh
             ? "未从 /models 返回中发现对话模型，可在下方手动添加。"
             : "No chat models found in /models response; add model IDs manually below."
         );
@@ -634,45 +433,6 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     } finally {
       if (discoverAbortRef.current === controller) {
         setFetchingModels(false);
-      }
-    }
-  };
-
-  const handleFetchCompareSide = async (side: "A" | "B") => {
-    const ep = side === "A" ? endpointA : endpointB;
-    if (!ep.baseUrl.trim()) return;
-    const ref = side === "A" ? discoverAAbortRef : discoverBAbortRef;
-    ref.current?.abort();
-    const controller = new AbortController();
-    ref.current = controller;
-    if (side === "A") {
-      setFetchingA(true);
-      setErrorA(null);
-    } else {
-      setFetchingB(true);
-      setErrorB(null);
-    }
-    try {
-      const res = await discoverEndpointModels({
-        baseUrl: ep.baseUrl.trim(),
-        apiKey: ep.apiKey,
-        extraHeaders: rowsToExtraHeaders(side === "A" ? customHeadersA : customHeadersB),
-        transport,
-        libraryModels,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      if (side === "A") setDiscoveredA(res.entries);
-      else setDiscoveredB(res.entries);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (side === "A") setErrorA(msg);
-      else setErrorB(msg);
-    } finally {
-      if (ref.current === controller) {
-        if (side === "A") setFetchingA(false);
-        else setFetchingB(false);
       }
     }
   };
@@ -924,125 +684,21 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
   };
 
   const handleStartCheck = async () => {
+    if (!baseUrl.trim() || auditPlan.models.length === 0) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++runSeqRef.current;
     lastOutcomeLocaleRef.current = locale;
 
-    setStep(4);
+    setShowReport(true);
     setRunning(true);
     setAborted(false);
-    setActiveDemoId(null);
     setModelOutcomes([]);
-    setCompareOutcome(null);
     setProgressCurrent(0);
     onActiveSwatchesChange?.([]);
     onAnnounce(strings.probing.running);
 
-    if (scenario === "compare_two") {
-      const effB: EasyCompareEndpointInput = {
-        ...endpointB,
-        model: endpointB.model.trim() || endpointA.model.trim(),
-      };
-      setProgressTotal(comparePlan.totalEstimatedCalls);
-      setPlannedIds(null);
-
-      let stdRes: CompareResultPayload | undefined;
-      let stlRes: CompareResultPayload | undefined;
-      let errMsg: string | undefined;
-      let baseDone = 0;
-
-      try {
-        for (const roundPreset of comparePlan.rounds) {
-          if (controller.signal.aborted || runSeqRef.current !== seq) break;
-          const isStealth = roundPreset === "stealth";
-          setProgressText(
-            strings.easy.runningCompareProgress(
-              isStealth ? strings.easy.roundStealthLabel : strings.easy.roundStandardLabel
-            )
-          );
-          let roundDoneA = 0;
-          let roundDoneB = 0;
-          const roundSwatches: string[] = [];
-          let roundErr: string | null = null;
-          let roundRes: CompareResultPayload | null = null;
-
-          await runCompareStream(
-            {
-              endpointA: {
-                baseUrl: endpointA.baseUrl.trim(),
-                apiKey: endpointA.apiKey.trim() || undefined,
-                model: endpointA.model.trim(),
-                protocol: endpointA.protocol,
-                extraHeaders: rowsToExtraHeaders(customHeadersA),
-              },
-              endpointB: {
-                baseUrl: effB.baseUrl.trim(),
-                apiKey: effB.apiKey.trim() || undefined,
-                model: effB.model.trim(),
-                protocol: effB.protocol,
-                extraHeaders: rowsToExtraHeaders(customHeadersB),
-              },
-              preset: roundPreset,
-              compareMode,
-              locale,
-              concurrency,
-              transport,
-            },
-            {
-              onSample: (d) => {
-                if (runSeqRef.current !== seq) return;
-                if (d.side === "A") roundDoneA = d.progress?.completed ?? roundDoneA + 1;
-                if (d.side === "B") roundDoneB = d.progress?.completed ?? roundDoneB + 1;
-                setProgressCurrent(baseDone + roundDoneA + roundDoneB);
-                if (d.sample?.parsed?.status === "valid" && d.sample.parsed.rgb) {
-                  roundSwatches.push(
-                    d.sample.parsed.canonical_hex ?? rgb255ToHex(d.sample.parsed.rgb)
-                  );
-                  onActiveSwatchesChange?.([...roundSwatches]);
-                }
-              },
-              onResult: (payload) => {
-                roundRes = payload;
-              },
-              onError: (msg) => {
-                roundErr = msg;
-              },
-            },
-            controller.signal
-          );
-
-          if (controller.signal.aborted || runSeqRef.current !== seq) break;
-          if (!roundRes) {
-            errMsg = roundErr || "Comparison round failed";
-            break;
-          }
-          baseDone += estimatePresetCalls(roundPreset) * 2;
-          if (isStealth) stlRes = roundRes;
-          else stdRes = roundRes;
-        }
-      } catch (err) {
-        if (!controller.signal.aborted && runSeqRef.current === seq) {
-          errMsg = err instanceof Error ? err.message : String(err);
-        }
-      } finally {
-        if (runSeqRef.current === seq) {
-          setCompareOutcome({
-            plan: comparePlan,
-            compareMode,
-            standardResult: stdRes,
-            stealthResult: stlRes,
-            error: errMsg,
-          });
-          if (controller.signal.aborted) setAborted(true);
-          setRunning(false);
-        }
-      }
-      return;
-    }
-
-    // Sequential multi-model sweep
     const plans = auditPlan.models;
     setProgressTotal(auditPlan.totalEstimatedCalls);
     setPlannedIds(plans.map((p) => p.requestModelId));
@@ -1115,246 +771,106 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
     }
   };
 
-  const handleReplayDemo = async (demoId: string) => {
-    const demoMeta = demos.find((d) => d.id === demoId);
-    if (!demoMeta || running) return;
-
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const seq = ++runSeqRef.current;
-    lastOutcomeLocaleRef.current = locale;
-
-    const demoPreset: ProbePreset = demoId === "drift" ? "standard" : "quick";
-    const plan: EasyModelPlan = {
-      requestModelId: demoMeta.claimedModel,
-      claimedModelId: demoMeta.claimedModel,
-      blindOnly: false,
-      hasImplicitCanary: false,
-      primaryPreset: demoPreset,
-      includeStealth: false,
-      autoStage2: false,
-      estimatedCalls: demoId === "drift" ? 60 : 30,
-    };
-
-    setStep(4);
-    setActiveDemoId(demoId);
-    setRunning(true);
-    setAborted(false);
-    setModelOutcomes([]);
-    setCompareOutcome(null);
-    setProgressCurrent(0);
-    setProgressTotal(plan.estimatedCalls);
-    setPlannedIds(null);
-    setProgressText(
-      strings.easy.runningQueueProgress(1, 1, plan.requestModelId, strings.easy.roundStandardLabel)
-    );
-    onActiveSwatchesChange?.([]);
-
-    let payload: AuditResultPayload | null = null;
-    let streamErr: string | null = null;
-    const swatches: string[] = [];
-
-    try {
-      await runDemoStream(
-        {
-          scenarioId: demoId,
-          stage: demoId === "drift" ? 2 : 1,
-          locale,
-        },
-        {
-          onSample: (d) => {
-            if (runSeqRef.current !== seq) return;
-            setProgressCurrent(d.progress?.completed ?? 0);
-            if (d.sample?.parsed?.status === "valid" && d.sample.parsed.rgb) {
-              swatches.push(d.sample.parsed.canonical_hex ?? rgb255ToHex(d.sample.parsed.rgb));
-              onActiveSwatchesChange?.([...swatches]);
-            }
-          },
-          onResult: (res) => {
-            if (runSeqRef.current !== seq) return;
-            payload = res;
-            const sw = extractSwatchesFromSamples(res.samples);
-            if (sw.length > 0) onActiveSwatchesChange?.(sw);
-          },
-          onError: (msg) => {
-            streamErr = msg;
-          },
-        },
-        controller.signal
-      );
-
-      if (runSeqRef.current !== seq) return;
-      if (!controller.signal.aborted) {
-        const synthesized = synthesizeModelOutcome({
-          plan,
-          standardResult: payload ?? undefined,
-          error: streamErr ?? undefined,
-          locale,
-        });
-        setModelOutcomes([synthesized]);
-      } else {
-        setAborted(true);
-      }
-    } catch (err) {
-      if (runSeqRef.current !== seq) return;
-      if (!controller.signal.aborted) {
-        setModelOutcomes([
-          synthesizeModelOutcome({
-            plan,
-            error: err instanceof Error ? err.message : String(err),
-            locale,
-          }),
-        ]);
-      } else {
-        setAborted(true);
-      }
-    } finally {
-      if (runSeqRef.current === seq) {
-        setRunning(false);
-      }
-    }
-  };
-
   const handleExportSiteJson = () => {
     downloadJson(
       buildTimestampUuidFilename("hueprint-site-audit"),
       buildEasySiteExportPayload({
-        scenario: isDemoReplay ? "demo_replay" : scenario,
-        suspicions: activeSuspicions,
+        scenario,
+        suspicions: singleSuspicions,
         evaluation,
         modelOutcomes,
-        compareOutcome,
+        compareOutcome: null,
       })
     );
   };
 
-  const stepItems: readonly { num: 1 | 2 | 3 | 4; label: string }[] = [
-    { num: 1, label: strings.easy.steps.target },
-    { num: 2, label: strings.easy.steps.suspicions },
-    { num: 3, label: strings.easy.steps.models },
-    { num: 4, label: strings.easy.steps.run },
-  ];
+  const allCandidates = useMemo(() => {
+    const seen = new Set<string>();
+    const out: DiscoveredModelEntry[] = [];
+    for (const item of [...manualModels, ...discovered]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    return out;
+  }, [manualModels, discovered]);
 
-  return (
-    <div className="easy-wrap">
-      {step === 1 && (
-        <EasyHero strings={strings} locale={locale} />
-      )}
+  const filteredCandidates = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    return allCandidates.filter((item) => {
+      if (onlySupported && item.tier === "blind") return false;
+      if (!q) return true;
+      return (
+        item.id.toLowerCase().includes(q) ||
+        (item.claimedModelId?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [allCandidates, modelSearch, onlySupported]);
 
-      <nav className="easy-stepper" aria-label={strings.uiMode.easy}>
-        {stepItems.map((it) => {
-          const isCurrent = step === it.num;
-          const canJump = it.num < step && !running;
-          return (
+  const canStart = Boolean(baseUrl.trim() && auditPlan.models.length > 0);
+  const atLimit = selectedModels.length >= MAX_EASY_BATCH_MODELS;
+
+  // =========================================================================
+  // Stage B/C: Full-width Daylight Batch Progress & Site Report
+  // =========================================================================
+  if (showReport) {
+    return (
+      <div className="report-page appear">
+        <div className="rep-top">
+          <div className="rep-name">
             <button
-              key={it.num}
               type="button"
-              className={`easy-step-btn ${isCurrent ? "is-current" : ""} ${it.num < step ? "is-done" : ""}`}
-              disabled={!canJump && !isCurrent}
-              aria-current={isCurrent ? "step" : undefined}
+              className="btn glass rep-back-btn"
               onClick={() => {
-                if (canJump) setStep(it.num);
+                if (running) abortRef.current?.abort();
+                setShowReport(false);
+              }}
+              aria-label={isZh ? "返回批量配置" : "Back to batch setup"}
+            >
+              <IconArrowLeft size={17} />
+            </button>
+            <div>
+              <h1>
+                {running
+                  ? isZh
+                    ? "正在批量扫描"
+                    : "Running Batch Scan"
+                  : isZh
+                    ? "批量扫描报告"
+                    : "Batch Scan Report"}
+              </h1>
+              <p>
+                {baseUrl.trim()
+                  ? `${baseUrl.trim().replace(/^https?:\/\//, "").split("/")[0]} (${selectedModels.length})`
+                  : `${selectedModels.length}`}
+              </p>
+            </div>
+          </div>
+
+          <div className="rep-top-actions">
+            {!running && modelOutcomes.length > 0 && (
+              <button type="button" className="btn glass sm" onClick={handleExportSiteJson}>
+                <IconDownload size={14} />
+                {strings.results.exportBtn}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn primary sm"
+              onClick={() => {
+                if (running) abortRef.current?.abort();
+                setShowReport(false);
               }}
             >
-              <span className="easy-step-num">{it.num}</span>
-              <span className="easy-step-label">{it.label}</span>
+              <IconScanLine size={14} />
+              {isZh ? "新建扫描" : "New Scan"}
             </button>
-          );
-        })}
-      </nav>
+          </div>
+        </div>
 
-      {step === 1 && (
-        <EasyStep1Card
-          scenario={scenario}
-          demos={demos}
-          locale={locale}
-          strings={strings}
-          onSelectScenario={handleSelectScenario}
-          onReplayDemo={(id) => void handleReplayDemo(id)}
-          onNext={() => setStep(2)}
-        />
-      )}
-
-      {step === 2 && (
-        <EasyStep2Card
-          scenario={scenario}
-          singleSuspicions={singleSuspicions}
-          compareSuspicions={compareSuspicions}
-          strings={strings}
-          onToggleSingle={handleToggleSingleSuspicion}
-          onToggleCompare={handleToggleCompareSuspicion}
-          onBack={() => setStep(1)}
-          onNext={() => setStep(3)}
-        />
-      )}
-
-      {step === 3 && scenario !== "compare_two" && (
-        <EasyStep3SingleCard
-          scenario={scenario}
-          locale={locale}
-          transport={transport}
-          onTransportChange={onTransportChange}
-          baseUrl={baseUrl}
-          onBaseUrlChange={setBaseUrl}
-          apiKey={apiKey}
-          onApiKeyChange={setApiKey}
-          protocol={protocol}
-          onProtocolChange={setProtocol}
-          customHeaders={customHeaders}
-          onCustomHeadersChange={setCustomHeaders}
-          discovered={discovered}
-          manualModels={manualModels}
-          selectedModels={selectedModels}
-          onToggleModel={handleToggleModel}
-          onAddManualModels={handleAddManualModels}
-          onPickTop3={handlePickTop3}
-          fetchingModels={fetchingModels}
-          fetchAttempted={fetchAttempted}
-          fetchError={fetchError}
-          onFetchModels={() => void handleFetchModels()}
-          upgradeToDeep={upgradeToDeep}
-          onUpgradeToDeepChange={setUpgradeToDeep}
-          auditPlan={auditPlan}
-          strings={strings}
-          onBack={() => setStep(2)}
-          onStart={() => void handleStartCheck()}
-        />
-      )}
-
-      {step === 3 && scenario === "compare_two" && (
-        <EasyStep3CompareCard
-          transport={transport}
-          onTransportChange={onTransportChange}
-          compareMode={compareMode}
-          onCompareModeChange={setCompareMode}
-          endpointA={endpointA}
-          endpointB={endpointB}
-          onChangeEndpointA={setEndpointA}
-          onChangeEndpointB={setEndpointB}
-          customHeadersA={customHeadersA}
-          customHeadersB={customHeadersB}
-          onChangeCustomHeadersA={setCustomHeadersA}
-          onChangeCustomHeadersB={setCustomHeadersB}
-          discoveredA={discoveredA}
-          discoveredB={discoveredB}
-          fetchingA={fetchingA}
-          fetchingB={fetchingB}
-          errorA={errorA}
-          errorB={errorB}
-          onFetchA={() => void handleFetchCompareSide("A")}
-          onFetchB={() => void handleFetchCompareSide("B")}
-          comparePlan={comparePlan}
-          strings={strings}
-          onBack={() => setStep(2)}
-          onStart={() => void handleStartCheck()}
-        />
-      )}
-
-      {step === 4 && (
         <EasyReportView
-          scenario={isDemoReplay ? "third_party_relay" : scenario}
-          isDemoReplay={isDemoReplay}
+          scenario={scenario}
+          isDemoReplay={false}
           locale={locale}
           libraryCount={libraryModels.length}
           running={running}
@@ -1363,13 +879,14 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
           progressCurrent={progressCurrent}
           progressTotal={progressTotal}
           modelOutcomes={modelOutcomes}
-          compareOutcome={compareOutcome}
+          compareOutcome={null}
           evaluation={evaluation}
           strings={strings}
           prompts={prompts}
+          ribbonByModelId={ribbonByModelId}
           plannedModelIds={plannedIds ?? undefined}
           plannedCallsById={plannedCalls}
-          onBack={() => setStep(isDemoReplay ? 1 : 3)}
+          onBack={() => setShowReport(false)}
           onAbort={() => {
             abortRef.current?.abort();
             setAborted(true);
@@ -1383,8 +900,8 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
             onOpenAuditInExpert({
               payload,
               endpointContext: {
-                baseUrl: isDemoReplay ? "" : baseUrl.trim(),
-                apiKey: isDemoReplay ? "" : apiKey.trim(),
+                baseUrl: baseUrl.trim(),
+                apiKey: apiKey.trim(),
                 requestModelId: outcome.requestModelId,
                 claimedModelId:
                   outcome.plan.claimedModelId ??
@@ -1393,42 +910,451 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
                 protocol,
                 preset: round === "stealth" ? "stealth" : outcome.plan.primaryPreset,
                 transport,
-                extraHeaders: isDemoReplay ? undefined : rowsToExtraHeaders(customHeaders),
-                demoId: activeDemoId ?? undefined,
+                extraHeaders: rowsToExtraHeaders(customHeaders),
               },
             });
           }}
-          onOpenCompareInExpert={(payload, round) => {
-            const effA: EasyCompareEndpointInput = {
-              ...endpointA,
-              extraHeaders: rowsToExtraHeaders(customHeadersA),
-            };
-            const effB: EasyCompareEndpointInput = {
-              ...endpointB,
-              model: endpointB.model.trim() || endpointA.model.trim(),
-              extraHeaders: rowsToExtraHeaders(customHeadersB),
-            };
-            onOpenCompareInExpert({
-              payload,
-              endpointA: effA,
-              endpointB: effB,
-              preset:
-                round === "stealth"
-                  ? "stealth"
-                  : comparePlan.rounds[0] ?? "quick",
-              compareMode: payload.report.compareMode ?? compareMode,
-              transport,
-            });
+          onOpenCompareInExpert={() => {
+            void onOpenCompareInExpert;
           }}
           onExportJson={handleExportSiteJson}
-          onRestart={() => {
-            setStep(isDemoReplay ? 1 : 3);
-            setActiveDemoId(null);
-          }}
+          onRestart={() => setShowReport(false)}
         />
-      )}
 
-      <ColophonFooter strings={strings} />
-    </div>
+        <ColophonFooter strings={strings} />
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // Stage A: Unified Daylight Split-Hero Single-Screen Batch Scanner
+  // =========================================================================
+  return (
+    <DaylightSetupShell
+      locale={locale}
+      libraryCount={libraryModels.length}
+      demos={demos}
+      onReplayDemo={onReplayDemo}
+      strings={strings}
+    >
+      <form
+        id="batch-run-form"
+        className="form-surface"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleStartCheck();
+        }}
+        noValidate
+      >
+        {onDetectModeChange ? (
+          <DetectModeSwitcher
+            mode={detectMode}
+            onChange={onDetectModeChange}
+            locale={locale}
+          />
+        ) : (
+          <div className="form-head">
+            <h2>{isZh ? "批量扫描" : "Batch Scan"}</h2>
+          </div>
+        )}
+
+        {modelOutcomes.length > 0 && !running && (
+          <div className="last-report-bar">
+            <span>{isZh ? "已有本次批量报告" : "Previous batch report ready"}</span>
+            <button
+              type="button"
+              className="fl-link"
+              onClick={() => setShowReport(true)}
+            >
+              {isZh ? "查看报告" : "View report"}
+              <IconArrowRight size={13} />
+            </button>
+          </div>
+        )}
+
+        {/* Provider & Endpoint */}
+        <div className="line-field">
+          <div className="label-row">
+            <label htmlFor="batch-url">{strings.check.baseUrlLabel}</label>
+            <span>{strings.check.quickPreset}</span>
+          </div>
+          <div className="provider-pills" role="group" aria-label={strings.check.quickPreset}>
+            {ALL_PROVIDER_KEYS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                className="provider-pill"
+                aria-pressed={provider === k}
+                onClick={() => handleSelectProvider(k)}
+              >
+                {k !== "custom" && <VendorIcon vendor={k} size={14} />}
+                <span>{strings.check.providers[k]}</span>
+              </button>
+            ))}
+          </div>
+          <input
+            id="batch-url"
+            type="url"
+            required
+            className="in mono"
+            value={baseUrl}
+            placeholder={strings.check.baseUrlPlaceholder}
+            onInput={(e) => {
+              const nextUrl = e.currentTarget.value;
+              setBaseUrl(nextUrl);
+              const nextProvider = matchProviderPresetByUrl(nextUrl);
+              if (nextProvider !== provider) {
+                setProvider(nextProvider);
+                setProtocol(PROVIDER_PRESETS[nextProvider].protocol);
+              }
+            }}
+          />
+          <EndpointHttpHint
+            baseUrl={baseUrl}
+            transport={transport}
+            onSwitchTransport={onTransportChange}
+            strings={strings}
+          />
+        </div>
+
+        {/* API Key + Direct Toggle + Fetch /models */}
+        <div className="line-field">
+          <div className="label-row">
+            <label htmlFor="batch-key">{strings.check.apiKeyLabel}</label>
+            <label className="switch-label" htmlFor="batch-direct-switch">
+              <span>{strings.check.transportDirect}</span>
+              <input
+                id="batch-direct-switch"
+                type="checkbox"
+                className="switch"
+                checked={transport === "direct"}
+                onChange={(e) => onTransportChange(e.target.checked ? "direct" : "relay")}
+              />
+            </label>
+          </div>
+          <div className="batch-key-row">
+            <ApiKeyInput
+              id="batch-key"
+              value={apiKey}
+              onChange={setApiKey}
+              showKey={showKey}
+              onToggleShowKey={() => setShowKey((v) => !v)}
+              strings={strings}
+            />
+            <button
+              type="button"
+              className="btn batch-fetch-btn"
+              disabled={!baseUrl.trim() || fetchingModels}
+              onClick={() => void handleFetchModels()}
+            >
+              {fetchingModels
+                ? isZh
+                  ? "拉取中…"
+                  : "Fetching…"
+                : isZh
+                  ? "拉取模型"
+                  : "Fetch models"}
+            </button>
+          </div>
+          <div className="path-note">
+            <IconRoute size={13} />
+            <span>
+              {transport === "direct"
+                ? strings.check.transportDirectHint
+                : strings.check.transportRelayHint}
+            </span>
+          </div>
+          {fetchError && (
+            <p className="field-warn" role="status">
+              <span>{fetchError}</span>
+            </p>
+          )}
+        </div>
+
+        {/* Model Selection (Discovered / Manual / Quick Chips) */}
+        <div className="line-field">
+          <div className="label-row">
+            <label htmlFor="batch-manual-add">
+              {isZh ? `待测模型（最多 ${MAX_EASY_BATCH_MODELS} 个）` : `Models (up to ${MAX_EASY_BATCH_MODELS})`}
+            </label>
+            <span className="batch-label-actions">
+              <span className="batch-sel-count mono">
+                {selectedModels.length}/{MAX_EASY_BATCH_MODELS}
+              </span>
+              {discovered.length > 0 && (
+                <button type="button" className="fl-link" onClick={handlePickTop3}>
+                  {isZh ? "推荐前 3" : "Pick top 3"}
+                </button>
+              )}
+              {selectedModels.length > 0 && (
+                <button
+                  type="button"
+                  className="fl-link"
+                  onClick={() => setSelectedModels([])}
+                >
+                  {isZh ? "清空" : "Clear"}
+                </button>
+              )}
+              {onOpenLibrary && selectedModels.length === 0 && (
+                <button type="button" className="fl-link" onClick={onOpenLibrary}>
+                  {isZh ? `指纹库 (${libraryModels.length})` : `Library (${libraryModels.length})`}
+                </button>
+              )}
+            </span>
+          </div>
+
+          <div className="batch-manual-row">
+            <input
+              id="batch-manual-add"
+              type="text"
+              className="in mono"
+              value={manualInput}
+              onChange={(e) => setManualInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleManualCommit();
+                }
+              }}
+              placeholder={
+                isZh
+                  ? "手动输入模型 ID，逗号或空格分隔"
+                  : "Add model IDs separated by comma or space"
+              }
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={!manualInput.trim()}
+              onClick={handleManualCommit}
+            >
+              {strings.easy.manualAddBtn}
+            </button>
+          </div>
+
+          {allCandidates.length > 0 && (
+            <div className="batch-discovery-box">
+              {allCandidates.length > 4 && (
+                <div className="batch-discovery-bar">
+                  <input
+                    type="search"
+                    className="in"
+                    value={modelSearch}
+                    onChange={(e) => setModelSearch(e.target.value)}
+                    placeholder={strings.easy.searchModelsPlaceholder}
+                    aria-label={strings.easy.searchModelsPlaceholder}
+                  />
+                  <label className="easy-check-inline">
+                    <input
+                      type="checkbox"
+                      checked={onlySupported}
+                      onChange={(e) => setOnlySupported(e.target.checked)}
+                    />
+                    <span>{isZh ? "仅库内" : "In library"}</span>
+                  </label>
+                </div>
+              )}
+
+              <div className="batch-model-list" role="listbox" aria-multiselectable="true">
+                {filteredCandidates.map((item) => {
+                  const checked = selectedModels.includes(item.id);
+                  const disabled = !checked && atLimit;
+                  const capLabel =
+                    item.tier === "library_stealth"
+                      ? isZh
+                        ? "常规+伪装"
+                        : "Std + Stealth"
+                      : item.tier === "library_standard"
+                        ? isZh
+                          ? "常规"
+                          : "Standard"
+                        : isZh
+                          ? "库外盲测"
+                          : "Blind";
+                  return (
+                    <label
+                      key={item.id}
+                      className={`batch-model-row${checked ? " is-selected" : ""}${
+                        disabled ? " is-disabled" : ""
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={disabled}
+                        onChange={() => handleToggleModel(item.id)}
+                      />
+                      <span className="batch-model-main">
+                        <code className="batch-model-id">{item.id}</code>
+                        {item.claimedModelId &&
+                          shortModelName(item.claimedModelId).toLowerCase() !==
+                            shortModelName(item.id).toLowerCase() && (
+                            <span className="batch-model-bound">→ {item.claimedModelId}</span>
+                          )}
+                      </span>
+                      <span className={`easy-tier-badge is-${item.tier}`}>
+                        <i aria-hidden="true" />
+                        {capLabel}
+                      </span>
+                    </label>
+                  );
+                })}
+                {filteredCandidates.length === 0 && (
+                  <p className="batch-empty-hint">{strings.common.selectNoMatch}</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Compact Scan Options */}
+        <div className="batch-options-box">
+          <div className="switch-row" style={{ marginTop: 0 }}>
+            <label htmlFor="batch-stealth-toggle">
+              {isZh ? "附带伪装防作弊加测（+32 题/模型）" : "Add stealth anti-probe round (+32 / model)"}
+            </label>
+            <input
+              id="batch-stealth-toggle"
+              type="checkbox"
+              className="switch"
+              checked={stealthEnabled}
+              onChange={(e) => handleToggleStealth(e.target.checked)}
+            />
+          </div>
+
+          {selectedModels.length === 1 && (
+            <div className="switch-row" style={{ marginTop: 0 }}>
+              <label htmlFor="batch-deep-toggle">
+                {isZh ? "单模型升级深度档（120 题）" : "Upgrade single model to Deep (120 calls)"}
+              </label>
+              <input
+                id="batch-deep-toggle"
+                type="checkbox"
+                className="switch"
+                checked={upgradeToDeep}
+                onChange={(e) => setUpgradeToDeep(e.target.checked)}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Budget Summary & Advanced Toggle */}
+        <div className="cost-line">
+          <div className="cost-meta">
+            <span>
+              <b className="mono">{auditPlan.models.length}</b>{" "}
+              {isZh ? "个模型" : "models"}
+            </span>
+            <span>
+              <b className="mono">{auditPlan.totalEstimatedCalls}</b>{" "}
+              {strings.check.callsUnit}
+            </span>
+            <small style={{ color: "var(--ink-3)" }}>
+              {isZh ? "可疑自动复核" : "Auto re-check"}
+            </small>
+          </div>
+          <button
+            type="button"
+            className="btn ghost sm adv-toggle-btn"
+            aria-expanded={showAdv}
+            onClick={() => setShowAdv((v) => !v)}
+          >
+            <IconSliders size={13} />
+            <span>{isZh ? "高级" : "Advanced"}</span>
+            <IconChevronDown size={13} className="adv-chev" />
+          </button>
+        </div>
+
+        {/* Collapsible Advanced Drawer */}
+        {showAdv && (
+          <div className="adv-drawer">
+            <div>
+              <label className="fl" style={{ marginTop: 0 }}>
+                <span>{isZh ? "接口来源类型" : "Endpoint Type"}</span>
+              </label>
+              <div className="seg" role="group" aria-label={isZh ? "接口来源类型" : "Endpoint Type"}>
+                <button
+                  type="button"
+                  aria-pressed={scenario === "third_party_relay"}
+                  onClick={() => setScenario("third_party_relay")}
+                >
+                  {isZh ? "第三方中转站" : "Third-party Relay"}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={scenario === "official_cloud"}
+                  onClick={() => setScenario("official_cloud")}
+                >
+                  {isZh ? "官方直连云端" : "Official Cloud"}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="fl" style={{ marginTop: 0 }}>
+                <span>{isZh ? "报告核查重点" : "Report Focus"}</span>
+              </label>
+              <div className="chips">
+                {SINGLE_SUSPICION_ORDER.map((id) => {
+                  const active = singleSuspicions.includes(id);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleToggleSingleSuspicion(id)}
+                    >
+                      {strings.easy.singleSuspicions[id].title}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="fl" htmlFor="batch-proto" style={{ marginTop: 0 }}>
+                <span>{strings.check.protocolLabel}</span>
+              </label>
+              <Select
+                id="batch-proto"
+                value={protocol}
+                ariaLabel={strings.check.protocolLabel}
+                onChange={(v) => setProtocol(v as ApiProtocol)}
+                options={SELECTABLE_PROTOCOLS.map((p) => ({
+                  value: p,
+                  label: formatProtocolLabel(p, locale),
+                }))}
+                searchLabel={strings.common.selectSearchPlaceholder}
+                emptyLabel={strings.common.selectNoMatch}
+              />
+            </div>
+
+            <CustomHeadersEditor
+              rows={customHeaders}
+              onChange={setCustomHeaders}
+              strings={strings}
+              idPrefix="batch-hdr"
+            />
+          </div>
+        )}
+
+        <button type="submit" className="btn primary btn-run" disabled={!canStart}>
+          <IconPlay size={15} filled />
+          <span>{isZh ? "开始批量扫描" : "Start Batch Scan"}</span>
+          <IconArrowRight size={15} />
+        </button>
+
+        <div className="safe-line">
+          <IconShield size={13} />
+          <span>
+            {isZh
+              ? "拉取列表与批量探测均仅在本次会话执行，不保存密钥"
+              : "Model listing and batch checks run only for this session; keys are never stored"}
+          </span>
+        </div>
+      </form>
+    </DaylightSetupShell>
   );
 };

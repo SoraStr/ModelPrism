@@ -1,7 +1,6 @@
-/* ModelPrism 棱镜 — "Spectral Glass" base layer.
-   Reset, base elements, focus, selection, scrollbars, the data-swatch exemption
-   for Windows forced colors, and the blanket reduced-motion rule.
-   Tokens come from tokens.css; nothing here is screen-specific. */
+/* ModelPrism 棱镜 v2 — "Daylight × KuraKit" base layer.
+   Luminous daylight sky canvas, typography, focus, scrollbars, and forced-colors
+   protection for measured data swatches. */
 
 *,
 *::before,
@@ -14,25 +13,63 @@ html {
 }
 
 html,
-body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background-color: var(--bg);
+  color: var(--ink);
+}
 
 body {
+  position: relative;
+  isolation: isolate;
   font: var(--fw-body) var(--fs-body) / var(--lh-body) var(--f-sans);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   text-wrap: pretty;
+  background-image: var(--sky-bloom), var(--sky-base);
+  background-attachment: fixed;
   transition: background-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
 }
 
-h1, h2, h3, h4 { text-wrap: balance; margin: 0; }
+/* Subtle diagonal daylight shafts on the background sky (never touches data) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    125deg,
+    transparent 8%,
+    rgba(255, 255, 255, 0.28) 18%,
+    transparent 29%,
+    rgba(255, 255, 255, 0.20) 32%,
+    transparent 41%,
+    rgba(255, 255, 255, 0.14) 47%,
+    transparent 54%
+  );
+  opacity: var(--sky-ray-opacity, 1);
+}
+
+h1, h2, h3, h4 {
+  text-wrap: balance;
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
+}
 p { margin: 0; }
+b, strong { font-weight: 600; }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
+button:disabled { cursor: default; }
+svg { flex-shrink: 0; }
 
 code, .mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
 .tabular { font-variant-numeric: tabular-nums; }
-
-/* inline model IDs inside prose (renderMidifiedText) */
 code.mid { font-size: 0.92em; letter-spacing: -0.01em; color: var(--ink); }
 
 ::placeholder { color: var(--placeholder); opacity: 1; }
@@ -49,9 +86,10 @@ code.mid { font-size: 0.92em; letter-spacing: -0.01em; color: var(--ink); }
 
 /* --- Data swatches keep their true measured colour in Windows forced colors --- */
 .colorbar i, .band i, .slot.on, .sig i, .chip .c, .tip i, .swatch-data,
-.cube-pt, .acq-c.on, .thumb-c { forced-color-adjust: none; }
+.cube-pt, .acq-c.on, .thumb-c, .sample-tile, .palette i, [data-hex] {
+  forced-color-adjust: none;
+}
 
-/* probe-log swatch: a flat chip with an edge ring only (never a border tint) */
 .swatch-inline i {
   width: 14px;
   height: 14px;
@@ -61,10 +99,8 @@ code.mid { font-size: 0.92em; letter-spacing: -0.01em; color: var(--ink); }
   forced-color-adjust: none;
 }
 
-/* --- Every control that draws its edge as an inset ring reserves a real 1px
-       border, so Windows forced colors (which drop box-shadow) still shows a
-       boundary without a layout shift. --- */
-.btn, .in, .seg, .chips button, .chip-btn, .mode, .easy-card, .easy-step-btn,
+/* Reserve real 1px border on inset-ringed controls for Windows forced colors */
+.btn, .in, .seg, .chips button, .chip-btn, .mode, .plan-tile, .easy-card, .easy-step-btn,
 .switch, .pill-filter, .badge, .easy-pill, .stamp, .proto, .notice-bar,
 .app-dialog, .dlg-cli, .stepper, .thumb, .lm, .rk-cards .rk, .easy-model-row,
 .easy-discovery-box, .easy-budget, .easy-check-item, .easy-model-card, .empty {
@@ -72,13 +108,16 @@ code.mid { font-size: 0.92em; letter-spacing: -0.01em; color: var(--ink); }
 }
 
 @media (forced-colors: active) {
-  .btn, .in, .seg, .chips button, .chip-btn, .mode, .easy-card, .easy-step-btn,
+  body::before { display: none; }
+  .btn, .in, .seg, .chips button, .chip-btn, .mode, .plan-tile, .easy-card, .easy-step-btn,
   .switch, .pill-filter, .badge, .easy-pill, .stamp, .proto, .notice-bar,
   .app-dialog, .dlg-cli, .stepper, .thumb, .lm, .rk-cards .rk, .easy-model-row,
-  .easy-discovery-box, .easy-budget, .easy-check-item, .easy-model-card, .empty {
+  .easy-discovery-box, .easy-budget, .easy-check-item, .easy-model-card, .empty,
+  .rimglass, .sheet, .form-surface, .verdict-card {
     border-color: CanvasText;
   }
   .seg button[aria-pressed="true"],
+  .top-tabs button[aria-current="page"],
   .nav button[aria-current="page"],
   .mode-switch button[aria-pressed="true"],
   .chips button[aria-pressed="true"],
@@ -86,15 +125,16 @@ code.mid { font-size: 0.92em; letter-spacing: -0.01em; color: var(--ink); }
   .demo[aria-pressed="true"],
   .easy-card.is-selected,
   .mode:has(input:checked),
+  .plan-tile.is-selected,
   .switch:checked {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
     border-color: Highlight;
   }
-  .band, .sig, .slot.on, .tip i, .colorbar i { outline: 1px solid CanvasText; }
+  .band, .sig, .slot.on, .tip i, .colorbar i, .sample-tile { outline: 1px solid CanvasText; }
   .ruler .z { border: 1px solid GrayText; }
-  .ruler .pin, .rk .sc::after, .dist .bar i { forced-color-adjust: none; background: CanvasText; }
+  .ruler .pin, .dist .bar i { forced-color-adjust: none; background: CanvasText; }
   :focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
 }
 

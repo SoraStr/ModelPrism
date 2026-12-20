@@ -18,7 +18,7 @@ const showFooter = computed(() => !hasSidebar.value && frontmatter.value.footer 
         <MPPrismMark :size="24" />
         <p class="mp-footer-copy">
           <template v-if="isZh">
-            ModelPrism（棱镜）文档库 — 改良自影色舞 HuePrint 色彩指纹方法（MIT / CC BY 4.0）
+            ModelPrism 棱镜文档库 — 改良自影色舞 HuePrint 色彩指纹方法（MIT / CC BY 4.0）
           </template>
           <template v-else>
             ModelPrism Docs — Improved from HuePrint color-preference geometry (MIT / CC BY 4.0)
@@ -26,6 +26,9 @@ const showFooter = computed(() => !hasSidebar.value && frontmatter.value.footer 
         </p>
       </div>
       <div class="mp-footer-meta">
+        <a href="https://modelprism.ink" target="_blank" rel="noopener noreferrer">
+          {{ isZh ? "在线检测工具" : "Web App" }}
+        </a>
         <a
           href="https://doi.org/10.5281/zenodo.24340930"
           target="_blank"
@@ -43,9 +46,11 @@ const showFooter = computed(() => !hasSidebar.value && frontmatter.value.footer 
 .mp-footer {
   position: relative;
   z-index: var(--vp-z-index-footer);
-  border-top: 1px solid var(--mp-line-2);
-  background: var(--mp-chrome);
-  padding: 20px 24px;
+  border-top: var(--mp-hairline) solid var(--mp-line-2);
+  background: color-mix(in oklab, var(--mp-bg) 74%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  backdrop-filter: blur(12px) saturate(130%);
+  padding: 20px var(--mp-gap);
 }
 
 .mp-footer-inner {
@@ -72,27 +77,29 @@ const showFooter = computed(() => !hasSidebar.value && frontmatter.value.footer 
 
 .mp-footer-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   font-size: 12.5px;
 }
 
 .mp-footer-meta a {
   color: var(--mp-ink-2);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration: none;
+  font-weight: 500;
+  transition: color var(--mp-dur-1) var(--mp-ease);
 }
 
 .mp-footer-meta a:hover {
-  color: var(--mp-ink);
+  color: var(--mp-accent-text);
 }
 
 .mp-footer-chip {
   font: 500 11.5px/1 var(--mp-f-mono);
   color: var(--mp-ink-3);
-  padding: 5px 9px;
-  border-radius: var(--mp-r-pill);
-  border: 1px solid var(--mp-line-2);
-  background: var(--mp-surface-rail);
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: var(--mp-hairline) solid var(--mp-line-2);
+  background: var(--mp-surface-translucent);
 }
 </style>

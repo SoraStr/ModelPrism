@@ -1,17 +1,28 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
-import type { AppTab, UiMode } from "../types.js";
+import type { AppTab, DemoScenarioSummary } from "../types.js";
 import { docsUrl } from "../links.js";
 import { hexHue, safeCssHex } from "../utils/color.js";
+import {
+  IconBook,
+  IconChevronDown,
+  IconLayers,
+  IconMoon,
+  IconPlay,
+  IconScanLine,
+  IconSliders,
+  IconSun,
+} from "./shared/BrandIcons.js";
 
 const BAR_CELLS = 16;
 
 interface HeaderProps {
-  uiMode: UiMode;
-  onUiModeChange: (next: UiMode) => void;
   activeTab: AppTab;
   onTabChange: (tab: AppTab) => void;
+  onBrandHome?: () => void;
+  demos?: readonly DemoScenarioSummary[];
+  onReplayDemo?: (scenarioId: string) => void;
   locale: Locale;
   onToggleLocale: () => void;
   onQuickToggleTheme: () => void;
@@ -21,10 +32,11 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  uiMode,
-  onUiModeChange,
   activeTab,
   onTabChange,
+  onBrandHome,
+  demos = [],
+  onReplayDemo,
   locale,
   onToggleLocale,
   onQuickToggleTheme,
@@ -32,15 +44,40 @@ export const Header: React.FC<HeaderProps> = ({
   stampColors,
   strings,
 }) => {
-  const tabs: { id: AppTab; index: string; label: string }[] = [
-    { id: "check", index: "01", label: strings.tabs.check },
-    { id: "compare", index: "02", label: strings.tabs.compare },
-    { id: "library", index: "03", label: strings.tabs.library },
+  const [demoMenuOpen, setDemoMenuOpen] = useState(false);
+  const demoWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!demoMenuOpen) return;
+    const onDocDown = (e: PointerEvent) => {
+      if (demoWrapRef.current && !demoWrapRef.current.contains(e.target as Node)) {
+        setDemoMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDemoMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onDocDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDocDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [demoMenuOpen]);
+
+  const tabs: Array<{ id: AppTab; label: string; icon: React.ReactNode }> = [
+    {
+      id: "check",
+      label: locale === "zh-CN" ? "检测" : "Check",
+      icon: <IconScanLine size={15} />,
+    },
+    {
+      id: "library",
+      label: locale === "zh-CN" ? "指纹库" : "Library",
+      icon: <IconLayers size={15} />,
+    },
   ];
 
-  // Press color bar: hue-sorted measured colors when active data is present.
-  // Idle returns an empty palette — the bar then renders 16 styleless cells and
-  // .colorbar.is-idle paints them with two neutral greys (never data).
   const barPalette = useMemo(() => {
     const clean = (stampColors ?? []).filter(Boolean);
     if (clean.length === 0) return [];
@@ -65,8 +102,16 @@ export const Header: React.FC<HeaderProps> = ({
             ))}
       </div>
 
-      <header className={uiMode === "easy" ? "top is-easy" : "top"}>
-        <div className="brand" title={strings.brandSubtitle}>
+      <header className="top">
+        <button
+          type="button"
+          className="brand-btn"
+          title={strings.brandSubtitle}
+          onClick={() => {
+            onTabChange("check");
+            onBrandHome?.();
+          }}
+        >
           <span className="mp-logo" aria-hidden="true">
             <svg viewBox="0 0 32 32">
               <use href="#mp-mark" />
@@ -74,46 +119,93 @@ export const Header: React.FC<HeaderProps> = ({
           </span>
           <b>ModelPrism</b>
           {locale === "zh-CN" && <span>棱镜</span>}
-        </div>
+        </button>
 
-        {uiMode === "expert" && (
-          <nav className="nav" aria-label={locale === "zh-CN" ? "主导航" : "Primary navigation"}>
-            {tabs.map((t) => {
-              const active = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => onTabChange(t.id)}
-                >
-                  <small>{t.index}</small>
-                  {t.label}
-                </button>
-              );
-            })}
-          </nav>
-        )}
+        <nav
+          className="top-tabs rimglass"
+          aria-label={locale === "zh-CN" ? "主导航" : "Primary navigation"}
+        >
+          {tabs.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => onTabChange(t.id)}
+              >
+                {t.icon}
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
         <div className="top-r">
-          <div className="mode-switch" role="group" aria-label={strings.uiMode.switcherLabel}>
-            <button
-              type="button"
-              aria-pressed={uiMode === "easy"}
-              onClick={() => onUiModeChange("easy")}
-            >
-              {strings.uiMode.easy}
-            </button>
-            <button
-              type="button"
-              aria-pressed={uiMode === "expert"}
-              onClick={() => onUiModeChange("expert")}
-            >
-              {strings.uiMode.expert}
-            </button>
-          </div>
+          {demos.length > 0 && onReplayDemo && (
+            <div className="top-demo-wrap" ref={demoWrapRef}>
+              <button
+                type="button"
+                className="btn glass top-demo-btn"
+                aria-expanded={demoMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setDemoMenuOpen((v) => !v)}
+              >
+                <IconPlay size={13} />
+                <span>{locale === "zh-CN" ? "离线示例" : "Demos"}</span>
+                <IconChevronDown size={13} />
+              </button>
 
-          {/* Desktop-only like the locale/theme toggles; on ≤720px the docs link lives in Settings › About */}
+              {demoMenuOpen && (
+                <div
+                  className="top-demo-menu"
+                  role="menu"
+                  aria-label={strings.check.demosTitle}
+                >
+                  {demos.map((d) => {
+                    const vCls =
+                      d.expectedVerdict === "match"
+                        ? "ok"
+                        : d.expectedVerdict === "suspicious"
+                          ? "warn"
+                          : "bad";
+                    const label =
+                      d.id === "match"
+                        ? strings.check.demoPills.match
+                        : d.id === "swap"
+                          ? strings.check.demoPills.swap
+                          : d.id === "downgrade"
+                            ? strings.check.demoPills.downgrade
+                            : strings.check.demoPills.drift;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        role="menuitem"
+                        className="top-demo-item"
+                        onClick={() => {
+                          setDemoMenuOpen(false);
+                          onReplayDemo(d.id);
+                        }}
+                      >
+                        <span className={`vdot ${vCls}`} />
+                        <span>
+                          <b>{label}</b>
+                          <small>{d.description[locale]}</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <div className="top-demo-foot">
+                    {locale === "zh-CN"
+                      ? "无需 API Key，不消耗额度，本地即时回放"
+                      : "No API key needed, zero billing, replays locally"}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <a
             className="ibtn is-desk"
             href={docsUrl(locale)}
@@ -122,10 +214,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label={locale === "zh-CN" ? "打开文档站（新标签页）" : "Open documentation (new tab)"}
             title={locale === "zh-CN" ? "文档" : "Docs"}
           >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
-              <path d="M8 4.2C6.6 3.2 4.6 2.8 2 3v9.4c2.6-.2 4.6.2 6 1.2 1.4-1 3.4-1.4 6-1.2V3c-2.6-.2-4.6.2-6 1.2z" />
-              <path d="M8 4.2v9.4" />
-            </svg>
+            <IconBook size={17} />
           </a>
 
           <button
@@ -140,15 +229,17 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             type="button"
-            className="ibtn is-desk"
+            className="ibtn"
             onClick={onQuickToggleTheme}
             aria-label={locale === "zh-CN" ? "切换深色与浅色主题" : "Toggle dark / light theme"}
-            title={locale === "zh-CN" ? "切换深色 / 浅色" : "Toggle dark / light"}
+            title={locale === "zh-CN" ? "切换明暗主题" : "Toggle light / dark theme"}
           >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-              <circle cx="8" cy="8" r="6" />
-              <path d="M8 2a6 6 0 0 0 0 12z" fill="currentColor" />
-            </svg>
+            <span className="theme-ico-moon">
+              <IconMoon size={17} />
+            </span>
+            <span className="theme-ico-sun">
+              <IconSun size={18} />
+            </span>
           </button>
 
           <button
@@ -158,14 +249,29 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label={strings.settingsTitle}
             title={strings.settingsTitle}
           >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-              <path d="M2 4h7M12 4h2M2 12h2M7 12h7" />
-              <circle cx="10.5" cy="4" r="1.6" />
-              <circle cx="5.5" cy="12" r="1.6" />
-            </svg>
+            <IconSliders size={17} />
           </button>
         </div>
       </header>
+
+      <nav
+        className="mobile-tabs rimglass"
+        aria-label={locale === "zh-CN" ? "移动端导航" : "Mobile navigation"}
+      >
+        {tabs.map((t) => {
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              aria-current={active ? "page" : undefined}
+              onClick={() => onTabChange(t.id)}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 };

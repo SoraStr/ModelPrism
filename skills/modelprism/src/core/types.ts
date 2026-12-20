@@ -186,12 +186,18 @@ export interface ReferenceCell {
 export interface ReferenceModel {
   id: string;
   displayName: string;
+  /** Optional localized Chinese display name (used for curated/unlisted weights such as Claude Unknown I). */
+  displayNameZh?: string;
   aliases: string[];
   vendor: string;
   family: string;
   sublineage: string;
   isSingleton: boolean;
   sources: string[];
+  /** Optional human-readable provenance badge shown in UI (e.g. "未知来源" / "Unknown source"). */
+  sourceLabel?: Partial<Record<Locale, string>>;
+  /** Optional localized description shown in inspector and report tooltips. */
+  description?: Partial<Record<Locale, string>>;
   signatureSwatches: string[];
   cellCount: number;
   cells: Record<string, ReferenceCell>;
@@ -434,6 +440,7 @@ export type AttributionMode = "quick" | "stealth" | "standard" | "deep";
 export type AttributionGateReason =
   | "mode_cutoff"
   | "small_n_rescue"
+  | "geometry_rescue"
   | "below_cutoff"
   | "excess_dispersion";
 
@@ -452,6 +459,9 @@ export interface AttributionGateResult {
 export interface CandidateMatch {
   modelId: string;
   displayName: string;
+  displayNameZh?: string;
+  sourceLabel?: Partial<Record<Locale, string>>;
+  description?: Partial<Record<Locale, string>>;
   vendor: string;
   family: string;
   sublineage: string;

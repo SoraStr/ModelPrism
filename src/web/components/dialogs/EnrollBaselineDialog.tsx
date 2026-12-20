@@ -99,7 +99,13 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
     setError(null);
     setSamples([]);
     setTotal(
-      preset === "quick" ? 30 : preset === "standard" ? 60 : preset === "deep" ? 120 : 32
+      preset === "recommended"
+        ? 72
+        : preset === "standard"
+          ? 60
+          : preset === "deep"
+            ? 120
+            : 32
     );
     setRunning(true);
     abortRef.current?.abort();
@@ -327,10 +333,13 @@ export const EnrollBaselineDialog: React.FC<EnrollBaselineDialogProps> = ({
               ariaLabel={strings.check.modeLabel}
               onChange={(v) => setPreset(v as ProbePreset)}
               options={[
-                { value: "quick", label: strings.check.modes.quick },
                 { value: "standard", label: strings.check.modes.standard },
                 { value: "deep", label: strings.check.modes.deep },
                 { value: "stealth", label: strings.check.modes.stealth },
+                {
+                  value: "recommended",
+                  label: locale === "zh-CN" ? "混合实验（72 题）" : "Mixed beta (72)",
+                },
               ]}
               searchLabel={strings.common.selectSearchPlaceholder}
               emptyLabel={strings.common.selectNoMatch}

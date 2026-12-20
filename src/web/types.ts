@@ -11,7 +11,8 @@ import type {
 } from "../core/types.js";
 
 export type UiMode = "easy" | "expert";
-export type AppTab = "check" | "compare" | "library";
+export type AppTab = "check" | "library";
+export type DetectMode = "single" | "compare";
 export type ThemePreference = "system" | "light" | "dark";
 export type LabelsPreference = "hover" | "always";
 export type DensityPreference = "comfy" | "compact";
@@ -20,13 +21,18 @@ export type ColorbarPreference = "on" | "off";
 export interface LibraryModelSummary {
   id: string;
   displayName: string;
+  displayNameZh?: string;
   aliases: string[];
   vendor: string;
   family: string;
   sublineage: string;
   isSingleton: boolean;
   sources: string[];
+  sourceLabel?: Partial<Record<Locale, string>>;
+  description?: Partial<Record<Locale, string>>;
   signatureSwatches: string[];
+  /** Canonical full-spectrum hex sequence (favorite -> random -> warm -> calm -> ocean/night -> nature) for silky ribbon rendering. */
+  spectrumRibbon?: string[];
   cellCount: number;
   hasImplicitCanary?: boolean;
   implicitCellCount?: number;

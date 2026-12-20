@@ -15,15 +15,8 @@
 
 .easy-hero {
   position: relative; isolation: isolate; display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr); align-items: center; gap: 28px;
-  padding: 30px 8px 26px;
-}
-.easy-hero::before {            /* aurora: page-background zone only, stops above the wizard card */
-  content: ""; position: absolute; z-index: -1; inset: -64px -120px 0 40%; pointer-events: none;
-  background:
-    radial-gradient(closest-side, var(--aurora-1), transparent) 70% 0 / 60% 70% no-repeat,
-    radial-gradient(closest-side, var(--aurora-2), transparent) 100% 10% / 55% 60% no-repeat,
-    radial-gradient(closest-side, var(--aurora-3), transparent) 40% 30% / 50% 55% no-repeat;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); align-items: center; gap: 28px;
+  padding: 20px 8px 24px;
 }
 .easy-eyebrow {
   display: inline-flex; align-items: center; gap: 8px; height: 28px; margin: 0;
@@ -78,7 +71,7 @@ a.easy-eyebrow.is-preview:focus-visible {
 }
 
 .easy-hero-art { position: relative; height: 224px; min-width: 0; }
-.easy-hero-art svg.prism-art { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.easy-prism-art { height: 224px; margin: 0; }
 .art-cap {
   position: absolute; bottom: 18px; display: flex; flex-direction: column; gap: 2px;
   font-size: 12px; line-height: 1.35; color: var(--ink-3); white-space: nowrap;
@@ -92,9 +85,15 @@ a.easy-eyebrow.is-preview:focus-visible {
    ========================================================================== */
 .easy-stepper {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
-  padding: 4px; margin-bottom: 20px;
-  border-radius: var(--r-pill); background: var(--sunken);
-  box-shadow: inset 0 0 0 1px var(--line-soft);
+  padding: 5px; margin-bottom: 20px;
+  border-radius: var(--r-pill);
+  border: var(--hairline) solid var(--glass-border);
+  background-color: color-mix(in oklab, var(--panel) 54%, transparent);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  backdrop-filter: var(--glass-backdrop);
+  box-shadow:
+    inset 0 var(--hairline) 0 0 var(--glass-highlight),
+    0 2px 10px -4px var(--glass-shadow);
 }
 .easy-step-btn {
   display: flex; align-items: center; gap: 10px; padding: 9px 14px; min-width: 0;
@@ -126,7 +125,11 @@ a.easy-eyebrow.is-preview:focus-visible {
    C3 — Panel, scenario cards, demo entry, primary action
    ========================================================================== */
 .easy-panel {
-  background: var(--panel); border-radius: var(--r-xl); box-shadow: var(--shadow-2); padding: 28px;
+  background: var(--crystal);
+  border: 1px solid var(--shine);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-2);
+  padding: 28px;
 }
 .easy-head { margin-bottom: 22px; }
 .easy-head h2 {
@@ -141,15 +144,17 @@ a.easy-eyebrow.is-preview:focus-visible {
 .easy-card {
   position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
   min-width: 0; padding: 18px; text-align: left;
-  border: 1px solid transparent; border-radius: var(--r-lg); background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--line-soft);
-  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
-    transform var(--dur-1) var(--ease);
+  border: 1px solid var(--surface-raised-border); border-radius: var(--r-lg);
+  background: var(--surface-raised-bg);
+  box-shadow: var(--surface-raised-shadow);
+  transition: background-color var(--dur-1) var(--ease-fluid), border-color var(--dur-1) var(--ease-fluid),
+    box-shadow var(--dur-1) var(--ease-fluid);
 }
-.easy-card:hover { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.easy-card:hover { background: var(--panel); border-color: var(--line); }
 .easy-card.is-selected {
-  background: var(--panel);
-  box-shadow: inset 0 0 0 2px var(--accent), var(--shadow-1);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 0.5px var(--accent), var(--shadow-1);
 }
 .easy-card:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
 .easy-card b { font-size: 15px; font-weight: 600; color: var(--ink); }
@@ -322,6 +327,202 @@ a.easy-eyebrow.is-preview:focus-visible {
 .easy-start-hint { margin: 12px 0 0; }
 
 /* ==========================================================================
+   Single-Screen Daylight Batch Scanner (inside unified .start-layout > .lens)
+   ========================================================================== */
+.batch-key-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.batch-fetch-btn {
+  height: var(--ctl-h);
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+.batch-picker-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--slab);
+  border: 1px solid var(--line-2);
+}
+.batch-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.batch-picker-title {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink-2);
+}
+.batch-selected-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.batch-sel-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px 0 9px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent-text);
+  font: 500 12px/1 var(--f-mono);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-fluid);
+}
+.batch-sel-pill:hover {
+  background: color-mix(in oklab, var(--accent) 18%, var(--panel));
+}
+.batch-sel-pill em {
+  font-style: normal;
+  font-size: 13px;
+  opacity: 0.7;
+}
+.batch-label-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.batch-sel-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  background: var(--slab);
+  border: 1px solid var(--line-2);
+}
+.batch-manual-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.batch-manual-row .btn { height: var(--ctl-h); padding: 0 14px; }
+
+.batch-discovery-box {
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.batch-discovery-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--slab);
+}
+.batch-discovery-bar input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  font-size: 12.5px;
+  padding: 0 10px;
+  border-radius: 9px;
+}
+.batch-model-list {
+  max-height: 204px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.batch-model-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--line-2);
+  cursor: pointer;
+  font-size: 12.5px;
+  transition: background-color var(--dur-1) var(--ease-fluid);
+}
+.batch-model-row:last-child { border-bottom: 0; }
+.batch-model-row:hover { background: var(--slab); }
+.batch-model-row.is-selected { background: var(--accent-soft); }
+.batch-model-row.is-disabled { opacity: 0.5; cursor: not-allowed; }
+.batch-model-row input[type="checkbox"] {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.batch-model-row input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.batch-model-row input[type="checkbox"]:checked::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: var(--accent-ink);
+  -webkit-mask: var(--ico-ok) center / contain no-repeat;
+  mask: var(--ico-ok) center / contain no-repeat;
+}
+.batch-model-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.batch-model-id {
+  font: 500 12.5px/1.3 var(--f-mono);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batch-model-bound {
+  font: 400 11px/1.25 var(--f-mono);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batch-empty-hint {
+  margin: 0;
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.batch-options-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: var(--slab);
+  border: 1px solid var(--line-2);
+}
+
+@media (max-width: 520px) {
+  .batch-key-row { grid-template-columns: minmax(0, 1fr); }
+  .batch-fetch-btn { width: 100%; }
+}
+
+/* ==========================================================================
    C6 — Step 4 progress card, running ledger, states
    ========================================================================== */
 .easy-report { display: flex; flex-direction: column; gap: 16px; }
@@ -394,8 +595,9 @@ a.easy-eyebrow.is-preview:focus-visible {
 .easy-summary-pills, .easy-report-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .easy-verdict {
-  --tone: var(--info); display: grid; gap: 16px; padding: 24px 26px;
-  border-radius: var(--r-xl); background: var(--panel);
+  --tone: var(--info); display: grid; gap: 16px; padding: 26px 28px;
+  border-radius: var(--r-card); background: var(--crystal);
+  border: 1px solid var(--shine);
   border-left: 4px solid var(--tone); box-shadow: var(--shadow-2);
 }
 .easy-verdict.is-ok { --tone: var(--ok); }
@@ -451,8 +653,8 @@ a.easy-eyebrow.is-preview:focus-visible {
 .cover-index .sc small { font-size: 11.5px; font-weight: 500; color: var(--ink-3); margin-left: 1px; }
 
 .easy-subsec {
-  padding: 22px 24px; border-radius: var(--r-xl);
-  background: var(--panel); box-shadow: var(--shadow-1);
+  padding: 22px 24px; border-radius: var(--r-card);
+  background: var(--data); border: 1px solid var(--line-2); box-shadow: var(--shadow-2);
 }
 .easy-subsec h3 { margin: 0 0 14px; font-size: 16px; font-weight: 600; color: var(--ink); }
 .easy-checklist, .easy-models-stack { display: flex; flex-direction: column; gap: 10px; }
@@ -506,13 +708,15 @@ a.easy-eyebrow.is-preview:focus-visible {
 
 /* --- claimed / measured / closest signature comparison -------------------- */
 .sig-compare {
-  display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--r-lg); background: var(--sunken);
+  display: grid; gap: 9px; padding: 14px 16px; border-radius: var(--r-lg);
+  background: var(--data); border: 1px solid var(--line-2);
 }
-.sig-row { display: grid; grid-template-columns: 72px auto minmax(0, 1fr); gap: 10px; align-items: center; }
+.sig-row { display: grid; grid-template-columns: 72px minmax(180px, 1fr) minmax(110px, 210px); gap: 12px; align-items: center; }
 .sig-k { font-size: 12px; color: var(--ink-3); }
+.sig-ribbon-cell { display: block; min-width: 0; }
 .sig-id {
   font: 450 12px var(--f-mono); color: var(--ink-2); overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap;
+  text-overflow: ellipsis; white-space: nowrap; text-align: right;
 }
 .sig-compare .sig { display: inline-flex; gap: var(--swatch-gap); flex: none; }
 .sig-compare .sig i {
@@ -584,12 +788,15 @@ a.easy-eyebrow.is-preview:focus-visible {
   }
   .cover-index .hl { white-space: normal; }
   .cover-index .easy-pill { justify-self: start; }
-  .sig-row { grid-template-columns: 64px auto minmax(0, 1fr); gap: 8px; }
+  .sig-row { grid-template-columns: 64px minmax(0, 1fr); row-gap: 5px; column-gap: 8px; }
+  .sig-ribbon-cell { grid-column: 1 / -1; }
+  .sig-id { text-align: right; }
   .easy-ledger-row .lg-prog { width: 64px; }
 }
 
 @media (max-width: 380px) {
   .sig-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .sig-id { text-align: left; }
 }
 
 @media (pointer: coarse) {

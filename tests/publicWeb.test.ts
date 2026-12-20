@@ -461,18 +461,18 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(finalPayload!.report.verdict).toBe("mismatch");
     expect(finalPayload!.report.attributionGate?.policy).toBe("abg-core");
     expect(finalPayload!.report.attributionGate?.mode).toBe("quick");
-    expect(finalPayload!.report.attributionGate?.modeCutoff).toBe(74);
+    expect(finalPayload!.report.attributionGate?.modeCutoff).toBe(87);
     expect(finalPayload!.report.attributionGate?.passed).toBe(false);
     expect(finalPayload!.report.attributionGate?.reason).toBe("below_cutoff");
     expect(finalPayload!.report.topCandidates.length).toBe(10);
     expect(finalPayload!.report.headline).toContain(LOW_NEIGHBOR_COPY_ZH);
-    expect(finalPayload!.report.summary).toContain("74");
+    expect(finalPayload!.report.summary).toContain("87");
     expect(
       getLowNeighborNotice(finalPayload!.report.topCandidates, "zh-CN", {
         verdict: finalPayload!.report.verdict,
         attributionGate: finalPayload!.report.attributionGate,
       })
-    ).toBe(`Top-10 最近邻均低于 74 分：${LOW_NEIGHBOR_COPY_ZH}。`);
+    ).toBe(`Top-10 最近邻均低于 87 分：${LOW_NEIGHBOR_COPY_ZH}。`);
     expect(
       getLowNeighborNotice(finalPayload!.report.topCandidates, "en-US", {
         verdict: finalPayload!.report.verdict,
@@ -502,7 +502,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
     expect(relocalized.report.locale).toBe("en-US");
     expect(relocalized.report.verdict).toBe("mismatch");
     expect(relocalized.report.headline).toContain(LOW_NEIGHBOR_COPY_EN);
-    expect(relocalized.report.summary).toContain("below 74");
+    expect(relocalized.report.summary).toContain("below 87");
 
     // Offline Downgrade demo uses neutral same-family substitution copy (not "降级"/"downgraded") and passes ABG-Core quick gate
     let downgradePayload: AuditResultPayload | null = null;
@@ -953,7 +953,7 @@ describe("Browser-Local Verification Engine & Dual Transport Modes", () => {
 
   it("supports dual-profile CoT-low baselines, 3 new Dec 2026 models, and automatic CoT routing", async () => {
     const lib = await loadReferenceLibrary();
-    expect(lib.modelCount).toBe(224);
+    expect(lib.modelCount).toBe(226);
     expect(lib.models).toHaveLength(lib.modelCount);
     expect(lib.models.some((m) => m.id === "qwen/qwen4-35b-a3b")).toBe(true);
     expect(lib.models.some((m) => m.id === "minimax/minimax-m4")).toBe(true);

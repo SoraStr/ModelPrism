@@ -1,4 +1,12 @@
 import {
+  ABG_CORE_GEOMETRY_RESCUE_MAX_EXCESS_DISPERSION,
+  ABG_CORE_GEOMETRY_RESCUE_MIN_ALIGNED_RATE,
+  ABG_CORE_GEOMETRY_RESCUE_MIN_GAP12,
+  ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_E,
+  ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_U,
+  ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE,
+  ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_E,
+  ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_U,
   ABG_CORE_MAX_EXCESS_DISPERSION,
   ABG_CORE_MODE_CUTOFFS,
   ABG_CORE_SMALL_N_MAX_QUERY_REPS,
@@ -518,10 +526,14 @@ export function applySignatureCheckToReport(
         : null;
     const matchedCandidate = sameBaseTopAgent ?? report.claimedModelResolved;
     const hasSurfaceDrift = matchedCandidate.metrics.hex_jsd >= 0.55;
-    const claimedDisplay = formatModelDisplayLabel(
-      report.claimedModelResolved.modelId,
-      report.claimedModelResolved.agentEnrollment
-    );
+    const claimedDisplay = report.claimedModelResolved.displayNameZh
+      ? report.locale === "zh-CN"
+        ? report.claimedModelResolved.displayNameZh
+        : report.claimedModelResolved.displayName
+      : formatModelDisplayLabel(
+          report.claimedModelResolved.modelId,
+          report.claimedModelResolved.agentEnrollment
+        );
     headline = matchHeadline(dict, claimedDisplay, nextBreakdown, hasSurfaceDrift);
   }
 
@@ -723,6 +735,7 @@ function evaluateAttributionGate(params: {
     gateThresh.protocol
   ] ?? (thresholds.cutoffs as Record<string, Record<string, { tau_mid?: number }>>)[protocol];
   const tauU = protCutoffs?.u_reg_clipped?.tau_mid;
+  const tauE = protCutoffs?.energy_reg?.tau_mid;
   const top1ScoreU =
     topCandidate.metrics.u_reg_clipped !== null && tauU !== undefined && tauU > 0
       ? distanceToMatchScore(topCandidate.metrics.u_reg_clipped, tauU)
@@ -733,6 +746,20 @@ function evaluateAttributionGate(params: {
       : null;
   const gapU =
     top1ScoreU !== null && rivalScoreU !== null ? top1ScoreU - rivalScoreU : null;
+  const top1ScoreE =
+    tauE !== undefined && tauE > 0
+      ? distanceToMatchScore(topCandidate.metrics.energy_reg, tauE)
+      : null;
+  const rivalScoreE =
+    rivalCandidate && tauE !== undefined && tauE > 0
+      ? distanceToMatchScore(rivalCandidate.metrics.energy_reg, tauE)
+      : null;
+  const gapE =
+    top1ScoreE !== null && rivalScoreE !== null ? top1ScoreE - rivalScoreE : null;
+  const alignedRate =
+    topCandidate.sharedCells > 0 && typeof topCandidate.alignedCells === "number"
+      ? topCandidate.alignedCells / topCandidate.sharedCells
+      : 0;
 
   const gap12 = rivalCandidate
     ? topCandidate.matchScore - rivalCandidate.matchScore
@@ -766,10 +793,30 @@ function evaluateAttributionGate(params: {
     gapU !== null &&
     gapU >= ABG_CORE_STEALTH_U_RESCUE_MIN_GAP_U;
   const passSmallNRescue = passSmallNCore || passStealthSparseURescue;
+  // Dual-geometry rescue for high-entropy models in Standard/Deep modes:
+  // Exact-hex JSD has unavoidable finite-sample upward bias even under identical
+  // high-entropy distributions, pushing composite scores into 84-90 despite near-zero
+  // 3D U-statistic and energy distances and wide separation from #2.
+  const passGeometryRescue =
+    (mode === "standard" || mode === "deep") &&
+    topCandidate.sharedCells >= 12 &&
+    topCandidate.matchScore >= ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE &&
+    gap12 >= ABG_CORE_GEOMETRY_RESCUE_MIN_GAP12 &&
+    top1ScoreU !== null &&
+    top1ScoreU >= ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_U &&
+    gapU !== null &&
+    gapU >= ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_U &&
+    top1ScoreE !== null &&
+    top1ScoreE >= ABG_CORE_GEOMETRY_RESCUE_MIN_SCORE_E &&
+    gapE !== null &&
+    gapE >= ABG_CORE_GEOMETRY_RESCUE_MIN_GAP_E &&
+    alignedRate >= ABG_CORE_GEOMETRY_RESCUE_MIN_ALIGNED_RATE &&
+    (excessDispersion === null ||
+      excessDispersion <= ABG_CORE_GEOMETRY_RESCUE_MAX_EXCESS_DISPERSION);
   const dispersionRejected =
     excessDispersion !== null && excessDispersion > ABG_CORE_MAX_EXCESS_DISPERSION;
 
-  const candidateCleared = passModeCutoff || passSmallNRescue;
+  const candidateCleared = passModeCutoff || passSmallNRescue || passGeometryRescue;
   const passed = candidateCleared && !dispersionRejected;
   const reason: AttributionGateReason = !candidateCleared
     ? "below_cutoff"
@@ -777,7 +824,9 @@ function evaluateAttributionGate(params: {
       ? "excess_dispersion"
       : passModeCutoff
         ? "mode_cutoff"
-        : "small_n_rescue";
+        : passSmallNRescue
+          ? "small_n_rescue"
+          : "geometry_rescue";
 
   return {
     policy: "abg-core",
@@ -1008,14 +1057,16 @@ function candidateEffectiveMetric(
   return { metric: "energy_reg", dist: metrics.energy_reg, tau: thresh.tauEnergy };
 }
 
-const ATTRIBUTION_U_SQRT_SCALE = 0.72;
-
 /**
- * 1:N gallery attribution composite distance (lower = closer match).
- * Blends regularized V-energy, concave p=0.5 power mean of unbiased clipped U-energy
- * (suppressing heterogeneous reference-depth V-bias and single-cell outlier dominance
- * without rescuing mismatched rivals), and multi-scale hybrid divergence, anchored to
- * the tauMid scale (falling back to 0.5*E/tauE + 0.5*H/tauH when U is unavailable).
+ * 1:N gallery attribution composite distance (lower = closer match), unscaled on the
+ * canonical 1.0 = threshold basis so 1:N candidate scores live on the exact same
+ * `distanceToCompositeColorScore` (tau -> 75) scale as 1:1 `baseColorScore` and blind mode.
+ *
+ * Preserves the D4a ranking weights:
+ *   0.25 * (energy_reg / tauE) + 0.35 * (u_reg_sqrt_mean / tauU) + 0.40 * (hybrid / tauH)
+ * while removing the artificial /0.72 inflation and steeper legacy score mapping that
+ * previously pushed genuine high-entropy 3-rep models 13–30 pts below their 1:1 score.
+ * Falls back to 0.5*E/tauE + 0.5*H/tauH when U-statistics are unavailable (n = 1).
  */
 function attributionCompositeRatio(
   metrics: CandidateMatch["metrics"],
@@ -1032,10 +1083,9 @@ function attributionCompositeRatio(
     tauU > 0
   ) {
     return (
-      (0.25 * (metrics.energy_reg / tauEnergy) +
-        0.35 * (uSqrt / tauU) +
-        0.4 * (metrics.hybrid / tauHybrid)) /
-      ATTRIBUTION_U_SQRT_SCALE
+      0.25 * (metrics.energy_reg / tauEnergy) +
+      0.35 * (uSqrt / tauU) +
+      0.4 * (metrics.hybrid / tauHybrid)
     );
   }
   return 0.5 * (metrics.energy_reg / tauEnergy) + 0.5 * (metrics.hybrid / tauHybrid);
@@ -1051,10 +1101,9 @@ function countAlignedCells(
   for (const cm of cellMetrics) {
     const r =
       cm.u_reg_clipped !== null && tauU > 0
-        ? (0.25 * (cm.energy_reg / tauEnergy) +
-            0.35 * (cm.u_reg_clipped / tauU) +
-            0.4 * (cm.hybrid / tauHybrid)) /
-          ATTRIBUTION_U_SQRT_SCALE
+        ? 0.25 * (cm.energy_reg / tauEnergy) +
+          0.35 * (cm.u_reg_clipped / tauU) +
+          0.4 * (cm.hybrid / tauHybrid)
         : 0.5 * (cm.energy_reg / tauEnergy) + 0.5 * (cm.hybrid / tauHybrid);
     if (r <= 1.0) aligned += 1;
   }
@@ -1395,6 +1444,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     candidates.push({
       modelId: model.id,
       displayName: model.displayName,
+      ...(model.displayNameZh ? { displayNameZh: model.displayNameZh } : {}),
+      ...(model.sourceLabel ? { sourceLabel: model.sourceLabel } : {}),
+      ...(model.description ? { description: model.description } : {}),
       vendor: model.vendor,
       family: model.family,
       sublineage: model.sublineage,
@@ -1404,7 +1456,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           : extractQuerySwatches(refCells),
       sharedCells: agg.sharedCells.length,
       alignedCells,
-      matchScore: distanceToMatchScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
+      matchScore: distanceToCompositeColorScore(attrRatio * thresh.tauEnergy, thresh.tauEnergy),
       metrics: agg.metrics,
       sameFamilyAsClaimed: claimedRef ? model.family === claimedRef.family : false,
       sameModelVariantAsClaimed: isSameBaseModelPair(claimedDescriptor, model),
@@ -1537,10 +1589,18 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   );
 
   const claimedDisplay = claimedRef
-    ? formatModelDisplayLabel(claimedRef.id, claimedRef.agentEnrollment)
+    ? claimedRef.displayNameZh
+      ? locale === "zh-CN"
+        ? claimedRef.displayNameZh
+        : claimedRef.displayName
+      : formatModelDisplayLabel(claimedRef.id, claimedRef.agentEnrollment)
     : formatModelDisplayLabel(options.claimedModel);
   const topDisplay = topCandidate
-    ? formatModelDisplayLabel(topCandidate.modelId, topCandidate.agentEnrollment)
+    ? topCandidate.displayNameZh
+      ? locale === "zh-CN"
+        ? topCandidate.displayNameZh
+        : topCandidate.displayName
+      : formatModelDisplayLabel(topCandidate.modelId, topCandidate.agentEnrollment)
     : null;
 
   let sameBaseAgentMatch: {
@@ -1648,7 +1708,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       topCandidate.modelId !== claimedCandidate.modelId &&
       !topIsSameBaseAgentCluster &&
       !claimedRef.isCustom &&
-      attrTop < attrClaimed - 0.25 &&
+      attrTop < attrClaimed - 0.18 &&
       topCandidate.metrics.energy_reg < claimedCandidate.metrics.energy_reg &&
       topCandidate.metrics.hybrid < claimedCandidate.metrics.hybrid;
 
@@ -1860,10 +1920,11 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         !lowNeighbors &&
         otherTop &&
         (attributionGate.reason === "small_n_rescue" ||
+          attributionGate.reason === "geometry_rescue" ||
           (thresh.stageUsed === "stage1"
             ? topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.05 &&
               topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.15 &&
-              (attrSecond - attrTop >= 0.06 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75)
+              (attrSecond - attrTop >= 0.045 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75)
             : topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.15 &&
               topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.25));
 
@@ -1876,9 +1937,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
           topCandidate !== null &&
           attributionGate.reason !== "excess_dispersion" &&
           (attributionGate.excessDispersion === null || attributionGate.excessDispersion <= 0.04) &&
-          (attributionGate.gap12 ?? 0) >= 12 &&
+          (attributionGate.gap12 ?? 0) >= 7 &&
           ((attributionGate.top1ScoreU ?? 0) >= 68 ||
-            (topCandidate.matchScore >= 68 && topCandidate.sameFamilyAsClaimed));
+            (topCandidate.matchScore >= 75 && topCandidate.sameFamilyAsClaimed));
         if (hasStrongNearClue && topCandidate) {
           headline = dict.verdictHeadlines.mismatchNearNeighborClue(
             claimedDisplay,

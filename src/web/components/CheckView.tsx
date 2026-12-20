@@ -44,35 +44,78 @@ import {
 } from "../api.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import { Select } from "./Select.js";
-import type { EasyInjectedAudit } from "../easy/types.js";
+import type {
+  DiscoveredModelEntry,
+  EasyInjectedAudit,
+  EasyModelOutcome,
+  EasyScenario,
+  EasySingleSuspicion,
+} from "../easy/types.js";
+import {
+  classifyDiscoveredModels,
+  discoverEndpointModels,
+  pickRecommendedModels,
+} from "../easy/modelDiscovery.js";
+import {
+  MAX_EASY_BATCH_MODELS,
+  buildEasySiteExportPayload,
+  evaluateSuspicionChecklist,
+} from "../easy/planBuilder.js";
+import {
+  buildUnifiedBatchPlan,
+  executeBatchModelPlan,
+} from "../easy/runBatchModel.js";
+import { EasyReportView } from "./EasyReportView.js";
+import { BatchModelPicker } from "./shared/BatchModelPicker.js";
 import type {
   AuditResultPayload,
   DemoScenarioSummary,
+  DetectMode,
   LibraryModelSummary,
   PointCloudMap,
   ThemePreference,
 } from "../types.js";
-import { rgb255ToHex, safeCssHex } from "../utils/color.js";
+import { renderMidifiedText, rgb255ToHex } from "../utils/color.js";
 import { buildTimestampUuidFilename, downloadJson } from "../utils/download.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
+import { LiveSpectrometer } from "./LiveSpectrometer.js";
 import { MatchRanking } from "./MatchRanking.js";
 import { ProofSheet, type FactEntry } from "./ProofSheet.js";
 import { DistanceReadoutTable } from "./SwatchBook.js";
+import {
+  IconArrowLeft,
+  IconArrowRight,
+  IconChevronDown,
+  IconCircleCheck,
+  IconDownload,
+  IconInfo,
+  IconPlay,
+  IconRoute,
+  IconScanLine,
+  IconShield,
+  IconSliders,
+  VendorIcon,
+} from "./shared/BrandIcons.js";
 import {
   DeepInspectionPanel,
   type DeepInspectionTab,
 } from "./shared/DeepInspectionPanel.js";
 import {
+  DEMO_SHORT_EN,
+  DEMO_SHORT_ZH,
+  DaylightSetupShell,
+  DetectModeSwitcher,
+} from "./shared/DaylightSetupShell.js";
+import { SpectrumRibbon } from "./shared/SpectrumRibbon.js";
+import {
+  ALL_PROVIDER_KEYS,
   ApiKeyInput,
   CloseIcon,
+  ColophonFooter,
   CustomHeadersEditor,
   EndpointHttpHint,
   matchProviderPresetByUrl,
   PROVIDER_PRESETS,
-  PresetModeGrid,
-  ProviderPresetChips,
-  RunActionButton,
-  TransportSwitch,
   type ProviderKey,
 } from "./shared/FormControls.js";
 
@@ -93,21 +136,14 @@ interface CheckViewProps {
   onAnnounce: (msg: string) => void;
   onBaselineSaved: (model: ReferenceModel) => void;
   injectedAudit?: EasyInjectedAudit | null;
+  onOpenLibrary?: () => void;
+  onOpenBatch?: () => void;
+  onOpenSettings?: () => void;
+  demoTrigger?: { id: string; token: number } | null;
+  detectMode?: DetectMode;
+  onDetectModeChange?: (next: DetectMode) => void;
+  homeResetToken?: number;
 }
-
-const DEMO_SHORT_ZH: Record<string, string> = {
-  match: "真实模型验证",
-  swap: "跨厂商偷换",
-  downgrade: "同家族降级",
-  drift: "跨网关稳定性",
-};
-
-const DEMO_SHORT_EN: Record<string, string> = {
-  match: "Authentic Match",
-  swap: "Cross-Vendor Swap",
-  downgrade: "Same-Family Downgrade",
-  drift: "Cross-Gateway Drift",
-};
 
 function estimateStage2Calls(
   samples: readonly ProbeSample[],
@@ -185,7 +221,15 @@ export const CheckView: React.FC<CheckViewProps> = ({
   onAnnounce,
   onBaselineSaved,
   injectedAudit,
+  onOpenLibrary,
+  onOpenBatch,
+  demoTrigger,
+  detectMode = "single",
+  onDetectModeChange,
+  homeResetToken = 0,
 }) => {
+  const [showSetup, setShowSetup] = useState(false);
+  const [showAdv, setShowAdv] = useState(false);
   const [provider, setProvider] = useState<ProviderKey>("openrouter");
   const [baseUrl, setBaseUrl] = useState("https://openrouter.ai/api/v1");
   const [apiKey, setApiKey] = useState("");
@@ -226,7 +270,29 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [confirmProgress, setConfirmProgress] = useState<{ done: number; total: number } | null>(null);
   const [confirmResult, setConfirmResult] = useState<ConfirmationReport | null>(null);
 
+  // Unified Endpoint Discovery & Multi-Model Batch Scan state
+  const [discoveredModels, setDiscoveredModels] = useState<DiscoveredModelEntry[]>([]);
+  const [manualBatchModels, setManualBatchModels] = useState<DiscoveredModelEntry[]>([]);
+  const [batchModels, setBatchModels] = useState<string[]>([]);
+  const [showModelPicker, setShowModelPicker] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchModelsError, setFetchModelsError] = useState<string | null>(null);
+  const [batchIncludeStealth, setBatchIncludeStealth] = useState(false);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchAborted, setBatchAborted] = useState(false);
+  const [batchProgressText, setBatchProgressText] = useState("");
+  const [batchProgressCurrent, setBatchProgressCurrent] = useState(0);
+  const [batchProgressTotal, setBatchProgressTotal] = useState(0);
+  const [batchOutcomes, setBatchOutcomes] = useState<EasyModelOutcome[]>([]);
+  const [batchPlannedIds, setBatchPlannedIds] = useState<string[] | null>(null);
+  const [batchPlannedCalls, setBatchPlannedCalls] = useState<Record<string, number>>({});
+  const [showBatchReport, setShowBatchReport] = useState(false);
+  const [fromBatchDrilldown, setFromBatchDrilldown] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
+  const discoverAbortRef = useRef<AbortController | null>(null);
+  const batchRunSeqRef = useRef(0);
   const sigCheckAbortRef = useRef<AbortController | null>(null);
   const sigCheckSeqRef = useRef(0);
   const confirmAbortRef = useRef<AbortController | null>(null);
@@ -237,10 +303,15 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const deepSecRef = useRef<HTMLElement | null>(null);
   const refDetailCache = useRef<Map<string, ReferenceModel>>(new Map());
   const lastInjectedTokenRef = useRef<number | null>(null);
+  const lastDemoTokenRef = useRef<number | null>(null);
+  const lastHomeTokenRef = useRef<number>(homeResetToken);
+  const runDemoRef = useRef<(scenarioId: string, stage?: 1 | 2) => Promise<void>>(async () => {});
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      batchAbortRef.current?.abort();
+      discoverAbortRef.current?.abort();
       sigCheckAbortRef.current?.abort();
       confirmAbortRef.current?.abort();
     };
@@ -253,17 +324,18 @@ export const CheckView: React.FC<CheckViewProps> = ({
   // The stop button carries an "ESC" hint, so Escape must actually stop the run.
   // A modal dialog on top owns Escape (it closes the dialog instead).
   useEffect(() => {
-    if (!running && !confirmRunning) return;
+    if (!running && !confirmRunning && !batchRunning) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector("dialog[open]")) return;
       e.preventDefault();
-      if (confirmRunning) confirmAbortRef.current?.abort();
+      if (batchRunning) batchAbortRef.current?.abort();
+      else if (confirmRunning) confirmAbortRef.current?.abort();
       else abortRef.current?.abort();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [running, confirmRunning]);
+  }, [running, confirmRunning, batchRunning]);
 
   useEffect(() => {
     if (!injectedAudit || lastInjectedTokenRef.current === injectedAudit.token) return;
@@ -292,7 +364,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setClaimedId(ctx.claimedModelId);
     setClaimedManual(!ctx.claimedModelId);
     setProtocol(ctx.protocol);
-    setPreset(ctx.preset);
+    setPreset(ctx.preset === "quick" ? "standard" : ctx.preset);
     setCustomHeaders(extraHeadersToRows(ctx.extraHeaders));
     onTransportChange(ctx.transport);
     setUrlInvalid(false);
@@ -306,20 +378,43 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setSamples(injectedAudit.payload.samples);
     setTotalCalls(injectedAudit.payload.samples.length);
     setResult(injectedAudit.payload);
+    setShowSetup(false);
     setElapsedMs(0);
     setEstTokens(0);
   }, [injectedAudit, onTransportChange]);
 
   useEffect(() => {
+    if (!demoTrigger || lastDemoTokenRef.current === demoTrigger.token) return;
+    lastDemoTokenRef.current = demoTrigger.token;
+    setShowSetup(false);
+    void runDemoRef.current(demoTrigger.id, 1);
+  }, [demoTrigger]);
+
+  useEffect(() => {
+    if (homeResetToken === lastHomeTokenRef.current) return;
+    lastHomeTokenRef.current = homeResetToken;
+    if (!running && !batchRunning) {
+      setShowSetup(true);
+      setShowBatchReport(false);
+      setFromBatchDrilldown(false);
+    }
+  }, [homeResetToken, running, batchRunning]);
+
+  useEffect(() => {
     if (!prefillModel) return;
     const bareId = prefillModel.startsWith("@cf/") ? prefillModel : shortModelId(prefillModel);
+    setBatchModels([]);
+    setShowModelPicker(false);
+    setShowBatchReport(false);
+    setFromBatchDrilldown(false);
     setModel(bareId);
     setModelUserEdited(true);
     setClaimedManual(false);
     setModelInvalid(false);
     setModelError(null);
+    setShowSetup(true);
     onPrefillConsumed();
-    modelInputRef.current?.focus();
+    setTimeout(() => modelInputRef.current?.focus(), 0);
   }, [prefillModel, onPrefillConsumed]);
 
   useEffect(() => {
@@ -386,6 +481,17 @@ export const CheckView: React.FC<CheckViewProps> = ({
     if (!targetId) return null;
     return libraryModels.find((m) => m.id.toLowerCase() === targetId.toLowerCase()) ?? null;
   }, [libraryModels, currentBinding.claimedModelId]);
+
+  const ribbonByModelId = useMemo(() => {
+    const map = new Map<string, readonly string[]>();
+    for (const m of libraryModels) {
+      map.set(
+        m.id,
+        m.spectrumRibbon && m.spectrumRibbon.length > 0 ? m.spectrumRibbon : m.signatureSwatches
+      );
+    }
+    return map;
+  }, [libraryModels]);
 
   // Preload reference model cells so DNA strip shows Claimed Reference immediately in idle/running
   useEffect(() => {
@@ -494,6 +600,9 @@ export const CheckView: React.FC<CheckViewProps> = ({
       setClaimedManual(false);
     }
 
+    setShowSetup(false);
+    setShowBatchReport(false);
+    setFromBatchDrilldown(false);
     setActiveDemoId(scenarioId);
     if (stage === 1) {
       resetRunState(scenarioId === "drift" ? 60 : 30);
@@ -660,8 +769,324 @@ export const CheckView: React.FC<CheckViewProps> = ({
     return completed;
   };
 
+  const isBatchMode = batchModels.length >= 2;
+
+  const batchScenario: EasyScenario =
+    provider === "openai" || provider === "anthropic" || provider === "deepseek"
+      ? "official_cloud"
+      : "third_party_relay";
+
+  const batchSuspicions = useMemo<EasySingleSuspicion[]>(() => {
+    const out: EasySingleSuspicion[] = ["cheap_swap", "mixed_routing"];
+    if (preset === "stealth" || batchIncludeStealth) {
+      out.push("prompt_injection");
+    }
+    return out;
+  }, [preset, batchIncludeStealth]);
+
+  const batchPlan = useMemo(
+    () =>
+      buildUnifiedBatchPlan({
+        selectedModels: batchModels,
+        libraryModels,
+        preset,
+        autoStage2,
+        includeStealthExtra: batchIncludeStealth,
+      }),
+    [batchModels, libraryModels, preset, autoStage2, batchIncludeStealth]
+  );
+
+  const batchEvaluation = useMemo(
+    () =>
+      evaluateSuspicionChecklist({
+        scenario: batchScenario,
+        suspicions: batchSuspicions,
+        modelOutcomes: batchOutcomes,
+        compareOutcome: null,
+        locale,
+        running: batchRunning,
+      }),
+    [batchScenario, batchSuspicions, batchOutcomes, locale, batchRunning]
+  );
+
+  const handleFetchModels = async () => {
+    if (!baseUrl.trim()) return;
+    discoverAbortRef.current?.abort();
+    const controller = new AbortController();
+    discoverAbortRef.current = controller;
+    setFetchingModels(true);
+    setFetchModelsError(null);
+    try {
+      const res = await discoverEndpointModels({
+        baseUrl: baseUrl.trim(),
+        apiKey,
+        extraHeaders: rowsToExtraHeaders(customHeaders),
+        transport,
+        libraryModels,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setDiscoveredModels(res.entries);
+      setShowModelPicker(true);
+      if (res.entries.length === 0) {
+        setFetchModelsError(
+          locale === "zh-CN"
+            ? "未从 /models 返回中发现对话模型，可在下方手动添加。"
+            : "No chat models found in /models response; add model IDs manually below."
+        );
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setShowModelPicker(true);
+      setFetchModelsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (discoverAbortRef.current === controller) {
+        setFetchingModels(false);
+      }
+    }
+  };
+
+  const applySelectedBatchModels = (next: string[]) => {
+    setBatchModels(next);
+    if (next.length === 1) {
+      setModel(next[0]);
+      setModelUserEdited(true);
+      setClaimedManual(false);
+      setModelInvalid(false);
+      setModelError(null);
+    }
+  };
+
+  const handleToggleBatchModel = (modelId: string) => {
+    if (batchModels.includes(modelId)) {
+      applySelectedBatchModels(batchModels.filter((m) => m !== modelId));
+      return;
+    }
+    if (batchModels.length >= MAX_EASY_BATCH_MODELS) return;
+    applySelectedBatchModels([...batchModels, modelId]);
+  };
+
+  const handleAddManualBatchModels = (rawText: string) => {
+    const tokens = rawText
+      .split(/[\n,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    const entries = classifyDiscoveredModels(tokens, libraryModels);
+    setManualBatchModels((prev) => {
+      const seen = new Set(prev.map((m) => m.id));
+      const added = entries.filter((e) => !seen.has(e.id));
+      return added.length > 0 ? [...prev, ...added] : prev;
+    });
+    const next = [...batchModels];
+    for (const e of entries) {
+      if (next.length >= MAX_EASY_BATCH_MODELS) break;
+      if (!next.includes(e.id)) next.push(e.id);
+    }
+    applySelectedBatchModels(next);
+  };
+
+  const handlePickTop3 = () => {
+    const picked = pickRecommendedModels(discoveredModels, 3);
+    if (picked.length > 0) applySelectedBatchModels(picked);
+  };
+
+  const handleOpenBatchPicker = () => {
+    setShowModelPicker((prev) => {
+      const opening = !prev;
+      if (opening && batchModels.length === 0 && model.trim()) {
+        handleAddManualBatchModels(model.trim());
+      }
+      return opening;
+    });
+  };
+
+  const handleStartBatch = async () => {
+    if (!baseUrl.trim() || batchPlan.models.length === 0) return;
+    abortRef.current?.abort();
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+    const seq = ++batchRunSeqRef.current;
+
+    setShowSetup(false);
+    setShowBatchReport(true);
+    setFromBatchDrilldown(false);
+    setBatchRunning(true);
+    setBatchAborted(false);
+    setBatchOutcomes([]);
+    setBatchProgressCurrent(0);
+    setBatchProgressTotal(batchPlan.totalEstimatedCalls);
+    setBatchPlannedIds(batchPlan.models.map((p) => p.requestModelId));
+    setBatchPlannedCalls(
+      Object.fromEntries(batchPlan.models.map((p) => [p.requestModelId, p.estimatedCalls]))
+    );
+    onActiveSwatchesChange?.([]);
+    onAnnounce(strings.probing.running);
+
+    const completedOffset = { value: 0 };
+    try {
+      for (let i = 0; i < batchPlan.models.length; i++) {
+        if (controller.signal.aborted || batchRunSeqRef.current !== seq) {
+          if (batchRunSeqRef.current === seq) setBatchAborted(true);
+          break;
+        }
+        const outcome = await executeBatchModelPlan({
+          plan: batchPlan.models[i],
+          index: i,
+          totalModels: batchPlan.models.length,
+          baseUrl: baseUrl.trim(),
+          apiKey: apiKey.trim() || undefined,
+          protocol,
+          accountId: accountId.trim() || undefined,
+          foldSystemIntoUser,
+          extraHeaders: rowsToExtraHeaders(customHeaders),
+          transport,
+          concurrency,
+          locale,
+          strings,
+          signal: controller.signal,
+          isCurrent: () => batchRunSeqRef.current === seq,
+          onProgressText: setBatchProgressText,
+          onAddTotalCalls: (extra, mId) => {
+            setBatchProgressTotal((prev) => prev + extra);
+            setBatchPlannedCalls((prev) => ({
+              ...prev,
+              [mId]: (prev[mId] ?? 0) + extra,
+            }));
+          },
+          onSampleTick: (delta) => {
+            completedOffset.value += delta;
+            setBatchProgressCurrent(completedOffset.value);
+          },
+          onFinalizeModelTicks: (mId, ticks) => {
+            setBatchPlannedCalls((prev) => ({ ...prev, [mId]: ticks }));
+          },
+          onSwatches: (sw) => onActiveSwatchesChange?.(sw),
+        });
+        if (batchRunSeqRef.current !== seq) break;
+        if (controller.signal.aborted && outcome.status === "failed") {
+          setBatchAborted(true);
+          break;
+        }
+        setBatchOutcomes((prev) => [...prev, outcome]);
+      }
+    } finally {
+      if (batchRunSeqRef.current === seq) {
+        if (controller.signal.aborted) setBatchAborted(true);
+        setBatchRunning(false);
+      }
+    }
+  };
+
+  const handleRetryBatchModel = async (modelId: string) => {
+    const existing = batchOutcomes.find((m) => m.requestModelId === modelId);
+    if (!existing || batchRunning) return;
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+    const seq = ++batchRunSeqRef.current;
+
+    setBatchRunning(true);
+    setBatchAborted(false);
+    setBatchProgressCurrent(0);
+    setBatchProgressTotal(existing.plan.estimatedCalls);
+    setBatchPlannedIds(null);
+    const completedOffset = { value: 0 };
+    try {
+      const refreshed = await executeBatchModelPlan({
+        plan: existing.plan,
+        index: 0,
+        totalModels: 1,
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim() || undefined,
+        protocol,
+        accountId: accountId.trim() || undefined,
+        foldSystemIntoUser,
+        extraHeaders: rowsToExtraHeaders(customHeaders),
+        transport,
+        concurrency,
+        locale,
+        strings,
+        signal: controller.signal,
+        isCurrent: () => batchRunSeqRef.current === seq,
+        onProgressText: setBatchProgressText,
+        onAddTotalCalls: (extra, mId) => {
+          setBatchProgressTotal((prev) => prev + extra);
+          setBatchPlannedCalls((prev) => ({ ...prev, [mId]: (prev[mId] ?? 0) + extra }));
+        },
+        onSampleTick: (delta) => {
+          completedOffset.value += delta;
+          setBatchProgressCurrent(completedOffset.value);
+        },
+        onFinalizeModelTicks: (mId, ticks) => {
+          setBatchPlannedCalls((prev) => ({ ...prev, [mId]: ticks }));
+        },
+        onSwatches: (sw) => onActiveSwatchesChange?.(sw),
+      });
+      if (!controller.signal.aborted && batchRunSeqRef.current === seq) {
+        setBatchOutcomes((prev) =>
+          prev.map((m) => (m.requestModelId === modelId ? refreshed : m))
+        );
+      }
+    } finally {
+      if (batchRunSeqRef.current === seq) {
+        if (controller.signal.aborted) setBatchAborted(true);
+        setBatchRunning(false);
+      }
+    }
+  };
+
+  const handleExportBatchJson = () => {
+    downloadJson(
+      buildTimestampUuidFilename("hueprint-site-audit"),
+      buildEasySiteExportPayload({
+        scenario: batchScenario,
+        suspicions: batchSuspicions,
+        evaluation: batchEvaluation,
+        modelOutcomes: batchOutcomes,
+        compareOutcome: null,
+      })
+    );
+  };
+
+  const handleDrillIntoBatchModel = (
+    outcome: EasyModelOutcome,
+    round: "standard" | "stealth"
+  ) => {
+    const payload = round === "stealth" ? outcome.stealthResult : outcome.standardResult;
+    if (!payload) return;
+    setActiveDemoId(null);
+    setModel(outcome.requestModelId);
+    setModelUserEdited(true);
+    setClaimedId(outcome.plan.claimedModelId ?? payload.report.claimedModelResolved?.modelId ?? "");
+    setClaimedManual(!outcome.plan.claimedModelId);
+    setSamples(payload.samples);
+    setTotalCalls(payload.samples.length);
+    setResult(payload);
+    setSelectedCell(null);
+    setBaselineSaved(false);
+    setErrorMsg(null);
+    setAborted(false);
+    setFromBatchDrilldown(true);
+    setShowBatchReport(false);
+    setShowSetup(false);
+  };
+
   const handleAuditSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isBatchMode) {
+      const urlEl = e.currentTarget.elements.namedItem("baseUrl") as HTMLInputElement | null;
+      if (urlEl && !urlEl.validity.valid) {
+        setUrlInvalid(true);
+        setUrlError(strings.check.validationUrl);
+        e.currentTarget.reportValidity();
+        return;
+      }
+      await handleStartBatch();
+      return;
+    }
     const form = e.currentTarget;
     if (!form.checkValidity()) {
       const urlEl = form.elements.namedItem("baseUrl") as HTMLInputElement | null;
@@ -683,6 +1108,9 @@ export const CheckView: React.FC<CheckViewProps> = ({
     abortRef.current = controller;
     const seq = ++runSeqRef.current;
 
+    setShowSetup(false);
+    setShowBatchReport(false);
+    setFromBatchDrilldown(false);
     setActiveDemoId(null);
     const expectedTotal = getPresetScheduleSpec(preset).expectedCalls;
     resetRunState(expectedTotal);
@@ -846,7 +1274,12 @@ export const CheckView: React.FC<CheckViewProps> = ({
       void handleRunDemo(activeDemoId, 1);
       return;
     }
-    railFormRef.current?.requestSubmit();
+    if (railFormRef.current) {
+      railFormRef.current.requestSubmit();
+    } else {
+      setShowSetup(true);
+      setTimeout(() => railFormRef.current?.requestSubmit(), 0);
+    }
   };
 
   const handleSelectDnaCell = (cellKey: string | null) => {
@@ -918,25 +1351,28 @@ export const CheckView: React.FC<CheckViewProps> = ({
         epText = baseUrl.replace(/^https?:\/\/[^/@]*@/, "").replace(/^https?:\/\//, "").split("/")[0] || "—";
       }
     }
-    const modeWord =
-      preset === "recommended"
+    const modeWord = activeDemoId
+      ? locale === "zh-CN"
+        ? `离线演示 ${totalCalls} 题`
+        : `Offline Demo (${totalCalls})`
+      : preset === "recommended"
         ? locale === "zh-CN"
-          ? "混合实验 72（隐式32+显式40）"
+          ? "混合实验 72 题"
           : "Mixed 72 (beta)"
         : preset === "quick"
           ? locale === "zh-CN"
-            ? "快速 30"
-            : "Quick 30"
+            ? "初筛 30 题"
+            : "Screen 30"
           : preset === "standard"
             ? locale === "zh-CN"
-              ? "标准 60"
+              ? "标准 60 题"
               : "Standard 60"
             : preset === "deep"
               ? locale === "zh-CN"
-                ? "深度 120"
+                ? "深度 120 题"
                 : "Deep 120"
               : locale === "zh-CN"
-                ? "伪装 32"
+                ? "伪装 32 题"
                 : "Stealth 32";
     const list: FactEntry[] = [
       { label: locale === "zh-CN" ? "接口" : "Endpoint", value: epText },
@@ -1003,6 +1439,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     elapsedMs,
     estTokens,
     samples,
+    totalCalls,
     strings,
   ]);
 
@@ -1330,32 +1767,698 @@ export const CheckView: React.FC<CheckViewProps> = ({
       </div>
     ) : null;
 
-  return (
-    <div className="shell">
-      {/* ================= Left Specimen Rail ================= */}
-      <aside className="rail" aria-label={locale === "zh-CN" ? "检测参数" : "Check Settings"}>
-        <div className="rail-scroll">
-        <form id="check-run-form" ref={railFormRef} onSubmit={handleAuditSubmit} noValidate>
-          {/* 01 Endpoint */}
-          <section className="rs">
-            <h3 className="rs-h">
-              <span className="idx">01</span>
-              {strings.check.sectionEndpoint}
-            </h3>
+  runDemoRef.current = handleRunDemo;
 
-            <div className="fl">
-              <span>{strings.check.quickPreset}</span>
+  const isZh = locale === "zh-CN";
+  const showRunningStage = running || (!result && samples.length > 0 && !showSetup);
+  const showReportStage = phase === "done" && Boolean(result) && !showSetup;
+
+  const planOptions: Array<{
+    key: ProbePreset;
+    title: string;
+    sub: string;
+    calls: number;
+  }> = [
+    {
+      key: "standard",
+      title: isZh ? "标准" : "Standard",
+      sub: isBatchMode ? (isZh ? "60 / 模型" : "60 / model") : isZh ? "60 题" : "60 calls",
+      calls: 60,
+    },
+    {
+      key: "deep",
+      title: isZh ? "深度" : "Deep",
+      sub: isBatchMode ? (isZh ? "120 / 模型" : "120 / model") : isZh ? "120 题" : "120 calls",
+      calls: 120,
+    },
+    {
+      key: "stealth",
+      title: isZh ? "伪装" : "Stealth",
+      sub: isBatchMode ? (isZh ? "32 / 模型" : "32 / model") : isZh ? "32 题" : "32 calls",
+      calls: 32,
+    },
+    {
+      key: "recommended",
+      title: isZh ? "混合实验" : "Mixed",
+      sub: isBatchMode ? (isZh ? "72 / 模型" : "72 / model") : isZh ? "72 题" : "72 calls",
+      calls: 72,
+    },
+  ];
+
+  const inFlightCount = running
+    ? Math.min(concurrency, Math.max(0, totalCalls - samples.length))
+    : 0;
+
+  const renderNoticeBars = () => (
+    <>
+      {errorMsg && (
+        <div className={`notice-bar ${aborted ? "is-info" : "is-error"}`} role="alert">
+          <span>
+            {aborted ? "" : strings.common.errorPrefix}
+            {errorMsg}
+          </span>
+          <button type="button" className="btn sm" onClick={handleRetry}>
+            {isZh ? "重试" : "Retry"}
+          </button>
+          <button
+            type="button"
+            className="ibtn"
+            onClick={() => setErrorMsg(null)}
+            aria-label={strings.common.close}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      )}
+
+      {showPartial && result && (
+        <div className="notice-bar is-warn" role="status">
+          <span>
+            {strings.results.partialWarn(
+              result.report.queryStats.validResponses,
+              result.report.queryStats.plannedCalls ?? result.report.queryStats.totalResponses
+            )}
+          </span>
+        </div>
+      )}
+
+      {result &&
+        !running &&
+        !activeDemoId &&
+        result.report.anomalies.some((a) => a.code === "probe_interception_pong") && (
+          <div className="notice-bar is-warn" role="status">
+            <span>{strings.check.pongBanner}</span>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                setPreset("stealth");
+                setShowSetup(true);
+                setTimeout(() => railFormRef.current?.requestSubmit(), 0);
+              }}
+            >
+              {strings.check.pongRetryStealth}
+            </button>
+            {!foldSystemIntoUser && (
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  setFoldSystemIntoUser(true);
+                  setShowSetup(true);
+                  setTimeout(() => railFormRef.current?.requestSubmit(), 0);
+                }}
+              >
+                {strings.check.pongRetryFold}
+              </button>
+            )}
+          </div>
+        )}
+    </>
+  );
+
+  // =========================================================================
+  // Stage B/C (Batch): Multi-Model Batch Progress & Site Report
+  // =========================================================================
+  if (showBatchReport && !fromBatchDrilldown) {
+    return (
+      <div className="report-page appear">
+        <div className="rep-top">
+          <div className="rep-name">
+            <button
+              type="button"
+              className="btn glass rep-back-btn"
+              onClick={() => {
+                if (batchRunning) batchAbortRef.current?.abort();
+                setShowBatchReport(false);
+                setShowSetup(true);
+              }}
+              aria-label={isZh ? "返回配置" : "Back to setup"}
+              title={isZh ? "返回配置" : "Back to setup"}
+            >
+              <IconArrowLeft size={17} />
+            </button>
+            <div style={{ minWidth: 0 }}>
+              <b>
+                {batchRunning
+                  ? isZh
+                    ? "正在批量检测"
+                    : "Running Batch Check"
+                  : isZh
+                    ? "批量检测报告"
+                    : "Batch Check Report"}
+              </b>
+              <small>
+                {baseUrl.trim()
+                  ? `${baseUrl.trim().replace(/^https?:\/\//, "").split("/")[0]} (${batchModels.length})`
+                  : `${batchModels.length}`}
+              </small>
             </div>
-            <ProviderPresetChips
-              selected={provider}
-              ariaLabel={strings.check.quickPreset}
-              onSelect={handleSelectProvider}
+          </div>
+
+          <div className="rep-options">
+            {!batchRunning && batchOutcomes.length > 0 && (
+              <button type="button" className="btn glass sm" onClick={handleExportBatchJson}>
+                <IconDownload size={14} />
+                {strings.results.exportBtn}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn primary sm"
+              onClick={() => {
+                if (batchRunning) batchAbortRef.current?.abort();
+                setShowBatchReport(false);
+                setShowSetup(true);
+              }}
+            >
+              <IconScanLine size={14} />
+              {isZh ? "新建检测" : "New Check"}
+            </button>
+          </div>
+        </div>
+
+        <EasyReportView
+          scenario={batchScenario}
+          isDemoReplay={false}
+          locale={locale}
+          libraryCount={libraryModels.length}
+          running={batchRunning}
+          aborted={batchAborted}
+          progressText={batchProgressText}
+          progressCurrent={batchProgressCurrent}
+          progressTotal={batchProgressTotal}
+          modelOutcomes={batchOutcomes}
+          compareOutcome={null}
+          evaluation={batchEvaluation}
+          strings={strings}
+          prompts={prompts}
+          ribbonByModelId={ribbonByModelId}
+          plannedModelIds={batchPlannedIds ?? undefined}
+          plannedCallsById={batchPlannedCalls}
+          onBack={() => {
+            setShowBatchReport(false);
+            setShowSetup(true);
+          }}
+          onAbort={() => {
+            batchAbortRef.current?.abort();
+            setBatchAborted(true);
+          }}
+          onRetryModel={(id) => void handleRetryBatchModel(id)}
+          onInspectModel={onInspectModel}
+          onOpenAuditInExpert={handleDrillIntoBatchModel}
+          onOpenCompareInExpert={() => {}}
+          onExportJson={handleExportBatchJson}
+          onRestart={() => {
+            setShowBatchReport(false);
+            setShowSetup(true);
+          }}
+        />
+
+        <ColophonFooter strings={strings} />
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // Stage B: Daylight Optical Spectrometer & Swatch Filmstrip
+  // =========================================================================
+  if (showRunningStage) {
+    return (
+      <section className="run-page appear" aria-live="polite">
+        {renderNoticeBars()}
+
+        <div className="acq-head">
+          <div>
+            <div className={`stamp ${running ? "run" : ""}`.trim()}>
+              {running
+                ? isZh
+                  ? "采样中"
+                  : "Sampling"
+                : isZh
+                  ? "已中止"
+                  : "Stopped"}
+            </div>
+            <h1>{renderMidifiedText(runningHeadline)}</h1>
+            <p>{runningSummary}</p>
+          </div>
+          <div className="run-count" aria-label={`${samples.length} / ${totalCalls}`}>
+            {samples.length}
+            <small> / {totalCalls}</small>
+          </div>
+        </div>
+
+        <LiveSpectrometer
+          variant="verify"
+          running={running}
+          locale={locale}
+          strings={strings}
+          prompts={prompts}
+          totalExpected={totalCalls}
+          expectedSlotsPerCell={expectedSlotsPerCell}
+          inFlight={inFlightCount}
+          samples={samples}
+          referencePointsByCell={dnaRefPoints}
+          refLabel={dnaRefLabel}
+          facts={runningFacts}
+        />
+
+        <div className="run-footer">
+          <span>
+            <IconShield size={14} />
+            {activeDemoId
+              ? isZh
+                ? "离线演示回放，不发起外部网络请求"
+                : "Offline demo replay, no external network calls"
+              : transport === "direct"
+                ? strings.check.transportDirectHint
+                : strings.check.transportRelayHint}
+          </span>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            {running ? (
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => (confirmRunning ? confirmAbortRef : abortRef).current?.abort()}
+              >
+                {strings.check.stopBtn}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn glass"
+                  onClick={() => setShowSetup(true)}
+                >
+                  <IconArrowLeft size={15} />
+                  {isZh ? "返回配置" : "Back to setup"}
+                </button>
+                <button type="button" className="btn primary" onClick={handleRetry}>
+                  {isZh ? "重新检测" : "Retry"}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  // =========================================================================
+  // Stage C: Daylight Proof Report
+  // =========================================================================
+  if (showReportStage && result) {
+    const activeDemoTitle = activeDemoMeta
+      ? isZh
+        ? DEMO_SHORT_ZH[activeDemoMeta.id] ?? activeDemoMeta.title["zh-CN"]
+        : DEMO_SHORT_EN[activeDemoMeta.id] ?? activeDemoMeta.title["en-US"]
+      : null;
+
+    return (
+      <div className="report-page appear">
+        <div className="rep-top">
+          <div className="rep-name">
+            <button
+              type="button"
+              className="btn glass rep-back-btn"
+              onClick={() => {
+                if (fromBatchDrilldown) {
+                  setFromBatchDrilldown(false);
+                  setShowBatchReport(true);
+                } else {
+                  setShowSetup(true);
+                }
+              }}
+              aria-label={
+                fromBatchDrilldown
+                  ? isZh
+                    ? "返回批量报告"
+                    : "Back to batch report"
+                  : isZh
+                    ? "返回配置"
+                    : "Back to setup"
+              }
+              title={
+                fromBatchDrilldown
+                  ? isZh
+                    ? "返回批量报告"
+                    : "Back to batch report"
+                  : isZh
+                    ? "返回配置"
+                    : "Back to setup"
+              }
+            >
+              <IconArrowLeft size={17} />
+            </button>
+            <div style={{ minWidth: 0 }}>
+              <b>
+                {activeDemoTitle
+                  ? isZh
+                    ? `演示报告 / ${activeDemoTitle}`
+                    : `Demo Report / ${activeDemoTitle}`
+                  : isZh
+                    ? "单端检测报告"
+                    : "Verification Report"}
+              </b>
+              <small>
+                {result.report.claimedModelInput} → {dnaRefLabel}
+              </small>
+            </div>
+          </div>
+
+          <div className="rep-options">
+            <button type="button" className="btn glass sm" onClick={exportReport}>
+              <IconDownload size={14} />
+              {strings.results.exportBtn}
+            </button>
+            <button
+              type="button"
+              className="btn primary sm"
+              onClick={() => setShowSetup(true)}
+            >
+              <IconScanLine size={14} />
+              {isZh ? "新建检测" : "New Check"}
+            </button>
+          </div>
+        </div>
+
+        {renderNoticeBars()}
+
+        <ProofSheet
+          mode="verify"
+          phase="done"
+          locale={locale}
+          strings={strings}
+          libraryCount={libraryModels.length}
+          samples={samples}
+          totalExpected={totalCalls}
+          inFlight={0}
+          verifyReport={effectiveReport}
+          doneFacts={doneFacts}
+          canStage2={canStage2}
+          stage2ExtraCalls={
+            activeDemoId
+              ? result.report.recommendedStage2?.calls ??
+                estimateStage2Calls(result.samples, "append")
+              : result.report.recommendedStage2?.calls ??
+                estimateStage2Calls(result.samples, "independent")
+          }
+          stage2Label={
+            activeDemoId
+              ? result.report.recommendedStage2?.mode === "independent"
+                ? strings.results.stage2DemoIndependentBtn(
+                    result.report.recommendedStage2.calls
+                  )
+                : strings.results.stage2DemoAppendBtn(
+                    result.report.recommendedStage2?.calls ??
+                      estimateStage2Calls(result.samples, "append")
+                  )
+              : isQuick10CellSamples(result.samples)
+                ? strings.results.stage2IndependentBtn(60)
+                : undefined
+          }
+          onStage2={() => void handleStage2("independent")}
+          stage2AppendExtraCalls={
+            !activeDemoId && isQuick10CellSamples(result.samples) ? 30 : undefined
+          }
+          onStage2Append={
+            !activeDemoId && isQuick10CellSamples(result.samples)
+              ? () => void handleStage2("append")
+              : undefined
+          }
+          onExportJson={exportReport}
+          canSaveBaseline={Boolean(!activeDemoId)}
+          baselineSaved={baselineSaved}
+          onSaveBaseline={() => void handleSaveAsBaseline()}
+          extraNotice={
+            sigCheckNotice || confirmRunning || confirmResult || confirmationCancelled ? (
+              <>
+                {sigCheckNotice}
+                {confirmationCancelled && (
+                  <div className="notice-bar is-info" role="status">
+                    {isZh
+                      ? "盲复核已停止，保留主测结果。"
+                      : "Blind check stopped. Main results retained."}
+                  </div>
+                )}
+                {confirmRunning && (
+                  <div className="notice-bar is-info" role="status">
+                    <span>
+                      {isZh ? "正在盲复核" : "Running blind check"}
+                      {confirmProgress && ` (${confirmProgress.done}/${confirmProgress.total})`}
+                    </span>
+                  </div>
+                )}
+                {!confirmRunning && confirmResult && (
+                  <div
+                    className={`notice-bar ${
+                      confirmResult.verdict === "bimodal_evasion_detected"
+                        ? "is-error"
+                        : confirmResult.verdict === "inconclusive_drift"
+                          ? "is-warn"
+                          : "is-info"
+                    }`}
+                    role="status"
+                  >
+                    <span>
+                      <strong>
+                        {isZh
+                          ? `盲复核有效 ${confirmResult.confirmValidCount}/${confirmResult.confirmSampleCount} 条。`
+                          : `Blind check (${confirmResult.confirmValidCount}/${confirmResult.confirmSampleCount} valid). `}
+                      </strong>
+                      {isZh ? confirmResult.summary : describeConfirmation(confirmResult)}
+                    </span>
+                  </div>
+                )}
+              </>
+            ) : undefined
+          }
+          extraActions={
+            canRunSigCheck || canRunBlindConfirm ? (
+              <>
+                {canRunBlindConfirm && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={confirmRunning}
+                    onClick={() => void triggerBlindConfirmation(result)}
+                  >
+                    {confirmRunning
+                      ? isZh
+                        ? "盲复核中…"
+                        : "Checking…"
+                      : isZh
+                        ? "盲复核（最多 15 题）"
+                        : "Blind check (up to 15 probes)"}
+                  </button>
+                )}
+                {canRunSigCheck && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={sigCheckRunning}
+                    title={strings.check.sigPrompt}
+                    onClick={() => void handleRunSigCheck()}
+                  >
+                    {sigCheckRunning ? strings.check.sigChecking : strings.check.sigBtn}
+                  </button>
+                )}
+              </>
+            ) : undefined
+          }
+        />
+
+        <div className="rep-note">
+          <IconInfo size={15} />
+          <span>
+            {isZh
+              ? "结果反映当前接口的颜色偏好分布，用于发现模型替换与降级，不代表纯血概率。若怀疑相近同家族替换，可结合下方色板差异与官方验签/复核进一步判断。"
+              : "Results reflect the endpoint's current color-preference distribution to surface swaps and downgrades, not an authenticity probability. Combine with per-prompt swatches and signature or blind re-checks for close siblings."}
+          </span>
+        </div>
+
+        <div className="rep-main">
+          {dnaPhase !== "idle" && (
+            <ColorDnaStrip
+              variant="verify"
+              phase={dnaPhase}
+              title={strings.results.dnaTitle}
+              subtitle={strings.results.dnaSubtitle}
+              refLabel={dnaRefLabel}
+              candidateLabel={topCandidateId || "—"}
+              isCandidateSameAsClaimed={isCandSameAsClaimed}
+              referencePointsByCell={dnaRefPoints}
+              queryPointsByCell={result.queryPointsByCell}
+              candidatePointsByCell={result.topCandidatePointsByCell}
+              liveSamples={result.samples}
+              expectedSlotsPerCell={expectedSlotsPerCell}
+              cellDistancesByCell={result.cellDistancesByCell}
+              candidateDistancesByCell={result.topCandidateCellDistancesByCell}
+              selectedCell={selectedCell}
+              onSelectCell={handleSelectDnaCell}
+              prompts={prompts}
+              locale={locale}
+              strings={strings}
+            />
+          )}
+
+          <div style={{ display: "grid", gap: "20px", alignContent: "start" }}>
+            <MatchRanking
+              candidates={result.report.topCandidates}
+              verdict={result.report.verdict}
+              claimedModelId={claimedResolvedId || result.report.claimedModelInput}
+              claimedCandidate={result.report.claimedModelResolved}
+              attributionTentative={
+                result.report.verdict !== "match" &&
+                result.report.attributionConfirmed === false
+              }
+              attributionGate={result.report.attributionGate}
+              libraryCount={libraryModels.length}
+              ribbonByModelId={ribbonByModelId}
+              onInspectModel={onInspectModel}
+              locale={locale}
               strings={strings}
             />
 
-            <label className="fl" htmlFor="check-url">
-              <span>{strings.check.baseUrlLabel}</span>
-            </label>
+            <DistanceReadoutTable
+              metrics={
+                result.report.claimedModelResolved?.metrics ??
+                result.report.topCandidate?.metrics
+              }
+              tauMid={result.report.thresholdUsed.tauMid}
+              primaryMetric={result.report.thresholdUsed.metric}
+              permutationPValue={result.report.permutationPValue}
+              locale={locale}
+              strings={strings}
+            />
+          </div>
+        </div>
+
+        <div className="reveal">
+          <DeepInspectionPanel
+            sectionRef={deepSecRef}
+            idPrefix="chk"
+            activeTab={deepTab}
+            onTabChange={setDeepTab}
+            referencePointsByCell={result.referencePointsByCell}
+            queryPointsByCell={result.queryPointsByCell}
+            candidatePointsByCell={
+              isCandSameAsClaimed ? undefined : result.topCandidatePointsByCell
+            }
+            refLabel={
+              isZh
+                ? `对照 ${shortModelId(dnaRefLabel)}`
+                : `Ref ${shortModelId(dnaRefLabel)}`
+            }
+            queryLabel={strings.results.dnaQueryCol}
+            candidateLabel={
+              !isCandSameAsClaimed && topCandidateId
+                ? isZh
+                  ? `最接近 ${shortModelId(topCandidateId)}`
+                  : `Closest ${shortModelId(topCandidateId)}`
+                : undefined
+            }
+            selectedCell={selectedCell}
+            onSelectCell={setSelectedCell}
+            samples={result.samples}
+            prompts={prompts}
+            locale={locale}
+            theme={theme}
+            strings={strings}
+            onExportJson={exportReport}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // Stage A: Daylight Split-Hero Setup (Unified Shell)
+  // =========================================================================
+  return (
+    <DaylightSetupShell
+      locale={locale}
+      libraryCount={libraryModels.length}
+      demos={demos}
+      onReplayDemo={(id) => void handleRunDemo(id, 1)}
+      strings={strings}
+    >
+      <form
+        id="check-run-form"
+        ref={railFormRef}
+        className="form-surface"
+        onSubmit={handleAuditSubmit}
+        noValidate
+      >
+        {onDetectModeChange ? (
+          <DetectModeSwitcher
+            mode={detectMode}
+            onChange={onDetectModeChange}
+            locale={locale}
+          />
+        ) : (
+          <div className="form-head">
+            <h2>{isZh ? "单端检测" : "Single Check"}</h2>
+          </div>
+        )}
+
+        {((result && !running) || (batchOutcomes.length > 0 && !batchRunning)) && (
+          <div className="last-report-bar">
+            <span>
+              {batchOutcomes.length > 0 && (!result || isBatchMode)
+                ? isZh
+                  ? `已有批量检测报告（${batchOutcomes.length} 个模型）`
+                  : `Batch report ready (${batchOutcomes.length} models)`
+                : isZh
+                  ? "已有本次检测报告"
+                  : "Previous check report ready"}
+            </span>
+            <button
+              type="button"
+              className="fl-link"
+              onClick={() => {
+                if (batchOutcomes.length > 0 && (!result || isBatchMode)) {
+                  setFromBatchDrilldown(false);
+                  setShowBatchReport(true);
+                  setShowSetup(false);
+                } else {
+                  setShowBatchReport(false);
+                  setShowSetup(false);
+                }
+              }}
+            >
+              {isZh ? "查看报告" : "View report"}
+              <IconArrowRight size={13} />
+            </button>
+          </div>
+        )}
+
+          {errorMsg && !running && renderNoticeBars()}
+
+          {/* Provider & Endpoint */}
+          <div className="line-field">
+            <div className="label-row">
+              <label htmlFor="check-url">{strings.check.baseUrlLabel}</label>
+              <span>{strings.check.quickPreset}</span>
+            </div>
+            <div
+              className="provider-pills"
+              role="group"
+              aria-label={strings.check.quickPreset}
+            >
+              {ALL_PROVIDER_KEYS.map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className="provider-pill"
+                  aria-pressed={provider === k}
+                  onClick={() => handleSelectProvider(k)}
+                >
+                  {k !== "custom" && <VendorIcon vendor={k} size={14} />}
+                  <span>{strings.check.providers[k]}</span>
+                </button>
+              ))}
+            </div>
             <input
               id="check-url"
               name="baseUrl"
@@ -1395,147 +2498,241 @@ export const CheckView: React.FC<CheckViewProps> = ({
               onSwitchTransport={onTransportChange}
               strings={strings}
             />
+          </div>
 
-            <label className="fl" htmlFor="check-key">
-              <span>{strings.check.apiKeyLabel}</span>
-            </label>
-            <ApiKeyInput
-              id="check-key"
-              value={apiKey}
-              onChange={setApiKey}
-              showKey={showKey}
-              onToggleShowKey={() => setShowKey((v) => !v)}
-              strings={strings}
-            />
-          </section>
+          {/* API Key + Inline Browser Direct Toggle + Fetch /models */}
+          <div className="line-field">
+            <div className="label-row">
+              <label htmlFor="check-key">{strings.check.apiKeyLabel}</label>
+              <label className="switch-label" htmlFor="check-direct-switch">
+                <span>{strings.check.transportDirect}</span>
+                <input
+                  id="check-direct-switch"
+                  type="checkbox"
+                  className="switch"
+                  checked={transport === "direct"}
+                  onChange={(e) =>
+                    onTransportChange(e.target.checked ? "direct" : "relay")
+                  }
+                />
+              </label>
+            </div>
+            <div className="batch-key-row">
+              <ApiKeyInput
+                id="check-key"
+                value={apiKey}
+                onChange={setApiKey}
+                showKey={showKey}
+                onToggleShowKey={() => setShowKey((v) => !v)}
+                strings={strings}
+              />
+              <button
+                type="button"
+                className="btn batch-fetch-btn"
+                disabled={!baseUrl.trim() || fetchingModels}
+                onClick={() => void handleFetchModels()}
+              >
+                {fetchingModels
+                  ? isZh
+                    ? "拉取中…"
+                    : "Fetching…"
+                  : isZh
+                    ? "拉取模型"
+                    : "Fetch models"}
+              </button>
+            </div>
+            <div className="path-note">
+              <IconRoute size={13} />
+              <span>
+                {transport === "direct"
+                  ? strings.check.transportDirectHint
+                  : strings.check.transportRelayHint}
+              </span>
+            </div>
+            {fetchModelsError && (
+              <p className="field-warn" role="status">
+                <span>{fetchModelsError}</span>
+              </p>
+            )}
+          </div>
 
-          {/* 02 Model ID & Claimed Baseline */}
-          <section className="rs">
-            <h3 className="rs-h">
-              <span className="idx">02</span>
-              {strings.check.sectionModel}
-            </h3>
-
-            <label className="fl" htmlFor="check-model">
-              <span>{strings.check.modelLabel}</span>
-            </label>
-            <input
-              ref={modelInputRef}
-              id="check-model"
-              name="model"
-              type="text"
-              required
-              autoComplete="off"
-              className="in mono"
-              value={model}
-              aria-label={strings.check.modelLabel}
-              aria-invalid={modelInvalid || undefined}
-              placeholder={strings.check.modelPlaceholder}
-              spellCheck={false}
-              onBlur={(e) => {
-                const ok = e.currentTarget.validity.valid;
-                setModelInvalid(!ok);
-                setModelError(ok ? null : strings.check.validationModel);
-              }}
-              onInvalid={() => {
-                setModelInvalid(true);
-                setModelError(strings.check.validationModel);
-              }}
-              onInput={(e) => {
-                setModel(e.currentTarget.value);
-                setModelUserEdited(true);
-                if (e.currentTarget.validity.valid) {
-                  setModelInvalid(false);
-                  setModelError(null);
-                }
-              }}
-            />
-            {modelError && <p className="field-err">{modelError}</p>}
-
-            <label className="fl" htmlFor="check-claimed">
-              <span>{strings.check.claimedLabel}</span>
-            </label>
-            <Select
-              id="check-claimed"
-              className="mono"
-              value={effectiveClaimedId}
-              ariaLabel={strings.check.claimedLabel}
-              onChange={(v) => {
-                setClaimedId(v);
-                setClaimedManual(true);
-                if (!v && preset === "quick") {
-                  setPreset("standard");
-                }
-              }}
-              options={[
-                { value: "", label: strings.check.blindOption },
-                ...libraryModels.map((m) => ({
-                  value: m.id,
-                  label: hasMergedGptTiers(m) ? m.displayName : formatModelDisplayLabel(m.id, m.agentEnrollment),
-                  aliases: m.aliases,
-                })),
-              ]}
-              searchLabel={strings.common.selectSearchPlaceholder}
-              emptyLabel={strings.common.selectNoMatch}
-            />
-
-            {effectiveClaimedId && (
-              <div className="fl" style={{ marginTop: "6px", marginBottom: 0 }}>
-                <span className="hint">{formatBindingLabel(currentBinding, locale)}</span>
-                {claimedManual && (
+          {/* Model ID (Single or Multi-Model Batch) & Claimed Baseline */}
+          <div className="line-field">
+            <div className="label-row">
+              <label htmlFor="check-model">
+                {isBatchMode
+                  ? isZh
+                    ? `待测模型（批量 ${batchModels.length}/${MAX_EASY_BATCH_MODELS}）`
+                    : `Models (Batch ${batchModels.length}/${MAX_EASY_BATCH_MODELS})`
+                  : strings.check.modelLabel}
+              </label>
+              <span className="batch-label-actions">
+                <button
+                  type="button"
+                  className="fl-link"
+                  aria-expanded={showModelPicker}
+                  onClick={handleOpenBatchPicker}
+                >
+                  {showModelPicker
+                    ? isZh
+                      ? "收起多选"
+                      : "Hide picker"
+                    : isBatchMode
+                      ? isZh
+                        ? "管理模型"
+                        : "Manage"
+                      : isZh
+                        ? "+ 批量多选"
+                        : "+ Batch"}
+                </button>
+                {isBatchMode && (
                   <button
                     type="button"
                     className="fl-link"
-                    onClick={() => {
-                      setClaimedManual(false);
-                    }}
+                    onClick={() => applySelectedBatchModels([])}
                   >
-                    {strings.check.rebindAuto}
+                    {isZh ? "切回单模型" : "Single"}
                   </button>
                 )}
+                {onOpenLibrary && !isBatchMode && (
+                  <button type="button" className="fl-link" onClick={onOpenLibrary}>
+                    {isZh
+                      ? `指纹库（${libraryModels.length}）`
+                      : `Library (${libraryModels.length})`}
+                  </button>
+                )}
+              </span>
+            </div>
+
+            {isBatchMode ? (
+              <div className="batch-selected-strip" aria-label={isZh ? "已选批量模型" : "Selected batch models"}>
+                {batchModels.map((mId) => (
+                  <button
+                    key={mId}
+                    type="button"
+                    className="batch-sel-pill"
+                    title={isZh ? `移除 ${mId}` : `Remove ${mId}`}
+                    onClick={() => handleToggleBatchModel(mId)}
+                  >
+                    <span>{mId}</span>
+                    <em aria-hidden="true">×</em>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="model-row-split">
+                <input
+                  ref={modelInputRef}
+                  id="check-model"
+                  name="model"
+                  type="text"
+                  required
+                  autoComplete="off"
+                  className="in mono"
+                  value={model}
+                  aria-label={strings.check.modelLabel}
+                  aria-invalid={modelInvalid || undefined}
+                  placeholder={strings.check.modelPlaceholder}
+                  spellCheck={false}
+                  onBlur={(e) => {
+                    const ok = e.currentTarget.validity.valid;
+                    setModelInvalid(!ok);
+                    setModelError(ok ? null : strings.check.validationModel);
+                  }}
+                  onInvalid={() => {
+                    setModelInvalid(true);
+                    setModelError(strings.check.validationModel);
+                  }}
+                  onInput={(e) => {
+                    const nextVal = e.currentTarget.value;
+                    if (nextVal.includes(",") || nextVal.includes("，")) {
+                      handleAddManualBatchModels(nextVal);
+                      setShowModelPicker(true);
+                      return;
+                    }
+                    setModel(nextVal);
+                    setModelUserEdited(true);
+                    if (e.currentTarget.validity.valid) {
+                      setModelInvalid(false);
+                      setModelError(null);
+                    }
+                  }}
+                />
+                {modelError && <p className="field-err">{modelError}</p>}
+
+                <div className="label-row" style={{ marginTop: "2px" }}>
+                  <label htmlFor="check-claimed">{strings.check.claimedLabel}</label>
+                  {effectiveClaimedId && (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                      <span className="hint">{formatBindingLabel(currentBinding, locale)}</span>
+                      {claimedManual && (
+                        <button
+                          type="button"
+                          className="fl-link"
+                          onClick={() => setClaimedManual(false)}
+                        >
+                          {strings.check.rebindAuto}
+                        </button>
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                <Select
+                  id="check-claimed"
+                  className="mono"
+                  value={effectiveClaimedId}
+                  ariaLabel={strings.check.claimedLabel}
+                  onChange={(v) => {
+                    setClaimedId(v);
+                    setClaimedManual(true);
+                    if (!v && preset === "quick") {
+                      setPreset("standard");
+                    }
+                  }}
+                  options={[
+                    { value: "", label: strings.check.blindOption },
+                    ...libraryModels.map((m) => ({
+                      value: m.id,
+                      label: hasMergedGptTiers(m)
+                        ? m.displayName
+                        : formatModelDisplayLabel(m.id, m.agentEnrollment),
+                      aliases: m.aliases,
+                    })),
+                  ]}
+                  searchLabel={strings.common.selectSearchPlaceholder}
+                  emptyLabel={strings.common.selectNoMatch}
+                />
               </div>
             )}
 
-            {showDeepSeekV41FlashWarn && (
+            {showModelPicker && (
+              <BatchModelPicker
+                discovered={discoveredModels}
+                manualModels={manualBatchModels}
+                selectedModels={batchModels}
+                onToggleModel={handleToggleBatchModel}
+                onAddManualModels={handleAddManualBatchModels}
+                onPickTop3={handlePickTop3}
+                onClearSelected={() => applySelectedBatchModels([])}
+                onClose={() => setShowModelPicker(false)}
+                locale={locale}
+                strings={strings}
+              />
+            )}
+
+            {!isBatchMode && showDeepSeekV41FlashWarn && (
               <p className="field-warn" role="note">
                 {strings.check.deepseekV41FlashVersionWarn}
               </p>
             )}
-            {!effectiveClaimedId && preset === "quick" && (
+            {!isBatchMode && !effectiveClaimedId && preset === "quick" && (
               <p className="field-warn" role="note">
                 {strings.check.blindStandardHint}
               </p>
             )}
-
-            {effectiveClaimedId && matchedLibraryModel && (
-              <button
-                type="button"
-                className="libhit-btn"
-                title={strings.results.rankingClickHint}
-                onClick={() => onInspectModel(matchedLibraryModel.id)}
-              >
-                <span className="vdot ok" />
-                <span>
-                  {strings.check.matchedLibraryBadge}  <span className="mono">{matchedLibraryModel.cellCount}</span>{" "}
-                  {strings.library.cellsUnit}
-                  {matchedLibraryModel.totalPoints ? (
-                    <>
-                      {"  "}
-                      <span className="mono">{matchedLibraryModel.totalPoints}</span>{" "}
-                      {strings.library.pointsUnit}
-                    </>
-                  ) : null}
-                </span>
-                <span className="sig" aria-hidden="true">
-                  {matchedLibraryModel.signatureSwatches.slice(0, 6).map((hx, idx) => (
-                    <i key={idx} style={{ backgroundColor: safeCssHex(hx) }} />
-                  ))}
-                </span>
-              </button>
-            )}
-
-            {stealthMissing && matchedLibraryModel && (
-              <p className="field-warn" style={{ marginTop: "8px" }}>
+            {!isBatchMode && stealthMissing && matchedLibraryModel && (
+              <p className="field-warn">
                 {strings.check.stealthMissingWarn(
                   formatModelDisplayLabel(
                     matchedLibraryModel.id,
@@ -1544,87 +2741,213 @@ export const CheckView: React.FC<CheckViewProps> = ({
                 )}
               </p>
             )}
-          </section>
 
-          {/* 03 Sampling */}
-          <section className="rs">
-            <h3 className="rs-h">
-              <span className="idx">03</span>
-              {strings.check.sectionSampling}
-            </h3>
+            {!isBatchMode && effectiveClaimedId && matchedLibraryModel && (
+              <button
+                type="button"
+                className="lib-hit-row"
+                title={strings.results.rankingClickHint}
+                onClick={() => onInspectModel(matchedLibraryModel.id)}
+              >
+                <span className="lib-hit-meta">
+                  <IconCircleCheck size={15} />
+                  <span>
+                    {strings.check.matchedLibraryBadge}{" "}
+                    <span className="mono">{matchedLibraryModel.cellCount}</span>{" "}
+                    {strings.library.cellsUnit}
+                    {matchedLibraryModel.totalPoints ? (
+                      <>
+                        {" / "}
+                        <span className="mono">{matchedLibraryModel.totalPoints}</span>{" "}
+                        {strings.library.pointsUnit}
+                      </>
+                    ) : null}
+                  </span>
+                </span>
+                <span className="lib-hit-ribbon-frame">
+                  <SpectrumRibbon
+                    hexes={
+                      matchedLibraryModel.spectrumRibbon &&
+                      matchedLibraryModel.spectrumRibbon.length > 0
+                        ? matchedLibraryModel.spectrumRibbon
+                        : matchedLibraryModel.signatureSwatches
+                    }
+                    size="xs"
+                    tipPrefix={matchedLibraryModel.id}
+                  />
+                </span>
+              </button>
+            )}
+          </div>
 
-            <PresetModeGrid
-              name="preset"
-              value={preset}
-              onChange={setPreset}
-              locale={locale}
-              strings={strings}
-            />
-
-            <div className="switch-row">
-              <label htmlFor="check-auto-s2">
-                {strings.check.autoRecheckLabel}
-              </label>
-              <input
-                id="check-auto-s2"
-                type="checkbox"
-                className="switch"
-                checked={autoStage2}
-                disabled={running || confirmRunning}
-                onChange={(e) => {
-                  setAutoStage2(e.target.checked);
-                  if (!e.target.checked) setAutoBlind(false);
-                }}
-              />
+          {/* 4-column Sampling Intensity Tiles */}
+          <div className="line-field">
+            <div className="label-row">
+              <span className="field-title">{strings.check.sectionSampling}</span>
+              <span>
+                {preset === "recommended"
+                  ? isZh
+                    ? "隐式 32 + 显式 40"
+                    : "32 stealth + 40 explicit"
+                  : isZh
+                    ? "日常推荐标准档"
+                    : "Standard recommended"}
+              </span>
             </div>
-
-            {transport === "relay" && (
-              <div className="switch-row">
-                <label htmlFor="check-auto-blind">
-                  {locale === "zh-CN" ? "自动盲复核（最多另加 15 题）" : "Auto blind check (up to 15 extra probes)"}
+            <div
+              className="plans"
+              role="radiogroup"
+              aria-label={strings.check.modeLabel}
+            >
+              {planOptions.map((opt) => (
+                <label
+                  key={opt.key}
+                  className={`plan-tile surface-raised${
+                    preset === opt.key ? " is-selected" : ""
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="preset"
+                    value={opt.key}
+                    checked={preset === opt.key}
+                    onChange={() => setPreset(opt.key)}
+                  />
+                  <span className="plan-dot" aria-hidden="true" />
+                  <span>
+                    <b>{opt.title}</b>
+                    <small>{opt.sub}</small>
+                  </span>
                 </label>
+              ))}
+            </div>
+            {preset === "recommended" && (
+              <p className="field-warn" role="note">
+                {isZh
+                  ? "混合档尚未独立校准（隐式 32 + 显式 40）。库外盲测建议用标准档，跨供应商复核请用深度档。"
+                  : "Mixed probes lack separate calibration (32 stealth + 40 explicit). Use Standard for blind checks and Deep across providers."}
+              </p>
+            )}
+          </div>
+
+          {/* Budget Summary & Advanced Toggle */}
+          <div className="cost-line">
+            <div className="cost-meta">
+              {isBatchMode ? (
+                <>
+                  <span>
+                    <b className="mono">{batchPlan.models.length}</b>{" "}
+                    {isZh ? "个模型" : "models"}
+                  </span>
+                  <span>
+                    <b className="mono">{batchPlan.totalEstimatedCalls}</b>{" "}
+                    {strings.check.callsUnit}
+                  </span>
+                  {autoStage2 && (
+                    <small style={{ color: "var(--ink-3)" }}>
+                      {isZh ? "串行核验，可疑自动复核" : "Sequential, auto re-check"}
+                    </small>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span>
+                    <b className="mono">{presetCallCount}</b> {strings.check.callsUnit}
+                  </span>
+                  {autoStage2 && (
+                    <small style={{ color: "var(--ink-3)" }}>
+                      {isZh ? "可疑时自动复核" : "Auto re-check on suspicious"}
+                    </small>
+                  )}
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn ghost sm adv-toggle-btn"
+              aria-expanded={showAdv}
+              onClick={() => setShowAdv((v) => !v)}
+            >
+              <IconSliders size={13} />
+              <span>{isZh ? "高级" : "Advanced"}</span>
+              <IconChevronDown size={13} className="adv-chev" />
+            </button>
+          </div>
+
+          {/* Collapsible Advanced Drawer */}
+          {showAdv && (
+            <div className="adv-drawer">
+              {isBatchMode && preset !== "stealth" && (
+                <div className="switch-row" style={{ marginTop: 0 }}>
+                  <label htmlFor="check-batch-stealth">
+                    {isZh
+                      ? "批量附带伪装防作弊加测（+32 题/模型）"
+                      : "Add stealth anti-probe round (+32 / model)"}
+                  </label>
+                  <input
+                    id="check-batch-stealth"
+                    type="checkbox"
+                    className="switch"
+                    checked={batchIncludeStealth}
+                    onChange={(e) => setBatchIncludeStealth(e.target.checked)}
+                  />
+                </div>
+              )}
+
+              <div className="switch-row" style={{ marginTop: 0 }}>
+                <label htmlFor="check-auto-s2">{strings.check.autoRecheckLabel}</label>
                 <input
-                  id="check-auto-blind"
+                  id="check-auto-s2"
                   type="checkbox"
                   className="switch"
-                  checked={autoStage2 && autoBlind}
-                  disabled={!autoStage2 || running || confirmRunning}
-                  onChange={(e) => setAutoBlind(e.target.checked)}
+                  checked={autoStage2}
+                  disabled={running || confirmRunning}
+                  onChange={(e) => {
+                    setAutoStage2(e.target.checked);
+                    if (!e.target.checked) setAutoBlind(false);
+                  }}
                 />
               </div>
-            )}
 
-            <details className="adv">
-              <summary>{strings.check.moreOptions}</summary>
+              {transport === "relay" && (
+                <div className="switch-row" style={{ marginTop: 0 }}>
+                  <label htmlFor="check-auto-blind">
+                    {isZh
+                      ? "自动盲复核（最多另加 15 题）"
+                      : "Auto blind check (up to 15 extra probes)"}
+                  </label>
+                  <input
+                    id="check-auto-blind"
+                    type="checkbox"
+                    className="switch"
+                    checked={autoStage2 && autoBlind}
+                    disabled={!autoStage2 || running || confirmRunning}
+                    onChange={(e) => setAutoBlind(e.target.checked)}
+                  />
+                </div>
+              )}
 
-              <div className="fl">
-                <span>{strings.check.transportLabel}</span>
+              <div>
+                <label className="fl" htmlFor="check-proto" style={{ marginTop: 0 }}>
+                  <span>{strings.check.protocolLabel}</span>
+                </label>
+                <Select
+                  id="check-proto"
+                  value={protocol}
+                  ariaLabel={strings.check.protocolLabel}
+                  onChange={(v) => setProtocol(v as ApiProtocol)}
+                  options={SELECTABLE_PROTOCOLS.map((p) => ({
+                    value: p,
+                    label: formatProtocolLabel(p, locale),
+                  }))}
+                  searchLabel={strings.common.selectSearchPlaceholder}
+                  emptyLabel={strings.common.selectNoMatch}
+                />
               </div>
-              <TransportSwitch
-                value={transport}
-                onChange={onTransportChange}
-                strings={strings}
-              />
-
-              <label className="fl" htmlFor="check-proto">
-                <span>{strings.check.protocolLabel}</span>
-              </label>
-              <Select
-                id="check-proto"
-                value={protocol}
-                ariaLabel={strings.check.protocolLabel}
-                onChange={(v) => setProtocol(v as ApiProtocol)}
-                options={SELECTABLE_PROTOCOLS.map((p) => ({
-                  value: p,
-                  label: formatProtocolLabel(p, locale),
-                }))}
-                searchLabel={strings.common.selectSearchPlaceholder}
-                emptyLabel={strings.common.selectNoMatch}
-              />
 
               {(protocol === "cloudflare" || protocol === "cloudflare-gateway") && (
-                <>
-                  <label className="fl" htmlFor="check-cf-acc">
+                <div>
+                  <label className="fl" htmlFor="check-cf-acc" style={{ marginTop: 0 }}>
                     <span>{strings.check.accountIdLabel}</span>
                   </label>
                   <input
@@ -1636,13 +2959,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
                     placeholder={strings.check.accountIdPlaceholder}
                     autoComplete="off"
                   />
-                </>
+                </div>
               )}
 
-              <div className="switch-row">
-                <label htmlFor="check-fold-system">
-                  {strings.check.foldSystemLabel}
-                </label>
+              <div className="switch-row" style={{ marginTop: 0 }}>
+                <label htmlFor="check-fold-system">{strings.check.foldSystemLabel}</label>
                 <input
                   id="check-fold-system"
                   type="checkbox"
@@ -1658,362 +2979,36 @@ export const CheckView: React.FC<CheckViewProps> = ({
                 strings={strings}
                 idPrefix="check-hdr"
               />
-            </details>
+            </div>
+          )}
 
-          </section>
-
-          {/* The visible submit button is the pinned footer button (form="check-run-form").
-              This one only keeps Enter-to-submit working inside the form's text fields,
-              which needs a default submit button inside the form itself. */}
           <button
             type="submit"
-            className="sr-only"
-            tabIndex={-1}
-            aria-hidden="true"
-            disabled={!baseUrl.trim() || !model.trim()}
-          />
-        </form>
-        </div>
-
-        {/* Pinned action dock: the run / stop control and the offline demos never scroll
-            out of view (at 1440×900 both used to sit below the rail's fold). */}
-        <div className="rail-foot">
-          {demos.length > 0 && (
-            <div>
-              <p className="rail-foot-h">{strings.check.demosTitle}</p>
-              <div
-                className="demos"
-                role="group"
-                aria-label={strings.check.demosTitle}
-              >
-                {demos.map((d) => {
-                  const vCls =
-                    d.expectedVerdict === "match"
-                      ? "ok"
-                      : d.expectedVerdict === "suspicious"
-                        ? "warn"
-                        : "bad";
-                  const shortTitle =
-                    locale === "zh-CN"
-                      ? DEMO_SHORT_ZH[d.id] ?? d.title["zh-CN"]
-                      : DEMO_SHORT_EN[d.id] ?? d.title["en-US"];
-                  const pair = `${shortModelId(d.claimedModel)} → ${shortModelId(d.actualModel)}`;
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      className="demo"
-                      aria-pressed={activeDemoId === d.id}
-                      disabled={running}
-                      title={`${shortTitle}（${pair}）：${d.description[locale]}`}
-                      onClick={() => void handleRunDemo(d.id, 1)}
-                    >
-                      <span className={`vdot ${vCls}`} />
-                      <span className="t">{shortTitle}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <RunActionButton
-            running={running || confirmRunning}
-            disabled={!baseUrl.trim() || !model.trim()}
-            formId="check-run-form"
-            startLabel={strings.check.startBtn}
-            stopLabel={strings.check.stopBtn}
-            badgeContent={
-              <>
-                <span className="mono">{presetCallCount}</span>{" "}
-                {strings.check.callsUnit}
-              </>
+            className="btn primary btn-run"
+            disabled={
+              !baseUrl.trim() || (isBatchMode ? batchPlan.models.length === 0 : !model.trim())
             }
-            onStop={() => (confirmRunning ? confirmAbortRef : abortRef).current?.abort()}
-          />
-        </div>
-      </aside>
-
-      {/* ================= Right Proof Canvas ================= */}
-      <div className="canvas">
-        {errorMsg && (
-          <div className={`notice-bar ${aborted ? "is-info" : "is-error"}`} role="alert">
+          >
+            <IconPlay size={15} filled />
             <span>
-              {aborted ? "" : strings.common.errorPrefix}
-              {errorMsg}
+              {isBatchMode
+                ? isZh
+                  ? `开始批量检测（${batchPlan.models.length} 个模型）`
+                  : `Start Batch Check (${batchPlan.models.length} models)`
+                : strings.check.startBtn}
             </span>
-            <button type="button" className="btn sm" onClick={handleRetry}>
-              {locale === "zh-CN" ? "重试" : "Retry"}
-            </button>
-            <button
-              type="button"
-              className="ibtn"
-              onClick={() => setErrorMsg(null)}
-              aria-label={strings.common.close}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-        )}
+            <IconArrowRight size={15} />
+          </button>
 
-        {showPartial && result && (
-          <div className="notice-bar is-warn" role="status">
+          <div className="safe-line">
+            <IconShield size={13} />
             <span>
-              {strings.results.partialWarn(
-                result.report.queryStats.validResponses,
-                result.report.queryStats.plannedCalls ?? result.report.queryStats.totalResponses
-              )}
+              {isZh
+                ? "密钥仅用于本次实时检测，不落盘、不上传第三方"
+                : "API key is used only for this live check and never persisted"}
             </span>
           </div>
-        )}
-
-        {result &&
-          !running &&
-          !activeDemoId &&
-          result.report.anomalies.some((a) => a.code === "probe_interception_pong") && (
-            <div className="notice-bar is-warn" role="status">
-              <span>{strings.check.pongBanner}</span>
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => {
-                  setPreset("stealth");
-                  setTimeout(() => railFormRef.current?.requestSubmit(), 0);
-                }}
-              >
-                {strings.check.pongRetryStealth}
-              </button>
-              {!foldSystemIntoUser && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    setFoldSystemIntoUser(true);
-                    setTimeout(() => railFormRef.current?.requestSubmit(), 0);
-                  }}
-                >
-                  {strings.check.pongRetryFold}
-                </button>
-              )}
-            </div>
-          )}
-
-        <ProofSheet
-          mode="verify"
-          phase={phase}
-          locale={locale}
-          strings={strings}
-          libraryCount={libraryModels.length}
-          samples={samples}
-          totalExpected={totalCalls}
-          inFlight={running ? Math.min(concurrency, Math.max(0, totalCalls - samples.length)) : 0}
-          runningHeadline={runningHeadline}
-          runningSummary={runningSummary}
-          runningFacts={runningFacts}
-          onAbort={() => abortRef.current?.abort()}
-          verifyReport={effectiveReport}
-          doneFacts={doneFacts}
-          canStage2={canStage2}
-          stage2ExtraCalls={
-            activeDemoId
-              ? result?.report.recommendedStage2?.calls ??
-                estimateStage2Calls(result?.samples ?? samples, "append")
-              : result?.report.recommendedStage2?.calls ??
-                estimateStage2Calls(result?.samples ?? samples, "independent")
-          }
-          stage2Label={
-            activeDemoId
-              ? result?.report.recommendedStage2?.mode === "independent"
-                ? strings.results.stage2DemoIndependentBtn(
-                    result.report.recommendedStage2.calls
-                  )
-                : strings.results.stage2DemoAppendBtn(
-                    result?.report.recommendedStage2?.calls ??
-                      estimateStage2Calls(result?.samples ?? samples, "append")
-                  )
-              : isQuick10CellSamples(result?.samples ?? samples)
-                ? strings.results.stage2IndependentBtn(60)
-                : undefined
-          }
-          onStage2={() => void handleStage2("independent")}
-          stage2AppendExtraCalls={
-            !activeDemoId && isQuick10CellSamples(result?.samples ?? samples) ? 30 : undefined
-          }
-          onStage2Append={
-            !activeDemoId && isQuick10CellSamples(result?.samples ?? samples)
-              ? () => void handleStage2("append")
-              : undefined
-          }
-          onExportJson={result ? exportReport : undefined}
-          canSaveBaseline={Boolean(result && !activeDemoId)}
-          baselineSaved={baselineSaved}
-          onSaveBaseline={() => void handleSaveAsBaseline()}
-          extraNotice={
-            sigCheckNotice || confirmRunning || confirmResult || confirmationCancelled ? (
-              <>
-                {sigCheckNotice}
-                {confirmationCancelled && (
-                  <div className="notice-bar is-info" role="status">
-                    {locale === "zh-CN" ? "盲复核已停止，保留主测结果。" : "Blind check stopped. Main results retained."}
-                  </div>
-                )}
-                {confirmRunning && (
-                  <div className="notice-bar is-info" role="status">
-                    <span>
-                      {locale === "zh-CN" ? "正在盲复核" : "Running blind check"}
-                      {confirmProgress && ` (${confirmProgress.done}/${confirmProgress.total})`}
-                    </span>
-                  </div>
-                )}
-                {!confirmRunning && confirmResult && (
-                  <div
-                    className={`notice-bar ${
-                      confirmResult.verdict === "bimodal_evasion_detected"
-                        ? "is-error"
-                        : confirmResult.verdict === "inconclusive_drift"
-                          ? "is-warn"
-                          : "is-info"
-                    }`}
-                    role="status"
-                  >
-                    <span>
-                      <strong>
-                        {locale === "zh-CN"
-                          ? `盲复核有效 ${confirmResult.confirmValidCount}/${confirmResult.confirmSampleCount} 条。`
-                          : `Blind check · ${confirmResult.confirmValidCount}/${confirmResult.confirmSampleCount} valid. `}
-                      </strong>
-                      {locale === "zh-CN" ? confirmResult.summary : describeConfirmation(confirmResult)}
-                    </span>
-                  </div>
-                )}
-              </>
-            ) : undefined
-          }
-          extraActions={
-            canRunSigCheck || canRunBlindConfirm ? (
-              <>
-                {canRunBlindConfirm && result && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={confirmRunning}
-                    onClick={() => void triggerBlindConfirmation(result)}
-                  >
-                    {confirmRunning
-                      ? locale === "zh-CN" ? "盲复核中…" : "Checking…"
-                      : locale === "zh-CN" ? "盲复核（最多 15 题）" : "Blind check (up to 15 probes)"}
-                  </button>
-                )}
-                {canRunSigCheck && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={sigCheckRunning}
-                    title={strings.check.sigPrompt}
-                    onClick={() => void handleRunSigCheck()}
-                  >
-                    {sigCheckRunning ? strings.check.sigChecking : strings.check.sigBtn}
-                  </button>
-                )}
-              </>
-            ) : undefined
-          }
-        />
-
-        {result && !running && (
-          <div className="reveal">
-            <div className="two">
-              <MatchRanking
-                candidates={result.report.topCandidates}
-                verdict={result.report.verdict}
-                claimedModelId={claimedResolvedId || result.report.claimedModelInput}
-                attributionTentative={
-                  result.report.verdict !== "match" &&
-                  result.report.attributionConfirmed === false
-                }
-                attributionGate={result.report.attributionGate}
-                libraryCount={libraryModels.length}
-                onInspectModel={onInspectModel}
-                locale={locale}
-                strings={strings}
-              />
-
-              <DistanceReadoutTable
-                metrics={
-                  result.report.claimedModelResolved?.metrics ??
-                  result.report.topCandidate?.metrics
-                }
-                tauMid={result.report.thresholdUsed.tauMid}
-                primaryMetric={result.report.thresholdUsed.metric}
-                permutationPValue={result.report.permutationPValue}
-                locale={locale}
-                strings={strings}
-              />
-            </div>
-          </div>
-        )}
-
-        {dnaPhase !== "idle" && (
-          <ColorDnaStrip
-            variant="verify"
-            phase={dnaPhase}
-            title={strings.results.dnaTitle}
-            subtitle={strings.results.dnaSubtitle}
-            refLabel={dnaRefLabel}
-            candidateLabel={topCandidateId || "—"}
-            isCandidateSameAsClaimed={isCandSameAsClaimed}
-            referencePointsByCell={dnaRefPoints}
-            queryPointsByCell={result?.queryPointsByCell}
-            candidatePointsByCell={result?.topCandidatePointsByCell}
-            liveSamples={phase === "running" ? samples : result?.samples ?? samples}
-            expectedSlotsPerCell={expectedSlotsPerCell}
-            cellDistancesByCell={result?.cellDistancesByCell}
-            candidateDistancesByCell={result?.topCandidateCellDistancesByCell}
-            selectedCell={selectedCell}
-            onSelectCell={handleSelectDnaCell}
-            prompts={prompts}
-            locale={locale}
-            strings={strings}
-          />
-        )}
-
-        {result && !running && (
-          <div className="reveal">
-            <DeepInspectionPanel
-              sectionRef={deepSecRef}
-              idPrefix="chk"
-              activeTab={deepTab}
-              onTabChange={setDeepTab}
-              referencePointsByCell={result.referencePointsByCell}
-              queryPointsByCell={result.queryPointsByCell}
-              candidatePointsByCell={
-                isCandSameAsClaimed ? undefined : result.topCandidatePointsByCell
-              }
-              refLabel={
-                locale === "zh-CN"
-                  ? `对照 ${shortModelId(dnaRefLabel)}`
-                  : `Ref ${shortModelId(dnaRefLabel)}`
-              }
-              queryLabel={strings.results.dnaQueryCol}
-              candidateLabel={
-                !isCandSameAsClaimed && topCandidateId
-                  ? locale === "zh-CN"
-                    ? `最接近 ${shortModelId(topCandidateId)}`
-                    : `Closest ${shortModelId(topCandidateId)}`
-                  : undefined
-              }
-              selectedCell={selectedCell}
-              onSelectCell={setSelectedCell}
-              samples={result.samples}
-              prompts={prompts}
-              locale={locale}
-              theme={theme}
-              strings={strings}
-              onExportJson={exportReport}
-            />
-          </div>
-        )}
-      </div>
-    </div>
+      </form>
+    </DaylightSetupShell>
   );
 };

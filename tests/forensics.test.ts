@@ -2805,4 +2805,118 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     expect(opusAsFableRecRep.verdict).toBe("mismatch");
     expect(opusAsFableRecRep.topCandidate?.modelId).toBe("anthropic/claude-opus-5.5");
   });
+
+  it("ABG-Core dual-geometry rescue clears high-entropy matches with tight 3D U/Energy & wide separation without false-passing noisy shifts", async () => {
+    const library = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/reference-library.json"), "utf8")
+    ) as ReferenceLibraryData;
+    const thresholds = JSON.parse(
+      fs.readFileSync(path.resolve("public/data/thresholds.json"), "utf8")
+    ) as ThresholdsData;
+    const unk = library.models.find((m) => m.id === "anthropic/claude-unknown-1")!;
+    expect(unk).toBeDefined();
+    const cellKeys = Object.keys(unk.cells).sort();
+    expect(cellKeys.length).toBe(20);
+
+    // Leave-out 6-rep query with deterministic +-2 RGB channel jitter:
+    // preserves 3D color geometry (tiny u_reg & energy_reg) while pushing exact-hex JSD up
+    // so composite matchScore lands in 85-90 (< 91 deep modeCutoff) — the exact high-entropy blind spot.
+    const jitteredSamples: ProbeSample[] = [];
+    const shiftedSamples: ProbeSample[] = [];
+    const trimmedCells = { ...unk.cells };
+    const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+
+    for (const ck of cellKeys) {
+      const [taskId, lang] = ck.split("|") as [string, "en" | "zh"];
+      const rgbs = unk.cells[ck].rgb;
+      const qPart = rgbs.slice(0, 6);
+      const rPart = rgbs.slice(6);
+      trimmedCells[ck] = { ...unk.cells[ck], rgb: rPart, nTotal: rPart.length, nValid: rPart.length };
+
+      qPart.forEach((rgb, idx) => {
+        const d = idx % 2 === 0 ? 2 : -2;
+        const jRgb: [number, number, number] = [
+          clampByte(rgb[0] + d),
+          clampByte(rgb[1] - d),
+          clampByte(rgb[2] + (idx % 3 === 0 ? 2 : -1)),
+        ];
+        const jHex = "#" + jRgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+        const fmt = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+        const rawText = fmt === "rgb_triplet" ? `${jRgb[0]},${jRgb[1]},${jRgb[2]}` : jHex;
+        jitteredSamples.push(
+          makeAnthropicSample({
+            trial_key: `he-rescue|${ck}|r${idx + 1}`,
+            claimed_model: "anthropic/claude-fable-5.2",
+            reported_model: "claude-fable-5-2",
+            task_id: taskId,
+            format: fmt,
+            condition: taskId.replace(/^(?:hex|rgb)_/, "") as ProbeSample["condition"],
+            lang,
+            rep: idx + 1,
+            raw_text: rawText,
+            usage: { input_tokens: 90, output_tokens: 8, reasoning_tokens: 0, cached_tokens: 0 },
+          })
+        );
+
+        // Large +-55 shift + alternating sign -> breaks 3D geometry & blows up dispersion
+        const sSign = idx % 2 === 0 ? 55 : -55;
+        const sRgb: [number, number, number] = [
+          clampByte(rgb[0] + sSign),
+          clampByte(rgb[1] - sSign),
+          clampByte(rgb[2] + sSign),
+        ];
+        const sHex = "#" + sRgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+        const sRaw = fmt === "rgb_triplet" ? `${sRgb[0]},${sRgb[1]},${sRgb[2]}` : sHex;
+        shiftedSamples.push(
+          makeAnthropicSample({
+            trial_key: `he-noisy|${ck}|r${idx + 1}`,
+            claimed_model: "anthropic/claude-fable-5.2",
+            reported_model: "claude-fable-5-2",
+            task_id: taskId,
+            format: fmt,
+            condition: taskId.replace(/^(?:hex|rgb)_/, "") as ProbeSample["condition"],
+            lang,
+            rep: idx + 1,
+            raw_text: sRaw,
+            usage: { input_tokens: 90, output_tokens: 8, reasoning_tokens: 0, cached_tokens: 0 },
+          })
+        );
+      });
+    }
+
+    const leaveOutLib = {
+      ...library,
+      models: library.models.map((m) =>
+        m.id === unk.id ? { ...m, cells: trimmedCells, cotCells: undefined } : m
+      ),
+    };
+
+    const rescuedRep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: jitteredSamples,
+      plannedCalls: jitteredSamples.length,
+      library: leaveOutLib,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(rescuedRep.verdict).toBe("mismatch");
+    expect(rescuedRep.topCandidate?.modelId).toBe("anthropic/claude-unknown-1");
+    expect(rescuedRep.topCandidate!.matchScore).toBeLessThan(rescuedRep.attributionGate!.modeCutoff);
+    expect(rescuedRep.attributionGate?.passed).toBe(true);
+    expect(rescuedRep.attributionGate?.reason).toBe("geometry_rescue");
+    expect(rescuedRep.attributionConfirmed).toBe(true);
+
+    const noisyRep = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: shiftedSamples,
+      plannedCalls: shiftedSamples.length,
+      library: leaveOutLib,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(noisyRep.attributionGate?.passed).toBe(false);
+    expect(noisyRep.attributionGate?.reason).not.toBe("geometry_rescue");
+  });
 });

@@ -11,10 +11,18 @@ import type {
   SuspicionCheckStatus,
   SuspicionEvaluation,
 } from "../easy/types.js";
-import { safeCssHex } from "../utils/color.js";
 import { ColorDnaStrip } from "./ColorDnaStrip.js";
 import { MatchRanking } from "./MatchRanking.js";
 import { RareColorEvidenceItem, ScoreBreakdownStrip } from "./ProofSheet.js";
+import {
+  extractPointCloudSpectrumHexes,
+  SpectrumRibbon,
+} from "./shared/SpectrumRibbon.js";
+import {
+  resolveDescribedWeight,
+  WeightInfoPill,
+  type DescribedWeightCandidate,
+} from "./shared/WeightInfoPill.js";
 
 type Tone = "ok" | "warn" | "bad" | "info";
 
@@ -118,6 +126,48 @@ function scoreOf(outcome: EasyModelOutcome): number | null {
   return payload.report.matchScore;
 }
 
+function coverHeadlineOf(
+  outcome: EasyModelOutcome,
+  locale: Locale
+): string {
+  if (
+    outcome.status === "verified_match" &&
+    !hasLimitedCoverage(outcome) &&
+    !isQuickScreen(outcome)
+  ) {
+    const payload = primaryPayloadOf(outcome);
+    const rep = payload?.report;
+    const top1 = rep?.topCandidates?.[0];
+    const top2 = rep?.topCandidates?.[1];
+    const claimedId = rep?.claimedModelResolved?.modelId;
+    if (top1 && claimedId) {
+      const top1IsClaimed = top1.modelId === claimedId;
+      const gap12 = top2 ? Math.max(0, top1.matchScore - top2.matchScore) : null;
+      if (top1IsClaimed && gap12 !== null && gap12 >= 6) {
+        return locale === "zh-CN"
+          ? `对照位居全库第 1，领先第 2 名 ${gap12}，指纹辨识度高`
+          : `Claimed #1 across library (+${gap12} over #2), clear separation`;
+      }
+      if (top1IsClaimed && gap12 !== null && gap12 > 3) {
+        return locale === "zh-CN"
+          ? `对照位居全库第 1，领先第 2 名 ${gap12}`
+          : `Claimed #1 across library (+${gap12} over #2)`;
+      }
+      if (top1IsClaimed && gap12 !== null && gap12 <= 3 && top2?.sameFamilyAsClaimed) {
+        return locale === "zh-CN"
+          ? `与参考相符，同系列近邻色板接近（差 ${gap12}）`
+          : `Matches reference; close same-family sibling (gap ${gap12})`;
+      }
+      if (!top1IsClaimed) {
+        return locale === "zh-CN"
+          ? `与参考相符，库内相近变体色板高度接近`
+          : `Matches reference; closely related library variant has similar palette`;
+      }
+    }
+  }
+  return outcome.headline;
+}
+
 function splitModelId(id: string): { vendor: string; shortName: string } {
   const parts = id.split("/");
   return parts.length > 1
@@ -135,15 +185,8 @@ function SignatureRow(props: {
   return (
     <div className="sig-row">
       <span className="sig-k">{props.label}</span>
-      <span className="sig" aria-hidden="true">
-        {props.swatches.map((hx, idx) => (
-          <i
-            key={`${hx}-${idx}`}
-            style={{ backgroundColor: safeCssHex(hx) }}
-            data-hex={hx}
-            data-tip={props.tipText}
-          />
-        ))}
+      <span className="sig-ribbon-cell">
+        <SpectrumRibbon hexes={props.swatches} size="sm" tipPrefix={props.tipText} />
       </span>
       <code className="sig-id">{props.idText}</code>
     </div>
@@ -165,6 +208,7 @@ interface EasyReportViewProps {
   evaluation: SuspicionEvaluation;
   strings: WebStrings;
   prompts: PromptsBatteryData | null;
+  ribbonByModelId?: ReadonlyMap<string, readonly string[]>;
   /** every model queued for this run; when absent the running ledger is not rendered */
   plannedModelIds?: readonly string[];
   /** estimated calls per planned model, used only by the running ledger */
@@ -194,6 +238,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   evaluation,
   strings,
   prompts,
+  ribbonByModelId,
   plannedModelIds,
   plannedCallsById,
   onAbort,
@@ -222,7 +267,11 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
     );
     const topCandidateId = payload.report.topCandidate?.modelId ?? "";
     const topCandidateDisplay = topCandidateId
-      ? formatModelDisplayLabel(topCandidateId, payload.report.topCandidate?.agentEnrollment)
+      ? payload.report.topCandidate?.displayNameZh
+        ? locale === "zh-CN"
+          ? payload.report.topCandidate.displayNameZh
+          : payload.report.topCandidate.displayName
+        : formatModelDisplayLabel(topCandidateId, payload.report.topCandidate?.agentEnrollment)
       : "—";
     const claimedResolvedId =
       payload.targetModelId ?? payload.report.claimedModelResolved?.modelId ?? "";
@@ -230,9 +279,33 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
     const tone = outcomeTone(outcome);
     const isStealthRound = payload === outcome.stealthResult;
 
-    const claimedSwatches = payload.report.claimedModelResolved?.signatureSwatches ?? [];
-    const measuredSwatches = payload.report.queryStats.signatureSwatches ?? [];
-    const closestSwatches = payload.report.topCandidate?.signatureSwatches ?? [];
+    const pickRibbon = (
+      modelId: string | undefined,
+      points: AuditResultPayload["referencePointsByCell"] | undefined,
+      fallback: readonly string[]
+    ): readonly string[] => {
+      const fromLib = modelId ? ribbonByModelId?.get(modelId) : undefined;
+      if (fromLib && fromLib.length > 0) return fromLib;
+      const fromPts = extractPointCloudSpectrumHexes(points, 2);
+      if (fromPts.length > 0) return fromPts;
+      return fallback;
+    };
+
+    const claimedSwatches = pickRibbon(
+      claimedResolvedId || claimedId,
+      payload.referencePointsByCell,
+      payload.report.claimedModelResolved?.signatureSwatches ?? []
+    );
+    const measuredFromPts = extractPointCloudSpectrumHexes(payload.queryPointsByCell, 2);
+    const measuredSwatches =
+      measuredFromPts.length > 0
+        ? measuredFromPts
+        : payload.report.queryStats.signatureSwatches ?? [];
+    const closestSwatches = pickRibbon(
+      topCandidateId || undefined,
+      payload.topCandidatePointsByCell,
+      payload.report.topCandidate?.signatureSwatches ?? []
+    );
     const hasSignatures =
       claimedSwatches.length > 0 || measuredSwatches.length > 0 || closestSwatches.length > 0;
 
@@ -325,14 +398,16 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
         <MatchRanking
           variant="cards"
           candidates={payload.report.topCandidates}
-            verdict={payload.report.verdict}
-            claimedModelId={claimedId || payload.report.claimedModelInput}
-            attributionTentative={
-              payload.report.verdict !== "match" && payload.report.attributionConfirmed === false
-            }
-            attributionGate={payload.report.attributionGate}
-            libraryCount={libraryCount}
-            onInspectModel={onInspectModel}
+          verdict={payload.report.verdict}
+          claimedModelId={claimedId || payload.report.claimedModelInput}
+          claimedCandidate={payload.report.claimedModelResolved}
+          attributionTentative={
+            payload.report.verdict !== "match" && payload.report.attributionConfirmed === false
+          }
+          attributionGate={payload.report.attributionGate}
+          libraryCount={libraryCount}
+          ribbonByModelId={ribbonByModelId}
+          onInspectModel={onInspectModel}
           locale={locale}
           strings={strings}
         />
@@ -435,6 +510,18 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
       ),
     [modelOutcomes]
   );
+
+  const uniqueDescribedWeights = useMemo(() => {
+    const byId = new Map<string, DescribedWeightCandidate>();
+    for (const o of modelOutcomes) {
+      const rep = primaryPayloadOf(o)?.report;
+      const w = resolveDescribedWeight(rep, locale);
+      if (w && !byId.has(w.modelId)) {
+        byId.set(w.modelId, w);
+      }
+    }
+    return [...byId.values()];
+  }, [modelOutcomes, locale]);
 
   const siteTone: Tone = useMemo(() => {
     if (modelOutcomes.length === 0) return "info";
@@ -838,16 +925,10 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                         <span className="n">{screenCount}</span>
                       </span>
                     )}
-                    {referenceCount > 0 && (
+                    {referenceCount + matchCount > 0 && (
                       <span className="easy-pill is-ok">
                         {strings.results.referenceMatch}
-                        <span className="n">{referenceCount}</span>
-                      </span>
-                    )}
-                    {matchCount > 0 && (
-                      <span className="easy-pill is-ok">
-                        {strings.easy.statusLabels.verified_match}
-                        <span className="n">{matchCount}</span>
+                        <span className="n">{referenceCount + matchCount}</span>
                       </span>
                     )}
                     {promptOffsetCount > 0 && (
@@ -874,6 +955,16 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                         <span className="n">{insufficientCount}</span>
                       </span>
                     )}
+                    {uniqueDescribedWeights.map((w) => (
+                      <WeightInfoPill key={w.modelId} candidate={w} locale={locale} />
+                    ))}
+                  </div>
+                )}
+                {singleReference && uniqueDescribedWeights.length > 0 && (
+                  <div className="easy-summary-pills">
+                    {uniqueDescribedWeights.map((w) => (
+                      <WeightInfoPill key={w.modelId} candidate={w} locale={locale} />
+                    ))}
                   </div>
                 )}
               </div>
@@ -891,7 +982,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                           {shortName}
                         </span>
                         <span className="hl">
-                          {isReferenceMatch(o) ? strings.results.scoreScope : o.headline}
+                          {coverHeadlineOf(o, locale)}
                         </span>
                         {!singleReference && (
                           <span className={`easy-pill is-${outcomeTone(o)}`}>
@@ -986,6 +1077,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                     (!outcome.jointResult || outcome.jointResult.report.insufficientData) &&
                     outcome.compositeScore === stdRep.matchScore;
                   const primaryPayload = primaryPayloadOf(outcome);
+                  const describedWeight = resolveDescribedWeight(primaryPayload?.report, locale);
                   const isExpanded = Boolean(expandedIds[outcome.requestModelId]);
                   const isFailed = outcome.status === "failed";
                   return (
@@ -1003,6 +1095,9 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                           <span className={`easy-pill is-${tone}`}>
                             {statusLabel(outcome, strings)}
                           </span>
+                          {describedWeight && (
+                            <WeightInfoPill candidate={describedWeight} locale={locale} />
+                          )}
                         </div>
                         <div className="easy-score-group">
                           {typeof outcome.compositeScore === "number" &&
@@ -1043,6 +1138,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
                           <ScoreBreakdownStrip
                             breakdown={outcome.scoreBreakdown}
                             baseLabel={strings.results.scoreBaseLabel}
+                            isMatch={outcome.status === "verified_match"}
                           />
                         )}
 

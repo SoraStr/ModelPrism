@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from "vue";
+import { computed, inject, onMounted, ref } from "vue";
 import { useData, useRoute } from "vitepress";
 import { isActive } from "vitepress/dist/client/shared.js";
 import { VPNavBarSearch, VPLink } from "vitepress/theme-without-fonts";
@@ -27,7 +27,13 @@ const toggleAppearance = inject<() => void>("toggle-appearance", () => {
 });
 
 const isZh = computed(() => lang.value.toLowerCase().startsWith("zh"));
+const homeLink = computed(() => (isZh.value ? "/" : "/en/"));
 const nextLocale = computed(() => localeLinks.value[0] ?? null);
+const isMounted = ref(false);
+onMounted(() => {
+  isMounted.value = true;
+});
+const effectiveDark = computed(() => (isMounted.value ? isDark.value : false));
 
 interface NavItem {
   text: string;
@@ -64,7 +70,7 @@ const githubUrl = computed(() => {
 });
 
 const appearanceTitle = computed(() =>
-  isDark.value
+  effectiveDark.value
     ? theme.value.lightModeSwitchTitle || (isZh.value ? "切换到浅色模式" : "Switch to light mode")
     : theme.value.darkModeSwitchTitle || (isZh.value ? "切换到深色模式" : "Switch to dark mode")
 );
@@ -72,22 +78,22 @@ const appearanceTitle = computed(() =>
 
 <template>
   <div class="mp-top-shell" :class="{ 'screen-open': isScreenOpen }">
-    <!-- 6px 16-cell measured-colour bar (idle neutral greys) -->
+    <!-- 4px 16-cell measured-colour strip mirroring main WebUI chrome -->
     <div class="mp-colorbar is-idle" aria-hidden="true">
       <i v-for="idx in BAR_CELLS" :key="idx" />
     </div>
 
     <div class="mp-top">
-      <a
+      <VPLink
         class="mp-brand"
-        href="https://modelprism.ink"
-        :title="isZh ? '前往 ModelPrism 棱镜主站' : 'Visit ModelPrism'"
+        :href="homeLink"
+        :no-icon="true"
+        :title="isZh ? '返回 ModelPrism 棱镜文档首页' : 'ModelPrism Docs Home'"
       >
-        <MPPrismMark :size="32" />
+        <MPPrismMark :size="34" />
         <b>ModelPrism</b>
-        <span v-if="isZh" class="mp-brand-sub">棱镜</span>
-        <span v-else class="mp-brand-sub">Docs</span>
-      </a>
+        <span class="mp-brand-sub">{{ isZh ? "棱镜文档" : "Docs" }}</span>
+      </VPLink>
 
       <nav
         v-if="navItems.length"
@@ -110,9 +116,29 @@ const appearanceTitle = computed(() =>
       </nav>
 
       <div class="mp-top-r">
-        <span class="mp-proto" aria-hidden="true">
-          {{ isZh ? "v1.5.2 文档库" : "v1.5.2 Docs" }}
-        </span>
+        <a
+          class="mp-app-cta"
+          href="https://modelprism.ink"
+          target="_blank"
+          rel="noopener noreferrer"
+          :title="isZh ? '打开 ModelPrism 在线检测工具' : 'Open ModelPrism Web App'"
+        >
+          <span>{{ isZh ? "检测工具" : "Open App" }}</span>
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M7 17 17 7" />
+            <path d="M7 7h10v10" />
+          </svg>
+        </a>
 
         <VPNavBarSearch class="mp-search" />
 
@@ -134,21 +160,43 @@ const appearanceTitle = computed(() =>
         <button
           v-if="hasAppearanceSwitch"
           type="button"
-          class="mp-ibtn is-desk"
+          class="mp-ibtn is-desk mp-theme-btn"
           :aria-label="appearanceTitle"
           :title="appearanceTitle"
-          :aria-pressed="isDark"
+          :aria-pressed="effectiveDark"
           @click="toggleAppearance"
         >
           <svg
-            viewBox="0 0 16 16"
+            class="mp-ico-sun"
+            viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            stroke-width="1.3"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
             aria-hidden="true"
           >
-            <circle cx="8" cy="8" r="6" />
-            <path d="M8 2a6 6 0 0 0 0 12z" fill="currentColor" />
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2" />
+            <path d="M12 20v2" />
+            <path d="m4.93 4.93 1.41 1.41" />
+            <path d="m17.66 17.66 1.41 1.41" />
+            <path d="M2 12h2" />
+            <path d="M20 12h2" />
+            <path d="m6.34 17.66-1.41 1.41" />
+            <path d="m19.07 4.93-1.41 1.41" />
+          </svg>
+          <svg
+            class="mp-ico-moon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
           </svg>
         </button>
 
@@ -183,19 +231,35 @@ const appearanceTitle = computed(() =>
   position: relative;
   z-index: 1;
   width: 100%;
-  background: var(--mp-chrome);
-  box-shadow: var(--mp-shadow-nav);
+  background: transparent;
   pointer-events: auto;
 }
 
-/* 6px 16-cell measured colour bar — DATA, not chrome */
+/* Frosted Daylight top veil behind sticky header — matches chrome.css */
+.mp-top-shell::after {
+  content: "";
+  position: absolute;
+  inset: var(--mp-bar-h) 0 0 0;
+  z-index: -1;
+  background: color-mix(in oklab, var(--mp-bg) 80%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  border-bottom: var(--mp-hairline) solid var(--mp-line-2);
+  pointer-events: none;
+  transition: background-color var(--mp-dur-2) var(--mp-ease);
+}
+
+.mp-top-shell.screen-open::after {
+  background: var(--mp-panel);
+}
+
+/* 4px 16-cell measured colour strip */
 .mp-colorbar {
   display: flex;
   gap: var(--mp-swatch-gap);
-  height: calc(var(--mp-bar-h) + 1px);
+  height: var(--mp-bar-h);
   width: 100%;
-  background: var(--mp-chrome);
-  border-bottom: 1px solid var(--mp-line-2);
+  background: var(--mp-data);
 }
 
 .mp-colorbar i {
@@ -212,16 +276,17 @@ const appearanceTitle = computed(() =>
   background: var(--mp-hatch);
 }
 
-/* 64px opaque 3-column grid header */
+/* 76px Daylight floating 3-column header */
 .mp-top {
   height: var(--mp-header-h);
+  width: min(100%, 1680px);
+  margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--mp-s-4);
-  padding: 0 var(--mp-s-6);
-  background: var(--mp-chrome);
-  border-bottom: 1px solid var(--mp-line-2);
+  gap: 16px;
+  padding: 0 var(--mp-gap);
+  position: relative;
 }
 
 /* Left brand mark + title */
@@ -232,70 +297,80 @@ const appearanceTitle = computed(() =>
   align-items: center;
   gap: 10px;
   min-width: 0;
+  padding: 4px 6px 4px 0;
+  border-radius: 12px;
   color: var(--mp-ink);
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .mp-brand b {
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.022em;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.045em;
   white-space: nowrap;
 }
 
 .mp-brand-sub {
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--mp-ink-2);
   white-space: nowrap;
-  padding-left: 10px;
+  padding-left: 11px;
+  margin-left: 1px;
   border-left: 1px solid var(--mp-line-2);
-  line-height: 14px;
+  line-height: 1;
 }
 
-/* Center segmented pill navigation — exact replica of .nav */
+/* Center floating KuraKit .rimglass navigation pill */
 .mp-nav {
   grid-column: 2;
   justify-self: center;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  background: var(--mp-sunken);
-  border-radius: var(--mp-r-pill);
-  border: 1px solid transparent;
-  box-shadow: inset 0 0 0 1px var(--mp-line-soft);
+  gap: 4px;
+  padding: 5px;
+  border-radius: 18px;
+  border: var(--mp-hairline) solid var(--mp-glass-border);
+  background-color: var(--mp-surface-translucent);
+  -webkit-backdrop-filter: var(--mp-glass-backdrop);
+  backdrop-filter: var(--mp-glass-backdrop);
+  box-shadow:
+    inset 0 var(--mp-hairline) 0 0 var(--mp-glass-highlight),
+    inset 0 calc(var(--mp-hairline) * -1) 0 0 var(--mp-glass-bottom-refract),
+    0 1px 2px var(--mp-glass-contact),
+    0 12px 30px -12px var(--mp-glass-shadow);
 }
 
 .mp-nav-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: calc(var(--mp-ctl-h-sm) - 4px);
-  padding: 0 15px;
-  border-radius: var(--mp-r-pill);
+  height: 37px;
+  padding: 0 14px;
+  border-radius: 13px;
   font-size: 13.5px;
   font-weight: 500;
   color: var(--mp-ink-2);
   white-space: nowrap;
   text-decoration: none;
-  border: 1px solid transparent;
   transition:
-    color var(--mp-dur-1) var(--mp-ease),
+    color var(--mp-dur-2) var(--mp-ease),
     background-color var(--mp-dur-2) var(--mp-ease),
     box-shadow var(--mp-dur-2) var(--mp-ease);
 }
 
 .mp-nav-link:hover {
   color: var(--mp-ink);
+  background: color-mix(in oklab, var(--mp-panel) 55%, transparent);
 }
 
 .mp-nav-link.is-active,
 .mp-nav-link[aria-current="page"] {
   background: var(--mp-panel);
-  color: var(--mp-ink);
+  color: var(--mp-accent-text);
   font-weight: 600;
-  box-shadow: var(--mp-shadow-1);
+  box-shadow: 0 0 0 1px var(--mp-line-2), 0 2px 6px rgba(20, 36, 71, 0.08);
 }
 
 /* Right utility cluster */
@@ -309,26 +384,63 @@ const appearanceTitle = computed(() =>
   min-width: 0;
 }
 
-.mp-proto {
-  font: 500 11.5px/1 var(--mp-f-mono);
-  color: var(--mp-ink-3);
-  padding: 7px 10px;
-  margin-right: 2px;
-  border-radius: var(--mp-r-pill);
-  border: 1px solid var(--mp-line-2);
+/* Main App frosted glass CTA chip */
+.mp-app-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 13px;
+  border: var(--mp-hairline) solid var(--mp-glass-border);
+  background: var(--mp-surface-translucent);
+  -webkit-backdrop-filter: var(--mp-glass-backdrop);
+  backdrop-filter: var(--mp-glass-backdrop);
+  box-shadow:
+    inset 0 var(--mp-hairline) 0 var(--mp-glass-highlight),
+    0 2px 8px -2px var(--mp-glass-shadow);
+  color: var(--mp-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
   white-space: nowrap;
+  flex: none;
+  transition:
+    background-color var(--mp-dur-1) var(--mp-ease),
+    border-color var(--mp-dur-1) var(--mp-ease),
+    color var(--mp-dur-1) var(--mp-ease),
+    transform var(--mp-dur-1) var(--mp-ease-press);
+}
+
+.mp-app-cta svg {
+  color: var(--mp-accent-text);
+  transition: transform var(--mp-dur-1) var(--mp-ease);
+}
+
+.mp-app-cta:hover {
+  background: var(--mp-panel);
+  border-color: var(--mp-line-soft);
+  color: var(--mp-accent-text);
+}
+
+.mp-app-cta:hover svg {
+  transform: translate(1px, -1px);
+}
+
+.mp-app-cta:active {
+  transform: scale(0.98);
 }
 
 .mp-ibtn {
   appearance: none;
   border: 1px solid transparent;
-  background: none;
-  width: 36px;
-  height: 36px;
+  background: transparent;
+  width: 38px;
+  height: 38px;
   padding: 0;
   display: inline-grid;
   place-items: center;
-  border-radius: var(--mp-r-pill);
+  border-radius: 12px;
   color: var(--mp-ink-2);
   font: 600 13px var(--mp-f-sans);
   text-decoration: none;
@@ -336,12 +448,19 @@ const appearanceTitle = computed(() =>
   flex: none;
   transition:
     background-color var(--mp-dur-1) var(--mp-ease),
-    color var(--mp-dur-1) var(--mp-ease);
+    border-color var(--mp-dur-1) var(--mp-ease),
+    color var(--mp-dur-1) var(--mp-ease),
+    transform var(--mp-dur-1) var(--mp-ease-press);
 }
 
 .mp-ibtn:hover {
-  background: var(--mp-sunken);
+  background: var(--mp-surface-translucent);
+  border-color: var(--mp-line-2);
   color: var(--mp-ink);
+}
+
+.mp-ibtn:active {
+  transform: scale(0.96);
 }
 
 .mp-ibtn svg {
@@ -349,26 +468,37 @@ const appearanceTitle = computed(() =>
   height: 18px;
 }
 
-/* Restyle VitePress search button into Spectral Glass pill / compact icon */
+/* Pure CSS Sun/Moon switching — zero SSR hydration mismatch, zero FOUC */
+.mp-ico-sun {
+  display: none;
+}
+
+.mp-ico-moon {
+  display: block;
+}
+
+/* Restyle VitePress search button into Daylight KuraKit glass control */
 .mp-search {
   padding-inline-start: 0 !important;
   flex: none;
 }
 
 .mp-search :deep(.VPNavBarSearchButton) {
-  height: 34px;
-  padding: 0 9px;
-  border-radius: var(--mp-r-pill);
-  background: var(--mp-sunken);
+  height: 38px;
+  padding: 0 9px 0 12px;
+  border-radius: 13px;
+  background: var(--mp-surface-translucent);
   color: var(--mp-ink-2);
-  border: 1px solid transparent;
-  box-shadow: inset 0 0 0 1px var(--mp-line-soft);
+  border: var(--mp-hairline) solid var(--mp-glass-border);
+  box-shadow:
+    inset 0 var(--mp-hairline) 0 var(--mp-glass-highlight),
+    0 2px 8px -2px var(--mp-glass-shadow);
   font-size: 13px;
   white-space: nowrap;
   flex: none;
   transition:
     background-color var(--mp-dur-1) var(--mp-ease),
-    box-shadow var(--mp-dur-1) var(--mp-ease),
+    border-color var(--mp-dur-1) var(--mp-ease),
     color var(--mp-dur-1) var(--mp-ease);
 }
 
@@ -379,72 +509,45 @@ const appearanceTitle = computed(() =>
 .mp-search :deep(.VPNavBarSearchButton:hover) {
   background: var(--mp-panel);
   color: var(--mp-ink);
-  box-shadow: inset 0 0 0 1px var(--mp-line);
+  border-color: var(--mp-line-soft);
 }
 
 .mp-search :deep(.VPNavBarSearchButton .keys) {
-  border-color: var(--mp-line-2);
+  border: 1px solid var(--mp-line-2);
   background: var(--mp-panel);
   color: var(--mp-ink-3);
-  border-radius: var(--mp-r-xs);
-  padding: 2px 5px;
-  font: 500 11px/1 var(--mp-f-mono);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font: 500 11px/1.2 var(--mp-f-mono);
 }
 
-@media (max-width: 83.99rem) {
-  .mp-proto {
-    display: none;
-  }
-}
-
-@media (min-width: 48rem) and (max-width: 67.99rem) {
+@media (max-width: 1540px) {
   .mp-top {
-    grid-template-columns: auto 1fr auto;
-    gap: 8px;
-    padding: 0 12px;
-  }
-
-  .mp-brand {
-    gap: 8px;
-  }
-
-  .mp-brand b {
-    font-size: 15.5px;
-  }
-
-  .mp-nav-link {
-    padding: 0 8px;
-    font-size: 12.5px;
-  }
-
-  .mp-top-r {
-    gap: 2px;
-  }
-
-  .mp-ibtn {
-    width: 32px;
-    height: 32px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
 }
 
-@media (max-width: 57.99rem) {
+@media (max-width: 1340px) {
   .mp-brand-sub {
     display: none;
   }
 }
 
-@media (max-width: 63.99rem) {
+@media (max-width: 1280px) {
   .mp-search :deep(.VPNavBarSearchButton) {
-    width: 32px;
-    height: 32px;
+    width: 38px;
+    height: 38px;
     padding: 0;
     justify-content: center;
-    background: none;
+    background: transparent;
+    border-color: transparent;
     box-shadow: none;
+    border-radius: 12px;
   }
 
   .mp-search :deep(.VPNavBarSearchButton:hover) {
-    background: var(--mp-sunken);
+    background: var(--mp-surface-translucent);
+    border-color: var(--mp-line-2);
     box-shadow: none;
   }
 
@@ -454,11 +557,39 @@ const appearanceTitle = computed(() =>
   }
 }
 
-@media (min-width: 64rem) {
-  .mp-search :deep(.VPNavBarSearchButton) {
-    width: auto;
+@media (max-width: 1080px) {
+  .mp-top {
+    grid-template-columns: auto 1fr auto;
+    gap: 10px;
+    padding: 0 16px;
+  }
+
+  .mp-app-cta {
+    display: none;
+  }
+
+  .mp-brand b {
+    font-size: 17px;
+  }
+
+  .mp-nav {
+    padding: 4px;
+    gap: 2px;
+  }
+
+  .mp-nav-link {
     height: 34px;
-    padding: 0 7px 0 12px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .mp-top-r {
+    gap: 2px;
+  }
+
+  .mp-ibtn {
+    width: 34px;
+    height: 34px;
   }
 }
 
@@ -473,7 +604,12 @@ const appearanceTitle = computed(() =>
     gap: 8px;
   }
 
+  .mp-brand b {
+    font-size: 18px;
+  }
+
   .mp-nav,
+  .mp-app-cta,
   .mp-ibtn.is-desk {
     display: none;
   }
@@ -482,16 +618,12 @@ const appearanceTitle = computed(() =>
     grid-column: 2;
     gap: 2px;
   }
-
-  .mp-brand-sub {
-    display: none;
-  }
 }
 
 @media (forced-colors: active) {
   .mp-nav,
   .mp-nav-link,
-  .mp-proto,
+  .mp-app-cta,
   .mp-search :deep(.VPNavBarSearchButton) {
     border-color: CanvasText;
   }
@@ -503,5 +635,15 @@ const appearanceTitle = computed(() =>
     color: HighlightText;
     border-color: Highlight;
   }
+}
+</style>
+
+<style>
+html.dark .mp-theme-btn .mp-ico-sun {
+  display: block;
+}
+
+html.dark .mp-theme-btn .mp-ico-moon {
+  display: none;
 }
 </style>

@@ -7,10 +7,11 @@ import {
 import type { Locale, PromptsBatteryData, ReferenceModel } from "../../../core/types.js";
 import type { WebStrings } from "../../i18n/webI18n.js";
 import type { LibraryModelSummary, PointCloudMap, ThemePreference } from "../../types.js";
-import { safeCssHex } from "../../utils/color.js";
 import { formatVariantTabLabel, hasMergedGptTiers } from "../../utils/libraryGroups.js";
 import { ColorDnaStrip } from "../ColorDnaStrip.js";
 import { RgbCubeCanvas } from "../RgbCubeCanvas.js";
+import { VendorIcon } from "../shared/BrandIcons.js";
+import { extractModelSpectrumHexes, SpectrumRibbon } from "../shared/SpectrumRibbon.js";
 import { NativeModal } from "./NativeModal.js";
 
 export interface LibraryInspectorDialogProps {
@@ -98,12 +99,31 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
     () => (model ? formatModelDisplayLabel(model.id, model.agentEnrollment) : ""),
     [model]
   );
+  const modalTitle = useMemo(() => {
+    if (!model) return strings.library.inspectorTitle;
+    if (model.displayNameZh) {
+      return locale === "zh-CN" ? model.displayNameZh : model.displayName;
+    }
+    return displayParts ? displayParts.baseModelId : strings.library.inspectorTitle;
+  }, [model, locale, displayParts, strings.library.inspectorTitle]);
+  const sourceBadge = model?.sourceLabel?.[locale] ?? model?.sourceLabel?.["en-US"] ?? null;
+  const descriptionText =
+    model?.description?.[locale]?.trim() ||
+    model?.description?.["zh-CN"]?.trim() ||
+    model?.description?.["en-US"]?.trim() ||
+    "";
+
+  const ribbonHexes = useMemo(() => {
+    if (!model) return [];
+    const extracted = extractModelSpectrumHexes(model.cells, model.implicitCells, model.cotCells, 2);
+    return extracted.length > 0 ? extracted : model.signatureSwatches;
+  }, [model]);
 
   return (
     <NativeModal
       open={Boolean(model) || loading}
       onClose={onClose}
-      title={displayParts ? displayParts.baseModelId : strings.library.inspectorTitle}
+      title={modalTitle}
       className="is-inspector"
       closeLabel={strings.common.close}
     >
@@ -146,29 +166,25 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
           )}
 
           <div className="insp-head">
-            <div className="insp-id">
-              <div className="insp-sw">
-                <span className="sig" aria-hidden="true">
-                  {model.signatureSwatches.map((hx, idx) => (
-                    <i
-                      key={`${hx}-${idx}`}
-                      style={{ backgroundColor: safeCssHex(hx) }}
-                      data-hex={hx}
-                      data-tip={displayLabel}
-                    />
-                  ))}
-                </span>
-                <span className="insp-cap">{strings.library.inspectorSwatches}</span>
-              </div>
-
-              <div className="insp-meta-stack">
-                <p className="insp-meta">
-                  {hasMergedGptTiers(model) && <span className="lm-tag">Base / Pro</span>}
-                  <span>{model.vendor}</span>
-                  <span>{model.family}</span>
-                  <span>
+            <div className="insp-specimen">
+              <div className="insp-specimen-head">
+                <div className="insp-meta">
+                  <span className="insp-vendor">
+                    <VendorIcon vendor={model.vendor || model.id} size={15} />
+                    <span>{model.vendor}</span>
+                  </span>
+                  {model.family && model.family !== model.vendor && (
+                    <span className="insp-sep" aria-hidden="true" />
+                  )}
+                  {model.family && model.family !== model.vendor && (
+                    <span className="insp-family">{model.family}</span>
+                  )}
+                  <span className="insp-sep" aria-hidden="true" />
+                  <span className="insp-count">
                     {Object.keys(displayCells).length} {strings.library.cellsUnit}
                   </span>
+                  {hasMergedGptTiers(model) && <span className="lm-tag">Base / Pro</span>}
+                  {sourceBadge && <span className="lm-tag">{sourceBadge}</span>}
                   {hasStealth && (
                     <span className="lm-tag">{strings.library.canaryBadge}</span>
                   )}
@@ -178,35 +194,54 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
                   {model.isCustom && (
                     <span className="lm-tag">{strings.library.customBadge}</span>
                   )}
-                </p>
-
-                {model.agentEnrollment && displayParts && (
-                  <p
-                    className="insp-agent"
-                    title={formatAgentEnrollmentBadge(model.agentEnrollment, locale)}
-                  >
-                    {displayParts.agentFull && (
-                      <span className="lm-tag is-agent">{displayParts.agentFull}</span>
-                    )}
-                    {displayParts.subscriptionFull && (
-                      <span className="lm-tag">{displayParts.subscriptionFull}</span>
-                    )}
-                    {displayParts.effortLabel && (
-                      <span className="lm-tag">
-                        {locale === "zh-CN"
-                          ? `思考 ${displayParts.effortLabel}`
-                          : `Effort ${displayParts.effortLabel}`}
-                      </span>
-                    )}
-                    {displayParts.enrolledDate && (
-                      <span className="insp-date">{displayParts.enrolledDate}</span>
-                    )}
-                  </p>
-                )}
+                </div>
+                <span className="insp-cap">{strings.library.inspectorSwatches}</span>
               </div>
+
+              <div className="insp-ribbon-frame">
+                <SpectrumRibbon
+                  hexes={ribbonHexes}
+                  size="md"
+                  tipPrefix={displayLabel}
+                />
+              </div>
+
+              {model.displayNameZh && (
+                <p className="insp-subid">
+                  <code>{model.id}</code>
+                </p>
+              )}
+
+              {descriptionText && (
+                <p className="insp-desc">{descriptionText}</p>
+              )}
+
+              {model.agentEnrollment && displayParts && (
+                <p
+                  className="insp-agent"
+                  title={formatAgentEnrollmentBadge(model.agentEnrollment, locale)}
+                >
+                  {displayParts.agentFull && (
+                    <span className="lm-tag is-agent">{displayParts.agentFull}</span>
+                  )}
+                  {displayParts.subscriptionFull && (
+                    <span className="lm-tag">{displayParts.subscriptionFull}</span>
+                  )}
+                  {displayParts.effortLabel && (
+                    <span className="lm-tag">
+                      {locale === "zh-CN"
+                        ? `思考 ${displayParts.effortLabel}`
+                        : `Effort ${displayParts.effortLabel}`}
+                    </span>
+                  )}
+                  {displayParts.enrolledDate && (
+                    <span className="insp-date">{displayParts.enrolledDate}</span>
+                  )}
+                </p>
+              )}
             </div>
 
-            <div className="insp-actions">
+            <div className="insp-toolbar">
               {hasStandard && hasStealth && (
                 <div className="seg" role="group" aria-label={strings.library.inspectorProbes}>
                   <button
@@ -232,50 +267,52 @@ export const LibraryInspectorDialog: React.FC<LibraryInspectorDialogProps> = ({
                 </div>
               )}
 
-              {onVerifyModel && (
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={() => {
-                    const targetId = model.id;
-                    onClose();
-                    onVerifyModel(targetId);
-                  }}
-                >
-                  {strings.library.inspectorVerifyBtn}
-                </button>
-              )}
+              <div className="insp-cta-group">
+                {model.isCustom &&
+                  (confirmDelete ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn sm danger"
+                        onClick={() => {
+                          setConfirmDelete(false);
+                          onDeleteCustom(model.id);
+                        }}
+                      >
+                        {strings.library.inspectorDeleteConfirm}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => setConfirmDelete(false)}
+                      >
+                        {strings.library.inspectorDeleteCancel}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn sm danger"
+                      onClick={() => setConfirmDelete(true)}
+                    >
+                      {strings.library.inspectorDelete}
+                    </button>
+                  ))}
 
-              {model.isCustom &&
-                (confirmDelete ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn danger"
-                      onClick={() => {
-                        setConfirmDelete(false);
-                        onDeleteCustom(model.id);
-                      }}
-                    >
-                      {strings.library.inspectorDeleteConfirm}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => setConfirmDelete(false)}
-                    >
-                      {strings.library.inspectorDeleteCancel}
-                    </button>
-                  </>
-                ) : (
+                {onVerifyModel && (
                   <button
                     type="button"
-                    className="btn danger"
-                    onClick={() => setConfirmDelete(true)}
+                    className="btn primary insp-verify-btn"
+                    onClick={() => {
+                      const targetId = model.id;
+                      onClose();
+                      onVerifyModel(targetId);
+                    }}
                   >
-                    {strings.library.inspectorDelete}
+                    {strings.library.inspectorVerifyBtn}
                   </button>
-                ))}
+                )}
+              </div>
             </div>
           </div>
 
