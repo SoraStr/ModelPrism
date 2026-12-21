@@ -869,6 +869,7 @@ export const EasyWizardView: React.FC<EasyWizardViewProps> = ({
         </div>
 
         <EasyReportView
+          hideHeader
           scenario={scenario}
           isDemoReplay={false}
           locale={locale}

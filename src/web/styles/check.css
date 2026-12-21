@@ -1432,13 +1432,13 @@
 
 .dna-row {
   appearance: none; display: grid;
-  grid-template-columns: 124px minmax(0, 1fr) 128px minmax(0, 1fr) 144px;
+  grid-template-columns: 184px minmax(0, 1fr) 128px minmax(0, 1fr) 144px;
   column-gap: 14px; align-items: center; position: relative;
   width: calc(100% + 16px); margin: 0 -8px; padding: var(--rowpad) 8px;
   border: 1px solid transparent; border-radius: 10px; background: none; text-align: left;
 }
-.dna-row.is-compare { grid-template-columns: 124px minmax(0, 1fr) minmax(0, 1fr) 144px; }
-.dna-row.is-single { grid-template-columns: 148px minmax(0, 1fr) 82px; }
+.dna-row.is-compare { grid-template-columns: 184px minmax(0, 1fr) minmax(0, 1fr) 144px; }
+.dna-row.is-single { grid-template-columns: 196px minmax(0, 1fr) 82px; }
 .dna-row.body + .dna-row.body::before {
   content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 1px;
   background: var(--line-2);
@@ -1460,12 +1460,20 @@
 }
 .dna-n { text-align: right; font: 500 12px/1 var(--f-mono); color: var(--ink-2); }
 
+.probe { min-width: 0; }
 .probe .n {
-  font-size: 13px; font-weight: 500; color: var(--ink);
-  display: flex; gap: 6px; align-items: baseline;
+  font-size: 13px; font-weight: 500; line-height: 1.35; color: var(--ink);
+  display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline;
 }
-.probe .n code { font-size: 10px; font-weight: 400; color: var(--ink-3); }
-.probe .k { margin-top: 2px; font: 400 10.5px/1.3 var(--f-mono); color: var(--ink-3); }
+.probe .n span { min-width: 0; }
+.probe .n code {
+  flex: none; white-space: nowrap;
+  font-size: 10px; font-weight: 400; color: var(--ink-3);
+}
+.probe .k {
+  margin-top: 2px; font: 400 10.5px/1.3 var(--f-mono); color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
 
 .band {
   position: relative; display: flex; gap: var(--swatch-gap); height: var(--band);
@@ -1517,11 +1525,28 @@
 .dist.dim .bar i { opacity: 0.55; }
 .dist.wait b { color: var(--ink-3); }
 
+.dna.is-compact { --band: 24px; --rowpad: 8px; }
+.dna.is-compact .dna-row { grid-template-columns: 180px minmax(0, 1fr) 150px minmax(0, 1fr) 136px; }
+.dna.is-compact .dna-row.is-compare { grid-template-columns: 180px minmax(0, 1fr) minmax(0, 1fr) 136px; }
+.dna.is-compact .dna-row.is-single { grid-template-columns: 196px minmax(0, 1fr) 82px; }
+
 @supports (container-type: inline-size) {
-  @container (max-width: 720px) {
-    .dna-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); row-gap: 8px; }
-    .dna-row.is-compare { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 8px; }
-    .dna-row.is-single { grid-template-columns: minmax(0, 1fr) 84px; row-gap: 8px; }
+  @container (max-width: 760px) {
+    .dna-row,
+    .dna.is-compact .dna-row {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+      row-gap: 8px;
+    }
+    .dna-row.is-compare,
+    .dna.is-compact .dna-row.is-compare {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      row-gap: 8px;
+    }
+    .dna-row.is-single,
+    .dna.is-compact .dna-row.is-single {
+      grid-template-columns: minmax(0, 1fr) 84px;
+      row-gap: 8px;
+    }
     .dna-row .probe { grid-column: 1 / -1; }
     .dna-row .dcol { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .dna-row.is-compare .dcol { grid-template-columns: 1fr; }
@@ -1530,11 +1555,6 @@
     .dna-row.head code { white-space: normal; overflow-wrap: anywhere; }
   }
 }
-
-.dna.is-compact { --band: 24px; --rowpad: 8px; }
-.dna.is-compact .dna-row { grid-template-columns: 118px minmax(0, 1fr) 150px minmax(0, 1fr) 136px; }
-.dna.is-compact .dna-row.is-compare { grid-template-columns: 118px minmax(0, 1fr) minmax(0, 1fr) 136px; }
-.dna.is-compact .dna-row.is-single { grid-template-columns: 118px minmax(0, 1fr) 82px; }
 
 /* ==========================================================================
    7. Upgraded Top-5 MatchRanking (A3: Zero /100, Cutoff Line & Relative Gap)
@@ -1898,7 +1918,7 @@
 .probe-table td.is-dim { color: var(--ink-3); }
 .probe-table td.is-mid { color: var(--ink-2); }
 .probe-table td.is-bad { color: var(--bad-text); }
-.probe-table .lang-tag { color: var(--ink-3); font-size: 11px; margin-left: 6px; }
+.probe-table .lang-tag { color: var(--ink-3); font-size: 11px; margin-left: 6px; white-space: nowrap; }
 .swatch-inline { display: inline-flex; align-items: center; gap: 8px; font: 400 12px var(--f-mono); }
 
 /* Acquisition legend + mini strips */

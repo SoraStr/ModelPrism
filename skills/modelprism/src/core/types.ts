@@ -545,43 +545,6 @@ export interface CompositeScoreAdjustment {
   label: string;
 }
 
-type PermutationSupport = { withinZ: number; crossZ: number; normZ: number };
-type SpreadSupport = PermutationSupport & { spread: number; repeat: number; target: number };
-type RandomSupport = SpreadSupport & { gap: number; contrast: number };
-type RecurrenceSupport = RandomSupport & {
-  /** Geometric mean of within-group recurrence, excluding self-pairs. */
-  recurrence: number;
-  /** Average half squared distance between empirical color frequencies. */
-  difference: number;
-};
-type PairedSupport = RecurrenceSupport & {
-  languageGap: number;
-  formatGap: number;
-  formatSpread: number;
-};
-type StructuredSupport = PermutationSupport & {
-  langDotZ: number;
-  fmtConsistZ: number;
-  langConsistZ: number;
-  dispZ: number;
-  structNormZ: number;
-};
-type OmnibusSupport = {
-  omnibusP: number;
-  truncScore: number;
-  minComponentP: number;
-  permutations: number;
-};
-type GroupedOmnibusSupport = {
-  method: "exact-histogram" | "mc-stratified";
-  seed: number | null;
-  permutations: number;
-  pNumerator: string;
-  pDenominator: string;
-  omnibusP: number;
-  truncScore: number;
-  groupP: [number, number, number];
-};
 type SparseHingeSupport = {
   method: "exact-histogram" | "mc-stratified";
   seed: number | null;
@@ -604,22 +567,8 @@ export type StandardScoreEvidence = {
   /** Limit on color and confidence combined, before channel deductions. */
   ceiling: number;
   reason: "coverage" | "color" | "exact";
-} & (
-  | { version: "standard60-v1" }
-  | { version: "standard60-v3" | "standard60-v4"; target: number }
-  | ({ version: "standard60-v5" } & PermutationSupport)
-  | ({ version: "standard60-v6" } & SpreadSupport)
-  | ({ version: "standard60-v7" } & RandomSupport)
-  | ({ version: "standard60-v8" } & RecurrenceSupport)
-  | ({ version: "standard60-v9" } & PairedSupport)
-  | ({ version: "standard60-v10"; hexMismatch: number } & PairedSupport)
-  | ({ version: "standard60-v11" } & StructuredSupport)
-  | ({ version: "standard60-v12" } & OmnibusSupport)
-  | ({ version: "standard60-v13" } & GroupedOmnibusSupport)
-  | ({ version: "standard60-v14" } & SparseHingeSupport)
-  | ({ version: "standard60-v15" } & SparseHingeSupport)
-  | ({ version: "standard60-v16" } & SparseHingeSupport)
-);
+  version: "standard60-v16";
+} & SparseHingeSupport;
 
 export interface CompositeScoreBreakdown {
   /** Absent in legacy reports, non-standard schedules and non-match verdicts. */

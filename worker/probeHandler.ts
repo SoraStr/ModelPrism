@@ -1,7 +1,9 @@
 import {
+  isReasoningEnabledMode,
   redactSecrets,
   redactUrlCredentials,
   sanitizeRemoteText,
+  supportsAnthropicAdaptiveThinking,
 } from "../src/core/collector.js";
 import {
   PUBLIC_FALLBACK_CONFIRMATION_PACK,
@@ -973,18 +975,19 @@ function buildBlindConfirmationLlmBody(params: {
     };
     if (!foldSystem && cleanSys) body.system = cleanSys;
     if (!params.omitTemperature) body.temperature = params.temperature;
-    if (
-      params.protocol === "anthropic-messages" &&
-      (params.reasoningMode === "low" ||
-        params.reasoningMode === "medium" ||
-        params.reasoningMode === "high")
-    ) {
+    if (params.protocol === "anthropic-messages" && isReasoningEnabledMode(params.reasoningMode)) {
       if (params.useAdaptiveThinking) {
         body.thinking = { type: "adaptive" };
         body.output_config = { effort: params.reasoningMode };
         body.temperature = 1.0;
       } else {
-        const budgetMap = { low: 1024, medium: 2048, high: 4096 };
+        const budgetMap: Record<"low" | "medium" | "high" | "xhigh" | "max", number> = {
+          low: 1024,
+          medium: 2048,
+          high: 4096,
+          xhigh: 4096,
+          max: 4096,
+        };
         const budget = budgetMap[params.reasoningMode];
         body.thinking = { type: "enabled", budget_tokens: budget };
         body.temperature = 1.0;
@@ -1002,9 +1005,13 @@ function buildBlindConfirmationLlmBody(params: {
     if (
       params.reasoningMode === "low" ||
       params.reasoningMode === "medium" ||
-      params.reasoningMode === "high"
+      params.reasoningMode === "high" ||
+      params.reasoningMode === "xhigh" ||
+      params.reasoningMode === "max"
     ) {
-      body.reasoning = { effort: params.reasoningMode };
+      body.reasoning = {
+        effort: params.reasoningMode === "max" ? "xhigh" : params.reasoningMode,
+      };
     }
   } else {
     body = {
@@ -1021,9 +1028,15 @@ function buildBlindConfirmationLlmBody(params: {
     if (
       params.reasoningMode === "low" ||
       params.reasoningMode === "medium" ||
-      params.reasoningMode === "high"
+      params.reasoningMode === "high" ||
+      params.reasoningMode === "xhigh" ||
+      params.reasoningMode === "max"
     ) {
-      body.reasoning_effort = params.reasoningMode;
+      if (params.url.toLowerCase().includes("openrouter.ai")) {
+        body.reasoning = { effort: params.reasoningMode };
+      } else {
+        body.reasoning_effort = params.reasoningMode === "max" ? "xhigh" : params.reasoningMode;
+      }
     } else if (!params.omitReasoning && params.reasoningMode === "disabled") {
       if (params.url.toLowerCase().includes("openrouter.ai")) {
         body.reasoning = { enabled: false };
@@ -1369,7 +1382,7 @@ export async function handleWorkerApiRequest(
       historyMessages: rendered.historyMessages,
       maxTokens:
         typeof payload.maxTokens === "number" && Number.isFinite(payload.maxTokens)
-          ? Math.max(32, Math.min(4096, Math.floor(payload.maxTokens)))
+          ? Math.max(32, Math.min(8192, Math.floor(payload.maxTokens)))
           : 1024,
       temperature:
         typeof payload.temperature === "number" && Number.isFinite(payload.temperature)
@@ -1379,7 +1392,8 @@ export async function handleWorkerApiRequest(
       omitTemperature: Boolean(payload.omitTemperature),
       omitReasoning: Boolean(payload.omitReasoning),
       useMaxCompletionTokens: Boolean(payload.useMaxCompletionTokens),
-      useAdaptiveThinking: Boolean(payload.useAdaptiveThinking),
+      useAdaptiveThinking:
+        Boolean(payload.useAdaptiveThinking) || supportsAnthropicAdaptiveThinking(model),
       foldSystemIntoUser: Boolean(payload.foldSystemIntoUser),
       extraBody: payload.extraBody,
     });

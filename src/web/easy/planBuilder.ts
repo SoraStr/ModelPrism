@@ -1,8 +1,14 @@
 import { computeDualTrackCompositeScore } from "../../core/verdict.js";
+import {
+  formatSignatureFValueSummary,
+  isClaudeModelHint,
+  summarizeSamplesSignatureFValues,
+} from "../../core/signatureProto.js";
 import type {
   AnomalyItem,
   Locale,
   ProbePreset,
+  ProbeSample,
   VerificationReport,
 } from "../../core/types.js";
 import type { AuditResultPayload, LibraryModelSummary } from "../types.js";
@@ -79,12 +85,6 @@ export function buildEasyAuditPlan(params: {
   const byId = new Map(classified.map((c) => [c.id, c]));
 
   const hasPrompt = params.suspicions.includes("prompt_injection");
-  const hasMixed = params.suspicions.includes("mixed_routing");
-  const hasUnsure = params.suspicions.includes("unsure");
-  const regularCount = params.suspicions.filter(
-    (s) => s !== "prompt_injection" && s !== "unsure"
-  ).length;
-  const needsStandard = hasMixed || hasUnsure || regularCount >= 2;
   const allowDeepUpgrade = Boolean(params.upgradeToDeep) && uniqueModels.length === 1;
 
   const models: EasyModelPlan[] = uniqueModels.map((modelId) => {
@@ -93,19 +93,18 @@ export function buildEasyAuditPlan(params: {
     const blindOnly = claimedModelId === null;
     const hasImplicitCanary = Boolean(meta?.hasImplicitCanary);
 
-    let primaryPreset: ProbePreset = needsStandard ? "standard" : "quick";
+    let primaryPreset: ProbePreset = "standard";
     let includeStealth = false;
     let autoStage2 = true;
     let stealthSkippedReason: "missing_baseline" | "unlisted_model" | undefined;
 
     if (blindOnly) {
-      // S6a leave-one-identity-out replay (142 unseen windows): Standard (20x3) cuts
-      // false attributions passing ABG-Core from 11/142 (Quick) down to 2/142.
+      // Unlisted blind-test models use Standard (60 calls) and skip Stage-2.
       primaryPreset = "standard";
       autoStage2 = false;
       if (hasPrompt) stealthSkippedReason = "unlisted_model";
     } else if (hasPrompt && hasImplicitCanary) {
-      primaryPreset = needsStandard ? "standard" : "quick";
+      primaryPreset = "standard";
       includeStealth = true;
       autoStage2 = true;
     } else if (hasPrompt && !hasImplicitCanary) {
@@ -147,19 +146,15 @@ export function buildEasyComparePlan(params: {
   const hasStealth = params.suspicions.includes("stealth_evasion");
   const hasDrift = params.suspicions.includes("silent_drift");
   const hasWeights = params.suspicions.includes("different_weights");
-  const isCrossProvider = params.compareMode === "cross_provider";
 
   let rounds: ProbePreset[];
   if (hasStealth && (hasDrift || hasWeights)) {
-    rounds = isCrossProvider ? ["standard", "stealth"] : ["quick", "stealth"];
+    rounds = ["standard", "stealth"];
   } else if (hasStealth) {
     rounds = ["stealth"];
-  } else if (hasDrift || isCrossProvider) {
-    // Cross-provider comparisons need >=20 prompts (Standard 60/side) to avoid the high
-    // error rates seen on 30-call single-language quick screening.
-    rounds = ["standard"];
   } else {
-    rounds = ["quick"];
+    // Always default to Standard (60/side, 20 bilingual prompts) rather than 30-call English-only quick.
+    rounds = ["standard"];
   }
 
   const callsPerSide = rounds.reduce((acc, r) => acc + estimatePresetCalls(r), 0);
@@ -599,6 +594,8 @@ export function evaluateSuspicionChecklist(params: {
       allCmpAnom.map((a) => ({ modelId: "A / B", anomaly: a })),
       locale
     );
+    const cmpSigNote = buildCompareSignatureFValueAccessNote(compareOutcome, locale);
+    if (cmpSigNote) accessNotes.push(cmpSigNote);
     return {
       checklist: applyRunningClearSummaries({
         checklist: gatedChecklist,
@@ -1013,6 +1010,8 @@ export function evaluateSuspicionChecklist(params: {
       });
 
   const accessNotes = buildNeutralAccessNotes(allModelAnomalies, locale);
+  const sigFNote = buildModelsSignatureFValueAccessNote(modelOutcomes, locale);
+  if (sigFNote) accessNotes.push(sigFNote);
   return {
     checklist: applyRunningClearSummaries({
       checklist: gatedChecklist,
@@ -1142,6 +1141,172 @@ function buildNeutralAccessNotes(
   }
 
   return notes;
+}
+
+function dedupeOutcomeSamples(outcome: EasyModelOutcome): ProbeSample[] {
+  const raw: ProbeSample[] = [];
+  if (outcome.jointResult?.samples.length) {
+    raw.push(...outcome.jointResult.samples);
+  } else {
+    if (outcome.standardResult?.samples.length) raw.push(...outcome.standardResult.samples);
+    if (outcome.stealthResult?.samples.length) raw.push(...outcome.stealthResult.samples);
+  }
+  if (raw.length <= 1) return raw;
+  const seen = new Set<string>();
+  const out: ProbeSample[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const s = raw[i];
+    const key = s.trial_key
+      ? `${s.trial_key}|${s.response_id ?? ""}|${s.rep}`
+      : `idx:${i}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(s);
+  }
+  return out;
+}
+
+function isOutcomeClaudeContext(outcome: EasyModelOutcome, samples: readonly ProbeSample[]): boolean {
+  const protocols = [
+    outcome.standardResult?.protocolUsed,
+    outcome.stealthResult?.protocolUsed,
+    outcome.jointResult?.protocolUsed,
+  ];
+  if (protocols.some((p) => p === "anthropic-messages")) return true;
+  if (samples.some((s) => Boolean(s.anthropic_telemetry))) return true;
+  return isClaudeModelHint(
+    outcome.requestModelId,
+    outcome.plan.claimedModelId,
+    outcome.standardResult?.report.claimedModelResolved?.modelId
+  );
+}
+
+function buildModelsSignatureFValueAccessNote(
+  modelOutcomes: readonly EasyModelOutcome[],
+  locale: Locale
+): NeutralAccessNote | null {
+  const zh = locale === "zh-CN";
+  const signedModels: Array<{
+    modelId: string;
+    summary: ReturnType<typeof summarizeSamplesSignatureFValues>;
+  }> = [];
+  const strippedModels: string[] = [];
+
+  for (const outcome of modelOutcomes) {
+    const samples = dedupeOutcomeSamples(outcome);
+    if (samples.length === 0) continue;
+    const summary = summarizeSamplesSignatureFValues(samples);
+    if (summary.hasAnySignature) {
+      signedModels.push({ modelId: outcome.requestModelId, summary });
+    } else if (isOutcomeClaudeContext(outcome, samples)) {
+      strippedModels.push(outcome.requestModelId);
+    }
+  }
+
+  if (signedModels.length === 0 && strippedModels.length === 0) return null;
+
+  const title = zh ? "Claude 思考签名 f 值" : "Claude Thinking Signature f-Value";
+
+  if (signedModels.length === 1 && strippedModels.length === 0) {
+    const single = signedModels[0];
+    const formatted = formatSignatureFValueSummary(single.summary, locale);
+    return {
+      code: "anthropic_signature_f_values",
+      title,
+      detail: formatted.detail,
+      affectedModels: [single.modelId],
+    };
+  }
+
+  if (signedModels.length === 0) {
+    return {
+      code: "anthropic_signature_f_values",
+      title,
+      detail: zh
+        ? "该接口未返回思考签名（签名可能已被剥离或未启用思考），无法解析 f 值。"
+        : "No thinking signatures were returned by this endpoint (signatures may be stripped or thinking disabled); f-values cannot be decoded.",
+      affectedModels: strippedModels,
+    };
+  }
+
+  const perModelParts = signedModels.map(({ modelId, summary }) => {
+    const formatted = formatSignatureFValueSummary(summary, locale);
+    return zh ? `${modelId}：${formatted.compactText}` : `${modelId}: ${formatted.compactText}`;
+  });
+  if (strippedModels.length > 0) {
+    perModelParts.push(
+      zh
+        ? `${strippedModels.join("、")} 未返回思考签名`
+        : `${strippedModels.join(", ")} returned no thinking signatures`
+    );
+  }
+  const anyNonOfficial = signedModels.some(
+    (m) => m.summary.hasNonOfficialF1 || m.summary.forgedUuidSamples > 0
+  );
+  const tail = anyNonOfficial
+    ? zh
+      ? "Anthropic 官方 API 直连与 Vertex 实测恒为 f1=36，其余 f1 值或伪造 UUID 提示异构签发环或通道异常。"
+      : "Official Anthropic API and Vertex consistently emit f1=36; other f1 values or forged UUIDs indicate a heterogeneous signing ring or channel anomaly."
+    : zh
+      ? "已解析模型均符合 f1=36 标准签发环特征。"
+      : "All decoded models match the standard f1=36 signing ring.";
+
+  return {
+    code: "anthropic_signature_f_values",
+    title,
+    detail: `${perModelParts.join(zh ? "；" : "; ")}${zh ? "。" : ". "}${tail}`,
+    affectedModels: [...signedModels.map((m) => m.modelId), ...strippedModels],
+  };
+}
+
+function buildCompareSignatureFValueAccessNote(
+  compareOutcome: EasyCompareOutcome | null | undefined,
+  locale: Locale
+): NeutralAccessNote | null {
+  if (!compareOutcome) return null;
+  const zh = locale === "zh-CN";
+  const samplesA = [
+    ...(compareOutcome.standardResult?.samplesA ?? []),
+    ...(compareOutcome.stealthResult?.samplesA ?? []),
+  ];
+  const samplesB = [
+    ...(compareOutcome.standardResult?.samplesB ?? []),
+    ...(compareOutcome.stealthResult?.samplesB ?? []),
+  ];
+  if (samplesA.length === 0 && samplesB.length === 0) return null;
+
+  const sumA = summarizeSamplesSignatureFValues(samplesA);
+  const sumB = summarizeSamplesSignatureFValues(samplesB);
+  const isClaudeA =
+    samplesA.some((s) => Boolean(s.anthropic_telemetry)) ||
+    isClaudeModelHint(samplesA[0]?.claimed_model, samplesA[0]?.reported_model);
+  const isClaudeB =
+    samplesB.some((s) => Boolean(s.anthropic_telemetry)) ||
+    isClaudeModelHint(samplesB[0]?.claimed_model, samplesB[0]?.reported_model);
+
+  if (!sumA.hasAnySignature && !sumB.hasAnySignature && !isClaudeA && !isClaudeB) {
+    return null;
+  }
+
+  const labelA = zh ? "端点 A" : "Endpoint A";
+  const labelB = zh ? "端点 B" : "Endpoint B";
+  const parts: string[] = [];
+  if (sumA.hasAnySignature || (isClaudeA && samplesA.length > 0)) {
+    const fmtA = formatSignatureFValueSummary(sumA, locale);
+    parts.push(zh ? `${labelA}：${fmtA.compactText}` : `${labelA}: ${fmtA.compactText}`);
+  }
+  if (sumB.hasAnySignature || (isClaudeB && samplesB.length > 0)) {
+    const fmtB = formatSignatureFValueSummary(sumB, locale);
+    parts.push(zh ? `${labelB}：${fmtB.compactText}` : `${labelB}: ${fmtB.compactText}`);
+  }
+  if (parts.length === 0) return null;
+
+  return {
+    code: "anthropic_signature_f_values",
+    title: zh ? "Claude 思考签名 f 值" : "Claude Thinking Signature f-Value",
+    detail: `${parts.join(zh ? "；" : "; ")}${zh ? "。" : "."}`,
+    affectedModels: ["A / B"],
+  };
 }
 
 export interface EasyExportOutcomeItem {

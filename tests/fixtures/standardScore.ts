@@ -35,6 +35,6 @@ export function standardFixture(colors = [0, 0, 255]) {
     claimedModel: model.id,
     stage: "stage1" as const,
     plannedCalls: 60,
-    standardScorePolicy: "standard60-v1" as const,
+    standardScorePolicy: "standard60-v16" as const,
   };
 }

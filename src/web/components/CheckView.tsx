@@ -6,6 +6,10 @@ import {
 } from "../../core/customHeaders.js";
 import { supportsAnthropicThinkingSignature } from "../../core/collector.js";
 import {
+  isClaudeModelHint,
+  summarizeSamplesSignatureFValues,
+} from "../../core/signatureProto.js";
+import {
   SELECTABLE_PROTOCOLS,
   formatModelDisplayLabel,
   formatProtocolLabel,
@@ -21,15 +25,14 @@ import type { ConfirmationReport } from "../../core/confirmation.js";
 import { hasMergedGptTiers } from "../utils/libraryGroups.js";
 import { finishAudit } from "../auditFlow.js";
 import { getPresetScheduleSpec } from "../../core/prompts.js";
-import { applySignatureCheckToReport } from "../../core/verdict.js";
 import type {
   ApiProtocol,
   Locale,
   ProbePreset,
   ProbeSample,
   PromptsBatteryData,
+  ReasoningMode,
   ReferenceModel,
-  ThinkingSignatureCheckResult,
   TransportMode,
 } from "../../core/types.js";
 import {
@@ -38,12 +41,15 @@ import {
   runAuditStream,
   runBlindConfirmationAudit,
   runDemoStream,
-  runThinkingSignatureCheck,
   saveBaseline,
   summarizeAuditRounds,
 } from "../api.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 import { Select } from "./Select.js";
+import {
+  SignatureFValueButton,
+  SignatureFValueNotice,
+} from "./shared/SignatureFValueControls.js";
 import type {
   DiscoveredModelEntry,
   EasyInjectedAudit,
@@ -264,8 +270,9 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [previewRefModel, setPreviewRefModel] = useState<ReferenceModel | null>(null);
   const [aborted, setAborted] = useState(false);
   const [foldSystemIntoUser, setFoldSystemIntoUser] = useState(false);
-  const [sigCheckRunning, setSigCheckRunning] = useState(false);
-  const [sigCheckResult, setSigCheckResult] = useState<ThinkingSignatureCheckResult | null>(null);
+  const [enableThinking, setEnableThinking] = useState(false);
+  const [sigInspectOpen, setSigInspectOpen] = useState(false);
+  const effectiveReasoningMode: ReasoningMode | undefined = enableThinking ? "max" : undefined;
   const [confirmRunning, setConfirmRunning] = useState(false);
   const [confirmProgress, setConfirmProgress] = useState<{ done: number; total: number } | null>(null);
   const [confirmResult, setConfirmResult] = useState<ConfirmationReport | null>(null);
@@ -288,13 +295,12 @@ export const CheckView: React.FC<CheckViewProps> = ({
   const [batchPlannedCalls, setBatchPlannedCalls] = useState<Record<string, number>>({});
   const [showBatchReport, setShowBatchReport] = useState(false);
   const [fromBatchDrilldown, setFromBatchDrilldown] = useState(false);
+  const [scrollTopToken, setScrollTopToken] = useState(0);
 
   const abortRef = useRef<AbortController | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
   const discoverAbortRef = useRef<AbortController | null>(null);
   const batchRunSeqRef = useRef(0);
-  const sigCheckAbortRef = useRef<AbortController | null>(null);
-  const sigCheckSeqRef = useRef(0);
   const confirmAbortRef = useRef<AbortController | null>(null);
   const confirmSeqRef = useRef(0);
   const runSeqRef = useRef(0);
@@ -312,7 +318,6 @@ export const CheckView: React.FC<CheckViewProps> = ({
       abortRef.current?.abort();
       batchAbortRef.current?.abort();
       discoverAbortRef.current?.abort();
-      sigCheckAbortRef.current?.abort();
       confirmAbortRef.current?.abort();
     };
   }, []);
@@ -338,18 +343,24 @@ export const CheckView: React.FC<CheckViewProps> = ({
   }, [running, confirmRunning, batchRunning]);
 
   useEffect(() => {
+    if (scrollTopToken === 0) return;
+    const raf = requestAnimationFrame(() => {
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, left: 0, behavior: reduced ? "auto" : "smooth" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [scrollTopToken]);
+
+  useEffect(() => {
     if (!injectedAudit || lastInjectedTokenRef.current === injectedAudit.token) return;
     lastInjectedTokenRef.current = injectedAudit.token;
     runSeqRef.current += 1;
-    sigCheckSeqRef.current += 1;
     confirmSeqRef.current += 1;
     abortRef.current?.abort();
-    sigCheckAbortRef.current?.abort();
     confirmAbortRef.current?.abort();
     const ctx = injectedAudit.endpointContext;
     setRunning(false);
-    setSigCheckRunning(false);
-    setSigCheckResult(null);
+    setSigInspectOpen(false);
     setConfirmRunning(false);
     setConfirmProgress(null);
     setConfirmResult(null);
@@ -374,6 +385,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setAborted(false);
     setErrorMsg(null);
     setSelectedCell(null);
+    setSigInspectOpen(false);
     setBaselineSaved(false);
     setSamples(injectedAudit.payload.samples);
     setTotalCalls(injectedAudit.payload.samples.length);
@@ -381,6 +393,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setShowSetup(false);
     setElapsedMs(0);
     setEstTokens(0);
+    setScrollTopToken((t) => t + 1);
   }, [injectedAudit, onTransportChange]);
 
   useEffect(() => {
@@ -554,10 +567,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
   };
 
   const resetRunState = (nextTotal: number) => {
-    sigCheckSeqRef.current += 1;
-    sigCheckAbortRef.current?.abort();
-    setSigCheckRunning(false);
-    setSigCheckResult(null);
+    setSigInspectOpen(false);
     confirmSeqRef.current += 1;
     confirmAbortRef.current?.abort();
     setConfirmRunning(false);
@@ -571,6 +581,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setResult(null);
     setErrorMsg(null);
     setSelectedCell(null);
+    setSigInspectOpen(false);
     setBaselineSaved(false);
     onActiveSwatchesChange?.([]);
   };
@@ -607,10 +618,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     if (stage === 1) {
       resetRunState(scenarioId === "drift" ? 60 : 30);
     } else {
-      sigCheckSeqRef.current += 1;
-      sigCheckAbortRef.current?.abort();
-      setSigCheckRunning(false);
-      setSigCheckResult(null);
+      setSigInspectOpen(false);
       setTotalCalls((prev) => prev + (scenarioId === "drift" ? 60 : 30));
       setErrorMsg(null);
     }
@@ -725,6 +733,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
         previousFailedCalls: prevStats.failedCalls,
         transport,
         foldSystemIntoUser,
+        reasoningMode: effectiveReasoningMode,
         extraHeaders: rowsToExtraHeaders(customHeaders),
       },
       {
@@ -941,6 +950,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           protocol,
           accountId: accountId.trim() || undefined,
           foldSystemIntoUser,
+          reasoningMode: effectiveReasoningMode,
           extraHeaders: rowsToExtraHeaders(customHeaders),
           transport,
           concurrency,
@@ -1004,6 +1014,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
         protocol,
         accountId: accountId.trim() || undefined,
         foldSystemIntoUser,
+        reasoningMode: effectiveReasoningMode,
         extraHeaders: rowsToExtraHeaders(customHeaders),
         transport,
         concurrency,
@@ -1066,12 +1077,14 @@ export const CheckView: React.FC<CheckViewProps> = ({
     setTotalCalls(payload.samples.length);
     setResult(payload);
     setSelectedCell(null);
+    setSigInspectOpen(false);
     setBaselineSaved(false);
     setErrorMsg(null);
     setAborted(false);
     setFromBatchDrilldown(true);
     setShowBatchReport(false);
     setShowSetup(false);
+    setScrollTopToken((t) => t + 1);
   };
 
   const handleAuditSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -1134,6 +1147,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           concurrency,
           transport,
           foldSystemIntoUser,
+          reasoningMode: effectiveReasoningMode,
           extraHeaders: rowsToExtraHeaders(customHeaders),
         },
         {
@@ -1210,10 +1224,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     }
     if (!result) return;
     abortRef.current?.abort();
-    sigCheckSeqRef.current += 1;
-    sigCheckAbortRef.current?.abort();
-    setSigCheckRunning(false);
-    setSigCheckResult(null);
+    setSigInspectOpen(false);
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++runSeqRef.current;
@@ -1645,6 +1656,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
           accountId: accountId.trim() || undefined,
           extraHeaders: rowsToExtraHeaders(customHeaders),
           foldSystemIntoUser,
+          reasoningMode: effectiveReasoningMode,
           reasoningProfileUsed: targetPayload.report.reasoningProfileUsed,
           mainSamples: targetPayload.samples,
           concurrency: Math.min(3, concurrency),
@@ -1678,54 +1690,25 @@ export const CheckView: React.FC<CheckViewProps> = ({
     }
   };
 
-  const canRunSigCheck = Boolean(
+  const sigFSummary = useMemo(
+    () => (result ? summarizeSamplesSignatureFValues(result.samples) : null),
+    [result]
+  );
+
+  const showSigCheckBtn = Boolean(
     result &&
       !running &&
-      !activeDemoId &&
-      baseUrl.trim() !== "" &&
-      supportsAnthropicThinkingSignature(protocol, baseUrl, model) &&
-      (!result.protocolUsed || result.protocolUsed === "anthropic-messages")
+      (supportsAnthropicThinkingSignature(result.protocolUsed ?? protocol, baseUrl, model) ||
+        isClaudeModelHint(
+          model,
+          result.report.claimedModelInput,
+          result.report.claimedModelResolved?.modelId
+        ) ||
+        result.samples.some((s) => Boolean(s.anthropic_telemetry)))
   );
+  const hasThinkingSignatures = Boolean(sigFSummary?.hasAnySignature);
 
-  const handleRunSigCheck = async () => {
-    sigCheckAbortRef.current?.abort();
-    const controller = new AbortController();
-    sigCheckAbortRef.current = controller;
-    const sigSeq = ++sigCheckSeqRef.current;
-    const activeRunSeq = runSeqRef.current;
-    setSigCheckRunning(true);
-    setErrorMsg(null);
-    try {
-      const r = await runThinkingSignatureCheck(
-        {
-          baseUrl: baseUrl.trim(),
-          apiKey: apiKey.trim() || undefined,
-          model: model.trim(),
-          protocol: result?.protocolUsed ?? protocol,
-          accountId: accountId.trim() || undefined,
-          extraHeaders: rowsToExtraHeaders(customHeaders),
-          transport,
-        },
-        controller.signal
-      );
-      if (sigCheckSeqRef.current !== sigSeq || runSeqRef.current !== activeRunSeq) return;
-      setSigCheckResult(r);
-    } catch (err) {
-      if (sigCheckSeqRef.current !== sigSeq || runSeqRef.current !== activeRunSeq) return;
-      if ((err as Error).name !== "AbortError") {
-        setErrorMsg((err as Error).message);
-      }
-    } finally {
-      if (sigCheckSeqRef.current === sigSeq) {
-        setSigCheckRunning(false);
-      }
-    }
-  };
-
-  const effectiveReport = useMemo(
-    () => (result?.report ? applySignatureCheckToReport(result.report, sigCheckResult) : undefined),
-    [result?.report, sigCheckResult]
-  );
+  const effectiveReport = result?.report;
 
   const confirmationCancelled = result?.rounds?.at(-1)?.cancelled && !confirmRunning;
   const exportReport = () => {
@@ -1733,6 +1716,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
     downloadJson(buildTimestampUuidFilename("hueprint-report"), {
       ...result,
       report: effectiveReport ?? result.report,
+      ...(sigFSummary?.hasAnySignature ? { thinkingSignatureFValues: sigFSummary } : {}),
       ...(result.rounds ? { auditTotals: summarizeAuditRounds(result.rounds) } : {}),
       ...(confirmResult ? { confirmation: confirmResult } : {}),
       ...(confirmRunning ? { confirmationPending: true, confirmProgress } : {}),
@@ -1740,31 +1724,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
   };
 
   const sigCheckNotice =
-    canRunSigCheck && sigCheckResult ? (
-      <div
-        className={`notice-bar ${
-          sigCheckResult.status === "forged_uuid_signature"
-            ? "is-error"
-            : sigCheckResult.status === "ignored_by_proxy"
-              ? "is-warn"
-              : "is-info"
-        }`}
-        role="status"
-      >
-        <span>
-          {sigCheckResult.status === "verified_strict"
-            ? strings.check.sigPassed
-            : sigCheckResult.status === "forged_uuid_signature"
-              ? strings.check.sigForged
-              : sigCheckResult.status === "ignored_by_proxy"
-                ? strings.check.sigIgnored
-                : sigCheckResult.status === "control_rejected"
-                  ? strings.check.sigControlRejected
-                  : sigCheckResult.status === "no_thinking_block"
-                    ? strings.check.sigNoBlock
-                    : `${strings.check.sigError}${sigCheckResult.tamperDetail ?? ""}`}
-        </span>
-      </div>
+    showSigCheckBtn && hasThinkingSignatures && sigInspectOpen && sigFSummary ? (
+      <SignatureFValueNotice
+        summary={sigFSummary}
+        locale={locale}
+        strings={strings}
+        onClose={() => setSigInspectOpen(false)}
+      />
     ) : null;
 
   runDemoRef.current = handleRunDemo;
@@ -1939,6 +1905,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
         </div>
 
         <EasyReportView
+          hideHeader
           scenario={batchScenario}
           isDemoReplay={false}
           locale={locale}
@@ -2234,7 +2201,7 @@ export const CheckView: React.FC<CheckViewProps> = ({
             ) : undefined
           }
           extraActions={
-            canRunSigCheck || canRunBlindConfirm ? (
+            showSigCheckBtn || canRunBlindConfirm ? (
               <>
                 {canRunBlindConfirm && (
                   <button
@@ -2252,16 +2219,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
                         : "Blind check (up to 15 probes)"}
                   </button>
                 )}
-                {canRunSigCheck && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={sigCheckRunning}
-                    title={strings.check.sigPrompt}
-                    onClick={() => void handleRunSigCheck()}
-                  >
-                    {sigCheckRunning ? strings.check.sigChecking : strings.check.sigBtn}
-                  </button>
+                {showSigCheckBtn && (
+                  <SignatureFValueButton
+                    hasSignatures={hasThinkingSignatures}
+                    open={sigInspectOpen}
+                    strings={strings}
+                    onToggle={() => setSigInspectOpen((prev) => !prev)}
+                  />
                 )}
               </>
             ) : undefined
@@ -2861,6 +2825,11 @@ export const CheckView: React.FC<CheckViewProps> = ({
                   )}
                 </>
               )}
+              {enableThinking && (
+                <small style={{ color: "var(--accent-text)", fontWeight: 550 }}>
+                  {isZh ? "思考：最高档" : "Thinking: Max"}
+                </small>
+              )}
             </div>
             <button
               type="button"
@@ -2893,6 +2862,18 @@ export const CheckView: React.FC<CheckViewProps> = ({
                   />
                 </div>
               )}
+
+              <div className="switch-row" style={{ marginTop: 0 }}>
+                <label htmlFor="check-enable-thinking">{strings.check.enableThinkingLabel}</label>
+                <input
+                  id="check-enable-thinking"
+                  type="checkbox"
+                  className="switch"
+                  checked={enableThinking}
+                  disabled={running || batchRunning || confirmRunning}
+                  onChange={(e) => setEnableThinking(e.target.checked)}
+                />
+              </div>
 
               <div className="switch-row" style={{ marginTop: 0 }}>
                 <label htmlFor="check-auto-s2">{strings.check.autoRecheckLabel}</label>

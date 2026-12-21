@@ -947,3 +947,134 @@ details.adv[open] summary::after { transform: rotate(180deg); }
   font-size: 12px;
   color: var(--ink-3);
 }
+
+/* ==========================================================================
+   Disabled Button Hover Tooltip & Claude Signature f-Value Panel
+   ========================================================================== */
+.btn-tip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn-tip-wrap.is-disabled {
+  cursor: not-allowed;
+}
+
+.btn-tip-wrap.is-disabled > .btn[disabled] {
+  pointer-events: none;
+}
+
+.btn-tip-wrap[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 9px);
+  transform: translateX(-50%) translateY(4px);
+  padding: 6px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: 500 12px/1.4 var(--f-sans);
+  white-space: nowrap;
+  max-width: min(320px, calc(100vw - 32px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--shadow-float, var(--shadow-2));
+  opacity: 0;
+  pointer-events: none;
+  z-index: 60;
+  transition: opacity var(--dur-1) var(--ease-fluid), transform var(--dur-1) var(--ease-fluid);
+}
+
+.btn-tip-wrap[data-tooltip]:hover::after,
+.btn-tip-wrap[data-tooltip]:focus-within::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.sig-f-notice {
+  align-items: flex-start;
+}
+
+.sig-f-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.sig-f-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sig-f-head strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sig-f-count {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.sig-f-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sig-f-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  border: 1px solid var(--line-soft);
+  background: var(--panel);
+  color: var(--ink-2);
+}
+
+.sig-f-chip.is-official {
+  background: var(--ok-soft);
+  border-color: var(--ok-line);
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+.sig-f-chip.is-alt {
+  background: var(--warn-soft);
+  border-color: var(--warn-line);
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.sig-f-chip.is-bad {
+  background: var(--bad-soft);
+  border-color: var(--bad-line);
+  color: var(--bad-text);
+  font-weight: 600;
+}
+
+.sig-f-detail {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.sig-f-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+  line-height: 1;
+  margin: -2px -4px 0 0;
+}

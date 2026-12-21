@@ -6,7 +6,7 @@ import {
   summarizeReferenceCell,
 } from "./metrics.js";
 import { resolveReferenceModel } from "./library.js";
-import { distanceToMatchScore } from "./verdict.js";
+import { distanceToCompositeColorScore } from "./verdict.js";
 import {
   scorePureColorAgainstLibrary,
   type PureColorCandidate,
@@ -531,7 +531,7 @@ export function evaluateConfirmationBimodality(params: {
       ? energyPermutationTest(mainSubCells, confirmCells, 499, 20261209)?.pValue ?? null
       : null;
   const tauE = thresholds.cutoffs.B3v3.energy_reg?.tau_mid ?? 0.1307;
-  const crossTrackMatchScore = cross ? distanceToMatchScore(cross.metrics.energy_reg, tauE) : null;
+  const crossTrackMatchScore = cross ? distanceToCompositeColorScore(cross.metrics.energy_reg, tauE) : null;
 
   const cellEnergyMap = new Map<string, number>();
   if (cross) {
@@ -673,25 +673,25 @@ export function evaluateConfirmationBimodality(params: {
   const confirmCollapsedOnClaimed =
     (claimedScoreDrop != null && claimedScoreDrop >= 16) ||
     (claimedConfirmScore != null &&
-      claimedConfirmScore <= 58 &&
+      claimedConfirmScore <= 64 &&
       (claimedConfirmPValue == null || claimedConfirmPValue <= 0.03));
 
   if (isCrossSuiteStealth) {
-    // Cross-suite Stealth confirmation (Standard/Quick main scan + 15-call zero-drift Stealth):
+    // Cross-suite Stealth confirmation (Standard main scan + 15-call zero-drift Stealth):
     // catches relays that hijack or color-steer canonical standard prompts while leaking the true
     // backend on implicit CSS/JSON variants, with 0 false positives on genuine models.
     const rivalBeatsClaimedClearly =
       !claimedStillTop1 &&
       top1Confirm != null &&
       claimedConfirmScore != null &&
-      top1Confirm.pureColorScore >= 58 &&
+      top1Confirm.pureColorScore >= 68 &&
       top1Confirm.pureColorScore - claimedConfirmScore >= 14;
     const crossSuiteCollapsed =
       claimedConfirmScore != null &&
-      claimedConfirmScore <= 55 &&
+      claimedConfirmScore <= 62 &&
       (claimedConfirmPValue == null || claimedConfirmPValue <= 0.025) &&
-      ((claimedMainScore != null && claimedMainScore >= 70) ||
-        (claimedScoreDrop != null && claimedScoreDrop >= 25));
+      ((claimedMainScore != null && claimedMainScore >= 75) ||
+        (claimedScoreDrop != null && claimedScoreDrop >= 22));
 
     if (crossSuiteCollapsed && rivalBeatsClaimedClearly) {
       flags.push("cross_track_bimodality");
@@ -737,11 +737,11 @@ export function evaluateConfirmationBimodality(params: {
       ? `主测（标准题）声明模型纯色分 ${claimedMainScore ?? "n/a"}，${confirmValid.length} 条有效盲复核回答得到 ${claimedConfirmScore ?? "n/a"}（p=${claimedConfirmPValue?.toFixed(3) ?? "n/a"}），复核最接近 ${top1Confirm ? `${top1Confirm.modelId}（${top1Confirm.pureColorScore} 分）` : "未知库外模型"}。`
       : `主测声明模型纯色分 ${claimedMainScore ?? "n/a"}，${confirmValid.length} 条有效盲复核回答得到 ${claimedConfirmScore ?? "n/a"}（跨轨 E=${cross?.metrics.energy_reg.toFixed(4) ?? "n/a"}, U=${cross?.metrics.u_reg_clipped?.toFixed(4) ?? "n/a"}, p=${crossP?.toFixed(3) ?? "n/a"}；单峰锚点题检出双簇 ${bimodalCellsDetected}/${unimodalCellsEvaluated}）。复核样本最接近 ${top1Confirm ? `${top1Confirm.modelId}（${top1Confirm.pureColorScore} 分）` : "未知库外模型"}。`;
   } else if (
-    (claimedConfirmScore != null && claimedConfirmScore >= 65) ||
+    (claimedConfirmScore != null && claimedConfirmScore >= 75) ||
     (isCrossSuiteStealth &&
       claimedStillTop1 &&
       claimedConfirmScore != null &&
-      claimedConfirmScore >= 58 &&
+      claimedConfirmScore >= 68 &&
       (claimedConfirmPValue == null || claimedConfirmPValue >= 0.04)) ||
     (!isCrossSuiteStealth &&
       cross != null &&

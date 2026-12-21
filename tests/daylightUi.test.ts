@@ -5,6 +5,10 @@ import type { CandidateMatch, ProbeSample, VerificationReport } from "../src/cor
 import { LiveSpectrometer } from "../src/web/components/LiveSpectrometer.js";
 import { MatchRanking } from "../src/web/components/MatchRanking.js";
 import { ProofSheet } from "../src/web/components/ProofSheet.js";
+import {
+  SignatureFValueButton,
+  SignatureFValueNotice,
+} from "../src/web/components/shared/SignatureFValueControls.js";
 import { getWebStrings } from "../src/web/i18n/webI18n.js";
 
 function makeCandidate(
@@ -366,7 +370,7 @@ describe("Daylight v2 UI — Pure-Model UX & Upgraded Top-5 MatchRanking", () =>
     });
     const report: VerificationReport = {
       locale: "zh-CN",
-      libraryVersion: "1.7.0",
+      libraryVersion: "2.0.0",
       verdict: "mismatch",
       matchScore: 29,
       rawColorMatchScore: 29,
@@ -459,5 +463,80 @@ describe("Daylight v2 UI — Pure-Model UX & Upgraded Top-5 MatchRanking", () =>
       })
     );
     expect(plainRanking).not.toContain("weight-info-pill");
+  });
+
+  it("renders Claude Signature Check button as disabled with stripped tooltip when unsigned, and shows decoded f-values panel when signed", () => {
+    const disabledHtmlZh = renderToStaticMarkup(
+      React.createElement(SignatureFValueButton, {
+        hasSignatures: false,
+        open: false,
+        strings: zhStrings,
+        onToggle: () => {},
+      })
+    );
+    expect(disabledHtmlZh).toContain("Claude 官方签名验证");
+    expect(disabledHtmlZh).toContain("disabled");
+    expect(disabledHtmlZh).toContain('title="该接口签名被剥离，无法执行。"');
+    expect(disabledHtmlZh).toContain('data-tooltip="该接口签名被剥离，无法执行。"');
+    expect(disabledHtmlZh).not.toContain("\u00b7");
+
+    const disabledHtmlEn = renderToStaticMarkup(
+      React.createElement(SignatureFValueButton, {
+        hasSignatures: false,
+        open: false,
+        strings: enStrings,
+        onToggle: () => {},
+      })
+    );
+    expect(disabledHtmlEn).toContain("Claude Signature Check");
+    expect(disabledHtmlEn).toContain("disabled");
+    expect(disabledHtmlEn).toContain("stripped");
+
+    const enabledHtmlZh = renderToStaticMarkup(
+      React.createElement(SignatureFValueButton, {
+        hasSignatures: true,
+        open: true,
+        strings: zhStrings,
+        onToggle: () => {},
+      })
+    );
+    expect(enabledHtmlZh).toContain("Claude 官方签名验证");
+    expect(enabledHtmlZh).not.toContain("disabled");
+    expect(enabledHtmlZh).toContain('aria-pressed="true"');
+
+    const noticeHtml = renderToStaticMarkup(
+      React.createElement(SignatureFValueNotice, {
+        summary: {
+          totalSamples: 60,
+          signedSamples: 35,
+          protoSamples: 35,
+          decodedF1Samples: 35,
+          forgedUuidSamples: 0,
+          unparsedSigSamples: 0,
+          f1Entries: [
+            { f1: 19, count: 20 },
+            { f1: 20, count: 13 },
+            { f1: 36, count: 2 },
+          ],
+          f2Values: [2],
+          outerVersions: [4],
+          plaintextModels: [],
+          outerF4Count: 3,
+          hasAnySignature: true,
+          hasOfficialF1: true,
+          hasNonOfficialF1: true,
+          hasVertexF2: true,
+        },
+        locale: "zh-CN",
+        strings: zhStrings,
+      })
+    );
+    expect(noticeHtml).toContain("sig-f-notice is-warn");
+    expect(noticeHtml).toContain("f1=19 (20)");
+    expect(noticeHtml).toContain("f1=20 (13)");
+    expect(noticeHtml).toContain("f1=36 (2)");
+    expect(noticeHtml).toContain("f2=2 (Google Vertex)");
+    expect(noticeHtml).toContain("outer.f4 (3)");
+    expect(noticeHtml).not.toContain("\u00b7");
   });
 });

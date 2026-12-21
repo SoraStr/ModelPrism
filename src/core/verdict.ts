@@ -71,6 +71,11 @@ import type {
 
 export const CHANNEL_PURITY_POOL_CAP = 15;
 
+/**
+ * @deprecated Legacy single-metric color score (tau -> 68, steep exp(-5.5 * excess)).
+ * Use {@link distanceToCompositeColorScore} (tau -> 75, unified v2.0 scale) for all new scoring.
+ * Retained internally only for `rawColorMatchScore` auditability and calibrated ABG-Core rescue gates.
+ */
 export function distanceToMatchScore(energyReg: number, tauMid: number): number {
   if (!Number.isFinite(energyReg)) return 0;
   if (energyReg <= 0) return 100;
@@ -426,43 +431,10 @@ function composeFinalScoreFromBase(params: {
   };
 }
 
-function standardScoreLabel(support: StandardScoreEvidence, zh: boolean): string {
-  if ("spread" in support) {
-    return zh
-      ? "颜色分布和重复情况对高分的支持有限"
-      : "Color patterns and repetition provide limited support for a high score";
-  }
-  if (
-    support.version === "standard60-v12" ||
-    support.version === "standard60-v13" ||
-    support.version === "standard60-v14" ||
-    support.version === "standard60-v15" ||
-    support.version === "standard60-v16"
-  ) {
-    return zh
-      ? "部分颜色分布特征与参考样本存在差异，高分支持有限"
-      : "Color distribution features differ from the reference, limiting support for a high score";
-  }
-  if (support.version === "standard60-v11") {
-    const structDrives = support.structNormZ - 2.6 > support.normZ - 1.5;
-    if (structDrives) {
-      const pairPeak = Math.max(support.langDotZ, support.fmtConsistZ, support.langConsistZ);
-      return support.dispZ > pairPeak
-        ? zh ? "回答颜色的离散度与参考存在显著差异" : "Response color dispersion differs from the reference"
-        : zh ? "跨语言或跨格式的颜色一致性与参考有偏移" : "Cross-language or cross-format color consistency shifts from the reference";
-    }
-    return support.reason === "exact"
-      ? zh ? "局部颜色细微分布与参考有差异" : "Fine-grained color distribution differs from the reference"
-      : zh ? "跨题颜色倾向与参考存在系统偏移" : "Recurring color tendency shifts across prompt groups";
-  }
-  if (support.version === "standard60-v5") {
-    return support.reason === "exact"
-      ? zh ? "局部颜色细微分布与参考有差异" : "Fine-grained color distribution differs from the reference"
-      : zh ? "跨题颜色倾向与参考存在系统偏移" : "Recurring color tendency shifts across prompt groups";
-  }
-  return support.reason === "exact"
-    ? zh ? "重复出现的颜色与参考有差异" : "Recurring colors differ from the reference"
-    : zh ? "多次回答的颜色一致性有限" : "Limited consistency across color responses";
+function standardScoreLabel(_support: StandardScoreEvidence, zh: boolean): string {
+  return zh
+    ? "部分颜色分布特征与参考样本存在差异，高分支持有限"
+    : "Color distribution features differ from the reference, limiting support for a high score";
 }
 
 function matchHeadline(
@@ -1116,7 +1088,7 @@ export const DEFAULT_STANDARD_SCORE_POLICY: StandardScorePolicy = "standard60-v1
 export interface VerifyOptions {
   /** Select the endpoint main score for the standard 60-call schedule only. */
   standardScorePolicy?: StandardScorePolicy;
-  /** Optional explicit RNG seed for standard60-v13/v14/v15/v16 deterministic replay/tests (independent random by default). */
+  /** Optional explicit RNG seed for standard60-v16 deterministic replay/tests (independent random by default). */
   standardScoreSeed?: number;
   claimedModel: string;
   /** Optional binding between the request model ID sent to the endpoint and the claimed baseline. */

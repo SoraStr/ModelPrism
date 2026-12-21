@@ -298,7 +298,7 @@ export function buildProbeJobs(
     targetId?: string;
   } = {}
 ): ProbeJob[] {
-  const preset = options.preset ?? "quick";
+  const preset = options.preset ?? "standard";
   const spec = getPresetScheduleSpec(preset);
   const parts: readonly PresetSchedulePart[] = spec.parts ?? [
     {

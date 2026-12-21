@@ -221,6 +221,8 @@ interface EasyReportViewProps {
   onExportJson: () => void;
   onRestart: () => void;
   onBack?: () => void;
+  /** Hide the legacy inner header/buttons when wrapped by a parent .rep-top bar */
+  hideHeader?: boolean;
 }
 
 export const EasyReportView: React.FC<EasyReportViewProps> = ({
@@ -249,6 +251,7 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
   onExportJson,
   onRestart,
   onBack,
+  hideHeader = false,
 }) => {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
@@ -886,24 +889,26 @@ export const EasyReportView: React.FC<EasyReportViewProps> = ({
         </section>
       ) : hasAnyResults ? (
         <div className="easy-report-body">
-          <div className="easy-report-header">
-            <div>
-              <h2>{strings.easy.reportTitle}</h2>
-            </div>
+          {!hideHeader && (
+            <div className="easy-report-header">
+              <div>
+                <h2>{strings.easy.reportTitle}</h2>
+              </div>
 
-            <div className="easy-report-btns">
-              {!running && (modelOutcomes.length > 0 || compareOutcome) && (
-                <button type="button" className="btn" onClick={onExportJson}>
-                  {strings.easy.exportSiteJsonBtn}
-                </button>
-              )}
-              {!running && (
-                <button type="button" className="btn primary" onClick={onRestart}>
-                  {strings.easy.restartBtn}
-                </button>
-              )}
+              <div className="easy-report-btns">
+                {!running && (modelOutcomes.length > 0 || compareOutcome) && (
+                  <button type="button" className="btn" onClick={onExportJson}>
+                    {strings.easy.exportSiteJsonBtn}
+                  </button>
+                )}
+                {!running && (
+                  <button type="button" className="btn primary" onClick={onRestart}>
+                    {strings.easy.restartBtn}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {scenario !== "compare_two" && siteVerdict && (
             <section className={`easy-verdict is-${coverTone}`}>

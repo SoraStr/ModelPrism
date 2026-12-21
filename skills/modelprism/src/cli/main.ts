@@ -9,7 +9,7 @@ import {
   compareEndpoints,
   computeAggregateDistance,
   crossVerifyThinkingSignature,
-  distanceToMatchScore,
+  distanceToCompositeColorScore,
   groupSamplesByCell,
   isAgentEnrolledModel,
   isClaudeFamilyModel,
@@ -494,7 +494,7 @@ async function runCli(argv: readonly string[]): Promise<number> {
       const secrets = collectCliSecrets([apiKey], [extraHeaders]);
       activeSecrets = secrets;
       const protocol = (getStringFlag(args, "protocol") ?? "auto") as ApiProtocol;
-      const preset = parsePreset(getStringFlag(args, "preset"), "quick");
+      const preset = parsePreset(getStringFlag(args, "preset"), "standard");
       const autoStage2 = getBoolFlag(args, "auto-stage2");
       const stage2ModeRaw = getStringFlag(args, "stage2-mode") ?? "independent";
       const stage2Mode: "independent" | "append" =
@@ -1675,7 +1675,7 @@ async function runCli(argv: readonly string[]): Promise<number> {
             includeReasoningSideChannel: false,
           });
           if (bareAgg && bareAgg.sharedCells.length >= 4) {
-            sanityCheck.bareApiMatchScore = distanceToMatchScore(
+            sanityCheck.bareApiMatchScore = distanceToCompositeColorScore(
               bareAgg.metrics.energy_reg,
               tauEnergy
             );
@@ -1701,7 +1701,7 @@ async function runCli(argv: readonly string[]): Promise<number> {
             }
             if (bestBare) {
               sanityCheck.closestBareApiModelId = bestBare.id;
-              sanityCheck.closestBareApiMatchScore = distanceToMatchScore(
+              sanityCheck.closestBareApiMatchScore = distanceToCompositeColorScore(
                 bestBare.energyReg,
                 tauEnergy
               );

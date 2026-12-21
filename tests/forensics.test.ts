@@ -11,6 +11,7 @@ import {
   compareEndpoints,
   computeAggregateDistance,
   crossVerifyThinkingSignature,
+  decodeAnthropicSignatureHeader,
   detectQueryAnomalies,
   distanceToCompositeColorScore,
   estimateVisibleTokens,
@@ -18,6 +19,7 @@ import {
   extractCompletion,
   flipOneBitInSignature,
   formatModelDisplayLabel,
+  formatSignatureFValueSummary,
   getPresetScheduleSpec,
   groupSamplesByCell,
   isAnthropicAdaptiveOnlyModel,
@@ -31,6 +33,8 @@ import {
   resolveStage2Preset,
   samplesToReferenceModel,
   shouldAutoFallbackAnthropicToChat,
+  summarizeSamplesSignatureFValues,
+  supportsAnthropicAdaptiveThinking,
   supportsAnthropicThinkingSignature,
   validateAgentEnrollmentMeta,
   verifyEndpoint,
@@ -381,7 +385,7 @@ describe("Anthropic Adaptive Thinking, Forensic Anomalies & 1-bit Signature Veri
     });
     expect(vRep.observedCotRate).toBe(0.5);
     expect(["standard", "cot_low"]).toContain(vRep.reasoningProfileUsed);
-    expect(vRep.libraryVersion).toBe("1.7.0");
+    expect(vRep.libraryVersion).toBe("2.0.0");
 
     // Control-turn rejection guard: a gateway rejecting ALL history thinking blocks with HTTP 400
     // (including its own unmodified thinking block) MUST return control_rejected, never verified_strict!
@@ -1577,7 +1581,7 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     });
     expect(matchRep.verdict).toBe("match");
     expect(matchRep.matchScore).toBeGreaterThanOrEqual(85);
-    expect(matchRep.libraryVersion).toBe("1.7.0");
+    expect(matchRep.libraryVersion).toBe("2.0.0");
 
     const swapDemo = demos.scenarios.find((s) => s.id === "swap")!;
     const swapRep = await verifyEndpoint({
@@ -2919,5 +2923,450 @@ describe("Empirical Hardening: Truncation Retry, RGB Fallback, Partial U-Stat, H
     });
     expect(noisyRep.attributionGate?.passed).toBe(false);
     expect(noisyRep.attributionGate?.reason).not.toBe("geometry_rescue");
+  });
+
+  it("decodes Anthropic Protobuf thinking signature f-values across 4.x, 5.0, 5.2+ direct, Vertex, Cluster 3, 3-byte varints, and 16-char prefixes", () => {
+    const encVarint = (n: number): number[] => {
+      const out: number[] = [];
+      let v = n;
+      while (v >= 0x80) {
+        out.push((v & 0x7f) | 0x80);
+        v >>>= 7;
+      }
+      out.push(v);
+      return out;
+    };
+    const encLen = (fieldNum: number, payload: Uint8Array): Uint8Array => {
+      const tag = encVarint((fieldNum << 3) | 2);
+      const len = encVarint(payload.length);
+      return Uint8Array.from([...tag, ...len, ...payload]);
+    };
+    const encFieldVarint = (fieldNum: number, value: number): Uint8Array =>
+      Uint8Array.from([...encVarint((fieldNum << 3) | 0), ...encVarint(value)]);
+    const concat = (...arrs: Uint8Array[]): Uint8Array => {
+      const total = arrs.reduce((a, b) => a + b.length, 0);
+      const out = new Uint8Array(total);
+      let pos = 0;
+      for (const a of arrs) {
+        out.set(a, pos);
+        pos += a.length;
+      }
+      return out;
+    };
+    const utf8 = (s: string) => new TextEncoder().encode(s);
+
+    // 1. Official Claude 5.2+ direct (outer.f1=4, hdr.f1=36, hdr.f3=2, hdr.f7=1, hdr.f8="thinking")
+    const hdrOfficial = concat(
+      encFieldVarint(1, 36),
+      encFieldVarint(3, 2),
+      encFieldVarint(7, 1),
+      encLen(8, utf8("thinking"))
+    );
+    const midOfficial = concat(encLen(1, hdrOfficial), encLen(2, new Uint8Array(40).fill(0xaa)));
+    const outerOfficial = concat(encFieldVarint(1, 4), encLen(2, midOfficial), encFieldVarint(3, 1));
+    const sigOfficial = Buffer.from(outerOfficial).toString("base64");
+    expect(classifyThinkingSignature(sigOfficial)).toBe("anthropic_proto");
+    const decOff = decodeAnthropicSignatureHeader(sigOfficial);
+    expect(decOff).toMatchObject({
+      outerVersion: 4,
+      f1: 36,
+      f2: null,
+      f3: 2,
+      f7: 1,
+      blockType: "thinking",
+      hasOuterF4: false,
+      fromPrefixOnly: false,
+    });
+
+    // 2. Google Vertex Claude 5.2 (outer.f1=4, hdr.f1=36, hdr.f2=2)
+    const hdrVertex = concat(
+      encFieldVarint(1, 36),
+      encFieldVarint(2, 2),
+      encFieldVarint(3, 2),
+      encFieldVarint(7, 1),
+      encLen(8, utf8("thinking"))
+    );
+    const outerVertex = concat(
+      encFieldVarint(1, 4),
+      encLen(2, concat(encLen(1, hdrVertex), encLen(2, new Uint8Array(32).fill(0xbb))))
+    );
+    const sigVertex = Buffer.from(outerVertex).toString("base64");
+    const decVertex = decodeAnthropicSignatureHeader(sigVertex);
+    expect(decVertex).toMatchObject({ outerVersion: 4, f1: 36, f2: 2, hasOuterF4: false });
+    // Even 16-char truncated prefix preserves f1=36 & f2=2
+    const decVertexPrefix = decodeAnthropicSignatureHeader(sigVertex.slice(0, 16), { fromPrefixOnly: true });
+    expect(decVertexPrefix).toMatchObject({ outerVersion: 4, f1: 36, f2: 2, fromPrefixOnly: true });
+
+    // 3. Cluster 3 (f1=19 + outer.f4 trailing 32B) and real 16-char prefixes (f1=19, f1=20, f1=36)
+    const hdrC3 = concat(
+      encFieldVarint(1, 19),
+      encFieldVarint(3, 2),
+      encFieldVarint(7, 1),
+      encLen(8, utf8("thinking"))
+    );
+    const outerC3 = concat(
+      encFieldVarint(1, 4),
+      encLen(2, concat(encLen(1, hdrC3), encLen(2, new Uint8Array(40).fill(0xcc)))),
+      encFieldVarint(3, 1),
+      encLen(4, new Uint8Array(32).fill(0xdd))
+    );
+    const sigC3 = Buffer.from(outerC3).toString("base64");
+    expect(decodeAnthropicSignatureHeader(sigC3)).toMatchObject({
+      outerVersion: 4,
+      f1: 19,
+      hasOuterF4: true,
+    });
+    expect(decodeAnthropicSignatureHeader("CAQS9xkKEAgTGAI4")).toMatchObject({
+      outerVersion: 4,
+      f1: 19,
+      fromPrefixOnly: true,
+    });
+    expect(decodeAnthropicSignatureHeader("CAQSyQYKEAgUGAI4")).toMatchObject({
+      outerVersion: 4,
+      f1: 20,
+      fromPrefixOnly: true,
+    });
+    expect(decodeAnthropicSignatureHeader("CAQSiQYKEAgkGAI4")).toMatchObject({
+      outerVersion: 4,
+      f1: 36,
+      fromPrefixOnly: true,
+    });
+
+    // 4. 3-byte varint outer.f2 (>= 16384B payload) truncated to 16-char prefix
+    const hugePrefixBytes = Uint8Array.from([
+      0x08, 0x04,
+      0x12, 0x80, 0x80, 0x01, // 16384B declared outer.f2
+      0x0a, 0x12,             // 18B declared hdr
+      0x08, 0x24,             // f1 = 36
+      0x10, 0x02,             // f2 = 2 (Vertex)
+    ]);
+    const hugePrefix = Buffer.from(hugePrefixBytes).toString("base64");
+    expect(hugePrefix.length).toBe(16);
+    expect(decodeAnthropicSignatureHeader(hugePrefix)).toMatchObject({
+      outerVersion: 4,
+      f1: 36,
+      f2: 2,
+      fromPrefixOnly: true,
+    });
+
+    // 5. Claude 5.0 (CAIS..., outer.f1=2, plaintext hdr.f6)
+    const hdr50 = concat(
+      encFieldVarint(1, 36),
+      encFieldVarint(3, 2),
+      encLen(5, new Uint8Array(64).fill(0x55)),
+      encLen(6, utf8("claude-fable-5")),
+      encFieldVarint(7, 1),
+      encLen(8, utf8("thinking"))
+    );
+    const sig50 = Buffer.from(
+      concat(encFieldVarint(1, 2), encLen(2, concat(encLen(1, hdr50), encLen(2, new Uint8Array(24)))))
+    ).toString("base64");
+    expect(sig50.startsWith("CAIS")).toBe(true);
+    expect(classifyThinkingSignature(sig50)).toBe("anthropic_proto");
+    expect(decodeAnthropicSignatureHeader(sig50)).toMatchObject({
+      outerVersion: 2,
+      f1: 36,
+      modelPlaintext: "claude-fable-5",
+      blockType: "thinking",
+    });
+
+    // 6. Claude 4.x (E..., no outer.f1, plaintext hdr.f6)
+    const hdr4x = concat(
+      encFieldVarint(1, 36),
+      encFieldVarint(3, 2),
+      encLen(5, new Uint8Array(64).fill(0x44)),
+      encLen(6, utf8("claude-haiku-4-5-20251001")),
+      encFieldVarint(7, 0),
+      encLen(8, utf8("thinking"))
+    );
+    const sig4x = Buffer.from(
+      concat(encLen(2, concat(encLen(1, hdr4x), encLen(2, new Uint8Array(120)))), encFieldVarint(3, 1))
+    ).toString("base64");
+    expect(sig4x.startsWith("E")).toBe(true);
+    expect(classifyThinkingSignature(sig4x)).toBe("anthropic_proto");
+    expect(decodeAnthropicSignatureHeader(sig4x)).toMatchObject({
+      outerVersion: null,
+      f1: 36,
+      f7: 0,
+      modelPlaintext: "claude-haiku-4-5-20251001",
+      blockType: "thinking",
+    });
+
+    // 7. Reject UUIDs & random non-Protobuf blobs
+    expect(decodeAnthropicSignatureHeader("17b35052-e5fc-42c1-8d01-123456789abc")).toBeNull();
+    expect(decodeAnthropicSignatureHeader("not-valid-protobuf-at-all")).toBeNull();
+
+    // 8. extractCompletion populates thinking_signature_proto for both Anthropic Messages AND OpenRouter reasoning_details
+    const extAnthropic = extractCompletion(
+      {
+        id: "msg_011Chh9XsyMnEJmTyqfXTSrA",
+        model: "claude-fable-5-2",
+        content: [
+          { type: "thinking", thinking: "hmm", signature: sigC3 },
+          { type: "text", text: "#4A90E2" },
+        ],
+        usage: { input_tokens: 50, output_tokens: 20, output_tokens_details: { thinking_tokens: 12 } },
+      },
+      "claude-fable-5-2",
+      "anthropic"
+    );
+    expect(extAnthropic.anthropic_telemetry?.thinking_signature_proto).toMatchObject({
+      outerVersion: 4,
+      f1: 19,
+      hasOuterF4: true,
+    });
+
+    const extOpenRouter = extractCompletion(
+      {
+        id: "gen-123",
+        model: "anthropic/claude-fable-5.2",
+        choices: [
+          {
+            message: {
+              content: "#4A90E2",
+              reasoning_details: [
+                { type: "reasoning.text", text: "blue", signature: sigVertex, format: "anthropic-claude-v1" },
+              ],
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 50, completion_tokens: 20, completion_tokens_details: { reasoning_tokens: 12 } },
+      },
+      "anthropic/claude-fable-5.2",
+      "openrouter"
+    );
+    expect(extOpenRouter.anthropic_telemetry?.thinking_signature_proto).toMatchObject({
+      outerVersion: 4,
+      f1: 36,
+      f2: 2,
+    });
+
+    // 9. Aggregate summary & bilingual formatting (zero U+00B7)
+    const mixedSamples = [
+      makeAnthropicSample({
+        trial_key: "s1",
+        anthropic_telemetry: {
+          has_thinking_block: true,
+          thinking_signature_kind: "anthropic_proto",
+          thinking_signature_len: 1000,
+          thinking_signature_prefix: "CAQSuAUKEAgTGAI4",
+        },
+      }),
+      makeAnthropicSample({
+        trial_key: "s2",
+        anthropic_telemetry: {
+          has_thinking_block: true,
+          thinking_signature_kind: "anthropic_proto",
+          thinking_signature_len: 1000,
+          thinking_signature_prefix: "CAQSyQYKEAgUGAI4",
+        },
+      }),
+      makeAnthropicSample({
+        trial_key: "s3",
+        anthropic_telemetry: {
+          has_thinking_block: true,
+          thinking_signature_kind: "anthropic_proto",
+          thinking_signature_len: 1000,
+          thinking_signature_prefix: "CAQSiQYKEAgkGAI4",
+        },
+      }),
+    ];
+    const sum = summarizeSamplesSignatureFValues(mixedSamples);
+    expect(sum.signedSamples).toBe(3);
+    expect(sum.decodedF1Samples).toBe(3);
+    expect(sum.hasOfficialF1).toBe(true);
+    expect(sum.hasNonOfficialF1).toBe(true);
+    expect(sum.f1Entries).toEqual([
+      { f1: 19, count: 1 },
+      { f1: 20, count: 1 },
+      { f1: 36, count: 1 },
+    ]);
+    const fmtZh = formatSignatureFValueSummary(sum, "zh-CN");
+    const fmtEn = formatSignatureFValueSummary(sum, "en-US");
+    expect(fmtZh.tone).toBe("warn");
+    expect(fmtZh.detail).toContain("f1=19 (1)");
+    expect(fmtZh.detail).toContain("f1=36 (1)");
+    expect(fmtZh.detail).not.toContain("\u00b7");
+    expect(fmtEn.tone).toBe("warn");
+    expect(fmtEn.detail).not.toContain("\u00b7");
+  });
+
+  it("forces Adaptive max effort on Adaptive Claude models and gracefully downgrades max -> xhigh -> high on HTTP 400", async () => {
+    expect(supportsAnthropicAdaptiveThinking("claude-fable-5-2")).toBe(true);
+    expect(supportsAnthropicAdaptiveThinking("claude-opus-4-6")).toBe(true);
+    expect(supportsAnthropicAdaptiveThinking("claude-sonnet-4-6")).toBe(true);
+    expect(supportsAnthropicAdaptiveThinking("claude-sonnet-4-5-20250929")).toBe(false);
+
+    // 1. Adaptive model (claude-fable-5-2) with reasoningMode="max": sends adaptive + effort="max" + max_tokens=4096
+    const maxBodies: Record<string, unknown>[] = [];
+    const maxFetch: typeof fetch = async (_url, init) => {
+      maxBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({
+          id: "msg_011Chh9XsyMnEJmTyqfXTSrM",
+          model: "claude-fable-5-2",
+          stop_reason: "end_turn",
+          content: [
+            { type: "thinking", thinking: "deep", signature: "CAQSiQYKEAgkGAI4" + "A".repeat(120) },
+            { type: "text", text: "#87CEEB" },
+          ],
+          usage: { input_tokens: 84, output_tokens: 90, output_tokens_details: { thinking_tokens: 80 } },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const maxRes = await collectProbes({
+      target: {
+        baseUrl: "https://example.com/v1",
+        apiKey: "sk-test",
+        model: "claude-fable-5-2",
+        protocol: "anthropic-messages",
+        reasoningMode: "max",
+      },
+      preset: "quick",
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 1,
+      repsT0: 0,
+      concurrency: 1,
+      transport: "direct",
+      customFetch: maxFetch,
+    });
+    expect(maxRes.validCount).toBe(1);
+    expect(maxBodies[0].thinking).toEqual({ type: "adaptive" });
+    expect(maxBodies[0].output_config).toEqual({ effort: "max" });
+    expect(maxBodies[0].max_tokens).toBe(4096);
+    expect(maxBodies[0].temperature).toBe(1);
+
+    // 2. Adaptive model whose ceiling is "high": downgrades max -> xhigh -> high automatically and locks high
+    const ladderBodies: Record<string, unknown>[] = [];
+    const ladderFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      ladderBodies.push(body);
+      const eff = (body.output_config as { effort?: string } | undefined)?.effort;
+      if (eff === "max" || eff === "xhigh") {
+        return new Response(
+          JSON.stringify({ error: { message: `output_config.effort '${eff}' is not supported for this model` } }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          id: "msg_011Chh9XsyMnEJmTyqfXTSrH",
+          model: "claude-haiku-5-5",
+          stop_reason: "end_turn",
+          content: [
+            { type: "thinking", thinking: "ok", signature: "CAQSiQYKEAgkGAI4" + "B".repeat(120) },
+            { type: "text", text: "#87CEEB" },
+          ],
+          usage: { input_tokens: 84, output_tokens: 40, output_tokens_details: { thinking_tokens: 30 } },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const ladderRes = await collectProbes({
+      target: {
+        baseUrl: "https://example.com/v1",
+        apiKey: "sk-test",
+        model: "claude-haiku-5-5",
+        protocol: "anthropic-messages",
+        reasoningMode: "max",
+      },
+      preset: "quick",
+      tasks: ["hex_calm"],
+      languages: ["en"],
+      repsT1: 2,
+      repsT0: 0,
+      concurrency: 1,
+      transport: "direct",
+      customFetch: ladderFetch,
+    });
+    expect(ladderRes.validCount).toBe(2);
+    expect(ladderBodies.map((b) => (b.output_config as { effort?: string })?.effort)).toEqual([
+      "max",
+      "xhigh",
+      "high",
+      "high",
+    ]);
+
+    // 3. Unknown custom alias rejecting budget_tokens -> switches to Adaptive max effort automatically
+    const aliasBodies: Record<string, unknown>[] = [];
+    const aliasFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      aliasBodies.push(body);
+      if ((body.thinking as { type?: string } | undefined)?.type === "enabled") {
+        return new Response(
+          JSON.stringify({ error: { message: "This model requires adaptive thinking; budget_tokens is not supported." } }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          id: "msg_011Chh9XsyMnEJmTyqfXTSrA",
+          model: "claude-custom-alias",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "#228B22" }],
+          usage: { input_tokens: 83, output_tokens: 12 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const aliasRes = await collectProbes({
+      target: {
+        baseUrl: "https://example.com/v1",
+        apiKey: "sk-test",
+        model: "claude-custom-alias",
+        protocol: "anthropic-messages",
+        reasoningMode: "max",
+      },
+      preset: "quick",
+      tasks: ["hex_nature"],
+      languages: ["en"],
+      repsT1: 1,
+      repsT0: 0,
+      concurrency: 1,
+      transport: "direct",
+      customFetch: aliasFetch,
+    });
+    expect(aliasRes.validCount).toBe(1);
+    expect(aliasBodies[0].thinking).toEqual({ type: "enabled", budget_tokens: 4096 });
+    expect(aliasBodies[1].thinking).toEqual({ type: "adaptive" });
+    expect(aliasBodies[1].output_config).toEqual({ effort: "max" });
+    expect(aliasBodies[1].max_tokens).toBe(4096);
+
+    // 4. OpenRouter with reasoningMode="max" sends reasoning.effort="max" and max_tokens=4096
+    const orBodies: Record<string, unknown>[] = [];
+    const orRes = await collectProbes({
+      target: {
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: "sk-or-test",
+        model: "anthropic/claude-fable-5.2",
+        protocol: "openai-chat",
+        reasoningMode: "max",
+      },
+      preset: "quick",
+      tasks: ["hex_nature"],
+      languages: ["en"],
+      repsT1: 1,
+      repsT0: 0,
+      concurrency: 1,
+      transport: "direct",
+      customFetch: async (_url, init) => {
+        orBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            id: "gen-1",
+            model: "anthropic/claude-fable-5.2",
+            choices: [{ message: { content: "#228B22" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 83, completion_tokens: 12 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      },
+    });
+    expect(orRes.validCount).toBe(1);
+    expect(orBodies[0].reasoning).toEqual({ effort: "max" });
+    expect(orBodies[0].max_tokens).toBe(4096);
   });
 });

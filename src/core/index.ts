@@ -10,5 +10,6 @@ export * from "./library.js";
 export * from "./modelBinding.js";
 export * from "./customHeaders.js";
 export * from "./collector.js";
+export * from "./signatureProto.js";
 export * from "./verdict.js";
 export * from "./antiEvasion.js";

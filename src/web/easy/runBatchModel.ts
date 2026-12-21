@@ -3,6 +3,7 @@ import type {
   Locale,
   ProbePreset,
   ProbeSample,
+  ReasoningMode,
   TransportMode,
 } from "../../core/types.js";
 import { resolveStage2Preset } from "../../core/prompts.js";
@@ -103,6 +104,7 @@ export interface ExecuteBatchModelParams {
   protocol: ApiProtocol;
   accountId?: string;
   foldSystemIntoUser: boolean;
+  reasoningMode?: ReasoningMode;
   extraHeaders?: Record<string, string>;
   transport: TransportMode;
   concurrency: number;
@@ -153,6 +155,7 @@ export async function executeBatchModelPlan(
         protocol: p.protocol,
         accountId: p.accountId,
         foldSystemIntoUser: p.foldSystemIntoUser,
+        reasoningMode: p.reasoningMode,
         preset: round.preset,
         stage2Mode: round.stage2Mode,
         refModelId: p.plan.claimedModelId ?? undefined,

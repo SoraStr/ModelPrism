@@ -1,5 +1,6 @@
 import { parseColorResponse } from "./parser.js";
 import { buildProbeJobs, loadPrompts } from "./prompts.js";
+import { decodeAnthropicSignatureHeader } from "./signatureProto.js";
 import {
   isForbiddenCustomHeaderName,
   isValidCustomHeaderName,
@@ -17,6 +18,7 @@ import type {
   NormalizedProtocol,
   ProbeMessage,
   ProbeSample,
+  ReasoningMode,
   SampleUsage,
   ThinkingSignatureCheckResult,
   ThinkingSignatureKind,
@@ -489,11 +491,19 @@ export function classifyThinkingSignature(sig: string | null | undefined): Think
   if (!sig) return "none";
   const clean = sig.trim();
   if (!clean) return "none";
-  if (clean.startsWith("CAQS") || clean.startsWith("EqoBC") || clean.startsWith("ErUBC")) {
+  if (
+    clean.startsWith("CAQS") ||
+    clean.startsWith("CAIS") ||
+    clean.startsWith("EqoBC") ||
+    clean.startsWith("ErUBC")
+  ) {
     return "anthropic_proto";
   }
   if (UUID_SIGNATURE_RE.test(clean)) {
     return "fake_uuid";
+  }
+  if (decodeAnthropicSignatureHeader(clean) !== null) {
+    return "anthropic_proto";
   }
   if (/^[A-Za-z0-9+/=_-]{64,}$/.test(clean)) {
     return "b64_other";
@@ -504,6 +514,28 @@ export function classifyThinkingSignature(sig: string | null | undefined): Think
 export function isAnthropicAdaptiveOnlyModel(model: string): boolean {
   const bare = model.trim().toLowerCase().replace(/^anthropic\//, "");
   return /^claude-(?:opus-4[.-][789]|fable-5|opus-5|sonnet-5|haiku-5|mythos)/.test(bare);
+}
+
+/**
+ * Models on Anthropic Messages that natively support `thinking: { type: "adaptive" }`
+ * (Claude 4.6 Opus/Sonnet as well as adaptive-only 4.7+/5.x/Mythos lines).
+ */
+export function supportsAnthropicAdaptiveThinking(model: string): boolean {
+  if (isAnthropicAdaptiveOnlyModel(model)) return true;
+  const bare = model.trim().toLowerCase().replace(/^anthropic\//, "");
+  return /^claude-(?:opus|sonnet)-4[.-]6\b/.test(bare);
+}
+
+export function isReasoningEnabledMode(
+  mode: ReasoningMode | undefined
+): mode is "low" | "medium" | "high" | "xhigh" | "max" {
+  return (
+    mode === "low" ||
+    mode === "medium" ||
+    mode === "high" ||
+    mode === "xhigh" ||
+    mode === "max"
+  );
 }
 
 /**
@@ -603,6 +635,27 @@ export function extractCompletion(
     explicitReasoning =
       (typeof msg.reasoning_content === "string" ? msg.reasoning_content : "") ||
       (typeof msg.reasoning === "string" ? msg.reasoning : "");
+    if (Array.isArray(msg.reasoning_details)) {
+      const modelHint = typeof resObj.model === "string" && resObj.model ? resObj.model : fallbackModel;
+      for (const rd of msg.reasoning_details) {
+        if (!rd || typeof rd !== "object") continue;
+        const r = rd as Record<string, unknown>;
+        if (!explicitReasoning && typeof r.text === "string" && r.text.length > 0) {
+          explicitReasoning = r.text;
+        }
+        if (typeof r.signature === "string" && r.signature.length > 0 && !thinkingSig) {
+          const sigKind = classifyThinkingSignature(r.signature);
+          const isAnthropicRd =
+            r.format === "anthropic-claude-v1" ||
+            sigKind === "anthropic_proto" ||
+            isClaudeFamilyModel(modelHint);
+          if (isAnthropicRd) {
+            thinkingSig = r.signature;
+            hasThinkingBlock = true;
+          }
+        }
+      }
+    }
     finishReason = (first.finish_reason as string | undefined) ?? finishReason;
     if (!rawText && explicitReasoning && explicitReasoning.trim().length <= 24) {
       rawText = explicitReasoning;
@@ -750,6 +803,10 @@ export function extractCompletion(
     typeof usage.cache_creation_input_tokens === "number" ||
     typeof outputDetails.thinking_tokens === "number";
 
+  const thinkingSigProto = thinkingSig
+    ? decodeAnthropicSignatureHeader(thinkingSig, { fromPrefixOnly: false })
+    : null;
+
   const anthropicTelemetry: AnthropicSampleTelemetry | undefined = hasAnthropicMeta
     ? {
         has_thinking_block: hasThinkingBlock,
@@ -758,6 +815,7 @@ export function extractCompletion(
         thinking_signature_prefix: thinkingSig
           ? sanitizeRemoteText(thinkingSig.slice(0, 16), true)
           : null,
+        ...(thinkingSigProto ? { thinking_signature_proto: thinkingSigProto } : {}),
         cache_creation_tokens:
           typeof usage.cache_creation_input_tokens === "number"
             ? usage.cache_creation_input_tokens
@@ -1081,6 +1139,8 @@ async function callModelEndpoint(
     maxTokensOverride?: number | null;
     useMaxCompletionTokens?: boolean;
     useAdaptiveThinking?: boolean;
+    effortOverride?: "xhigh" | "high" | null;
+    omitOutputConfig?: boolean;
   },
   transportOptions?: {
     transport: TransportMode;
@@ -1154,10 +1214,33 @@ async function callModelEndpoint(
     if (protocol === "openai-chat") {
       payload.model = target.model;
     }
-    if (reasoningMode === "low" || reasoningMode === "medium" || reasoningMode === "high") {
-      payload.reasoning_effort = reasoningMode;
+    const isOpenRouter = url.toLowerCase().includes("openrouter.ai");
+    if (!overrides?.omitReasoning && isReasoningEnabledMode(reasoningMode)) {
+      const isUpperTier = reasoningMode === "max" || reasoningMode === "xhigh";
+      const minThinkTok = isUpperTier ? 4096 : 1024;
+      if (target.maxTokens == null && maxTokens < minThinkTok) {
+        if (protocol === "openai-chat" && overrides?.useMaxCompletionTokens) {
+          payload.max_completion_tokens = minThinkTok;
+        } else {
+          payload.max_tokens = minThinkTok;
+        }
+      }
+      if (isOpenRouter) {
+        const eff = overrides?.effortOverride ?? reasoningMode;
+        payload.reasoning = { effort: eff };
+      } else if (
+        protocol === "cloudflare" &&
+        (target.model.toLowerCase().includes("qwen3") ||
+          target.model.toLowerCase().includes("glm-4.7"))
+      ) {
+        payload.chat_template_kwargs = { enable_thinking: true };
+      } else {
+        const eff =
+          overrides?.effortOverride ?? (reasoningMode === "max" ? "xhigh" : reasoningMode);
+        payload.reasoning_effort = eff;
+      }
     } else if (!overrides?.omitReasoning && reasoningMode === "disabled") {
-      if (url.includes("openrouter.ai")) {
+      if (isOpenRouter) {
         payload.reasoning = overrides?.minimalReasoning
           ? { effort: "minimal" }
           : { enabled: false };
@@ -1180,8 +1263,15 @@ async function callModelEndpoint(
     if (!overrides?.omitTemperature) {
       payload.temperature = temperature;
     }
-    if (reasoningMode === "low" || reasoningMode === "medium" || reasoningMode === "high") {
-      payload.reasoning = { effort: reasoningMode };
+    if (!overrides?.omitReasoning && isReasoningEnabledMode(reasoningMode)) {
+      const isUpperTier = reasoningMode === "max" || reasoningMode === "xhigh";
+      const minThinkTok = isUpperTier ? 4096 : 1024;
+      if (target.maxTokens == null && maxTokens < minThinkTok) {
+        payload.max_output_tokens = minThinkTok;
+      }
+      const eff =
+        overrides?.effortOverride ?? (reasoningMode === "max" ? "xhigh" : reasoningMode);
+      payload.reasoning = { effort: eff };
     }
   } else {
     if (cleanApiKey) {
@@ -1197,23 +1287,35 @@ async function callModelEndpoint(
     if (!overrides?.omitTemperature) {
       payload.temperature = temperature;
     }
-    if (reasoningMode === "low" || reasoningMode === "medium" || reasoningMode === "high") {
+    if (!overrides?.omitReasoning && isReasoningEnabledMode(reasoningMode)) {
       const useAdaptive =
-        Boolean(overrides?.useAdaptiveThinking) || isAnthropicAdaptiveOnlyModel(target.model);
+        Boolean(overrides?.useAdaptiveThinking) || supportsAnthropicAdaptiveThinking(target.model);
+      const isUpperTier = reasoningMode === "max" || reasoningMode === "xhigh";
       if (useAdaptive) {
+        const eff = overrides?.effortOverride ?? reasoningMode;
         payload.thinking = { type: "adaptive" };
-        payload.output_config = { effort: reasoningMode };
+        if (!overrides?.omitOutputConfig) {
+          payload.output_config = { effort: eff };
+        }
         payload.temperature = 1.0;
-        if (target.maxTokens == null && maxTokens < 512) {
-          payload.max_tokens = 512;
+        const minAdaptiveTok = isUpperTier ? 4096 : 512;
+        if (target.maxTokens == null && maxTokens < minAdaptiveTok) {
+          payload.max_tokens = minAdaptiveTok;
         }
       } else {
-        const budgetMap = { low: 1024, medium: 2048, high: 4096 };
+        const budgetMap: Record<"low" | "medium" | "high" | "xhigh" | "max", number> = {
+          low: 1024,
+          medium: 2048,
+          high: 4096,
+          xhigh: 4096,
+          max: 4096,
+        };
         const budget = budgetMap[reasoningMode];
         payload.thinking = { type: "enabled", budget_tokens: budget };
         payload.temperature = 1.0;
+        const pad = isUpperTier ? 256 : 64;
         if (maxTokens <= budget) {
-          payload.max_tokens = budget + 64;
+          payload.max_tokens = budget + pad;
         }
       }
     }
@@ -1237,7 +1339,10 @@ async function callModelEndpoint(
   }
   if (overrides?.omitReasoning) {
     delete payload.reasoning;
+    delete payload.reasoning_effort;
     delete payload.chat_template_kwargs;
+    delete payload.thinking;
+    delete payload.output_config;
   }
   if (overrides?.omitTemperature) {
     delete payload.temperature;
@@ -1442,7 +1547,7 @@ async function callModelEndpoint(
  */
 export async function collectProbes(options: CollectOptions): Promise<CollectResult> {
   const battery = options.promptsBattery ?? (await loadPrompts());
-  const preset = options.preset ?? "quick";
+  const preset = options.preset ?? "standard";
   const initialProtocol = normalizeProtocol(
     options.target.protocol,
     options.target.baseUrl,
@@ -1498,8 +1603,10 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
   let reasoningTokens = 0;
   let nextIdx = 0;
 
+  const targetReasoningMode = options.target.reasoningMode ?? "disabled";
   const canAdaptReasoning =
     options.target.reasoningMode == null || options.target.reasoningMode === "disabled";
+  const isUpperTierReasoning = targetReasoningMode === "max" || targetReasoningMode === "xhigh";
   const makeAdaptiveState = () => ({
     minimalReasoning: false,
     omitReasoning: options.target.reasoningMode === "auto",
@@ -1507,6 +1614,8 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
     maxTokensOverride: options.target.maxTokens ?? (null as number | null),
     useMaxCompletionTokens: false,
     useAdaptiveThinking: false,
+    effortOverride: null as "xhigh" | "high" | null,
+    omitOutputConfig: false,
   });
   let adaptive = makeAdaptiveState();
 
@@ -1547,6 +1656,8 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
         maxTokensOverride: effectiveMaxTokensOverride,
         useMaxCompletionTokens: adaptive.useMaxCompletionTokens,
         useAdaptiveThinking: adaptive.useAdaptiveThinking,
+        effortOverride: adaptive.effortOverride,
+        omitOutputConfig: adaptive.omitOutputConfig,
       };
       try {
         const temp =
@@ -1575,7 +1686,12 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           (res.usage.reasoning_tokens ?? 0) > 0 ||
           Boolean(res.anthropic_telemetry?.has_thinking_block);
 
-        const sentMaxTokens = sentFlags.maxTokensOverride ?? jobMaxTokensDefault;
+        const baseFloor =
+          !sentFlags.omitReasoning && isUpperTierReasoning && options.target.maxTokens == null
+            ? 4096
+            : jobMaxTokensDefault;
+        const sentMaxTokens = Math.max(sentFlags.maxTokensOverride ?? jobMaxTokensDefault, baseFloor);
+        const truncRetryCap = isUpperTierReasoning ? 8192 : 1024;
         const explicitTruncFinish =
           res.finish_reason === "length" ||
           res.finish_reason === "max_tokens" ||
@@ -1590,14 +1706,12 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
           (parsed.status === "empty" || (parsed.status === "invalid" && hitTokenBudget)) &&
           (hitTokenBudget || hasDetectedThinking) &&
           options.target.maxTokens == null &&
-          sentMaxTokens < 1024
+          sentMaxTokens < truncRetryCap
         ) {
-          // Retry THIS call at 1024 without mutating session-level omitReasoning or maxTokensOverride
-          // for non-thinking/pegged-cap relays; only promote session maxTokensOverride when an actual
-          // thinking trace/block consumed the budget into an empty reply.
-          callMaxTokensOverride = 1024;
+          const nextTok = isUpperTierReasoning ? 8192 : 1024;
+          callMaxTokensOverride = nextTok;
           if (hasDetectedThinking && parsed.status === "empty") {
-            adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 1024);
+            adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, nextTok);
           }
           adaptedAttempts++;
           attempt--;
@@ -1715,20 +1829,72 @@ export async function collectProbes(options: CollectOptions): Promise<CollectRes
         if (
           !sentFlags.useAdaptiveThinking &&
           proto === "anthropic-messages" &&
-          adaptedAttempts < 3 &&
+          adaptedAttempts < 4 &&
           err instanceof HttpStatusError &&
           err.status === 400 &&
-          /requires adaptive thinking|budget_tokens.*not supported|use thinking\.type=adaptive/i.test(
+          /requires adaptive thinking|budget_tokens.*not supported|use thinking\.type=adaptive|adaptive thinking/i.test(
             err.message
           )
         ) {
           adaptive.useAdaptiveThinking = true;
           if (options.target.maxTokens == null) {
-            adaptive.maxTokensOverride = Math.max(adaptive.maxTokensOverride ?? 0, 512);
+            adaptive.maxTokensOverride = Math.max(
+              adaptive.maxTokensOverride ?? 0,
+              isUpperTierReasoning ? 4096 : 512
+            );
           }
           adaptedAttempts++;
           attempt--;
           continue;
+        }
+        if (
+          isReasoningEnabledMode(targetReasoningMode) &&
+          !sentFlags.omitReasoning &&
+          adaptedAttempts < 4 &&
+          err instanceof HttpStatusError &&
+          err.status === 400 &&
+          /effort|output_config|reasoning_effort|reasoning|think|unsupported|invalid/i.test(err.message)
+        ) {
+          const isOr = options.target.baseUrl.toLowerCase().includes("openrouter.ai");
+          const usesNativeMax = proto === "anthropic-messages" || isOr;
+          const sentEffort =
+            sentFlags.effortOverride ??
+            (usesNativeMax
+              ? targetReasoningMode
+              : targetReasoningMode === "max"
+                ? "xhigh"
+                : targetReasoningMode);
+          if (sentEffort === "max") {
+            adaptive.effortOverride = "xhigh";
+            adaptedAttempts++;
+            attempt--;
+            continue;
+          }
+          if (sentEffort === "xhigh") {
+            adaptive.effortOverride = "high";
+            adaptedAttempts++;
+            attempt--;
+            continue;
+          }
+          if (
+            proto === "anthropic-messages" &&
+            !sentFlags.omitOutputConfig &&
+            /output_config|effort/i.test(err.message)
+          ) {
+            adaptive.omitOutputConfig = true;
+            adaptedAttempts++;
+            attempt--;
+            continue;
+          }
+          if (
+            (proto === "openai-chat" || proto === "openai-responses") &&
+            /reasoning_effort|reasoning/i.test(err.message)
+          ) {
+            adaptive.omitReasoning = true;
+            adaptedAttempts++;
+            attempt--;
+            continue;
+          }
         }
         if (
           canAdaptReasoning &&

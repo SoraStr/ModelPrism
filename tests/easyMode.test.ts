@@ -190,17 +190,17 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     const stealthCapable = libraryModels.find((m) => m.hasImplicitCanary)!.id;
     const standardOnly = libraryModels.find((m) => !m.hasImplicitCanary)!.id;
 
-    // 1. Single regular suspicion -> quick 30 + autoStage2
+    // 1. Single regular suspicion -> standard 60 + autoStage2
     const p1 = buildEasyAuditPlan({
       scenario: "third_party_relay",
       suspicions: ["cheap_swap"],
       selectedModels: [stealthCapable],
       libraryModels,
     });
-    expect(p1.models[0].primaryPreset).toBe("quick");
+    expect(p1.models[0].primaryPreset).toBe("standard");
     expect(p1.models[0].includeStealth).toBe(false);
     expect(p1.models[0].autoStage2).toBe(true);
-    expect(p1.totalEstimatedCalls).toBe(30);
+    expect(p1.totalEstimatedCalls).toBe(60);
 
     // 2. mixed_routing -> standard 60 + autoStage2
     const p2 = buildEasyAuditPlan({
@@ -275,15 +275,15 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       upgradeToDeep: true,
     });
     expect(pCap.models).toHaveLength(MAX_EASY_BATCH_MODELS);
-    expect(pCap.models[0].primaryPreset).toBe("quick"); // upgradeToDeep ignored for batch
+    expect(pCap.models[0].primaryPreset).toBe("standard"); // upgradeToDeep ignored for batch
 
-    // 5. Compare branches
-    expect(buildEasyComparePlan({ suspicions: ["different_weights"] }).totalEstimatedCalls).toBe(60);
+    // 5. Compare branches (all non-stealth comparisons default to standard 60/side)
+    expect(buildEasyComparePlan({ suspicions: ["different_weights"] }).totalEstimatedCalls).toBe(120);
     expect(buildEasyComparePlan({ suspicions: ["silent_drift"] }).totalEstimatedCalls).toBe(120);
     expect(buildEasyComparePlan({ suspicions: ["stealth_evasion"] }).totalEstimatedCalls).toBe(64);
     expect(
       buildEasyComparePlan({ suspicions: ["stealth_evasion", "silent_drift"] }).rounds
-    ).toEqual(["quick", "stealth"]);
+    ).toEqual(["standard", "stealth"]);
     // Cross-provider comparison upgrades default budget from quick (30/side) to standard (60/side, 20 prompts)
     expect(
       buildEasyComparePlan({
@@ -1123,7 +1123,11 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       scoringMode: "endpoint", channelSignalsExcluded: false, baseColorScore: 92,
       primaryColorScore: 92, hybridColorScore: 92, channelPenaltyRaw: 0, channelPenaltyApplied: 0,
       channelPenaltyCap: 15, adjustments: [], effectiveCap: null, finalScore: 92,
-      standardScore: { version: "standard60-v3", pairedCells: 20, meanExcess: 0, ceiling: 100, reason: "color", target: 100 },
+      standardScore: {
+        version: "standard60-v16", pairedCells: 20, meanExcess: 0, ceiling: 100, reason: "color",
+        method: "exact-histogram", seed: null, permutations: 1, pNumerator: "1", pDenominator: "1",
+        omnibusP: 1, statScore: 0, withinZ: 0, crossZ: 0, dispZ: 0, dispRandZ: 0, pairNormZ: 0,
+      },
     };
     const standardHtml = renderMatch();
     expect(standardHtml.match(/class="easy-score-chip/g)).toHaveLength(1);
@@ -1161,7 +1165,11 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
     screen.report.headline = "与 openai/gpt-4o 可比较的题组仅 14/20（84/100）";
     screen.report.scoreBreakdown = {
       ...screen.report.scoreBreakdown, effectiveCap: 84, finalScore: 84,
-      standardScore: { version: "standard60-v3", pairedCells: 14, meanExcess: 0, ceiling: 84, reason: "coverage", target: 100 },
+      standardScore: {
+        version: "standard60-v16", pairedCells: 14, meanExcess: 0, ceiling: 84, reason: "coverage",
+        method: "exact-histogram", seed: null, permutations: 0, pNumerator: "1", pDenominator: "1",
+        omnibusP: 1, statScore: 0, withinZ: 0, crossZ: 0, dispZ: 0, dispRandZ: 0, pairNormZ: 0,
+      },
     };
     const limitedHtml = renderMatch();
     expect(limitedHtml).toContain('class="easy-verdict is-warn"');
@@ -1955,5 +1963,120 @@ describe("HuePrintWeb Easy Mode Engine & Global Copy Invariants", () => {
       expect(stage2Html).not.toContain("未发现替换");
       expect(stage2Html).not.toContain("Verified Match");
     }
+  });
+
+  it("surfaces decoded Claude thinking signature f-values (and stripped notice) in Easy Mode accessNotes without altering verdict or checklist", () => {
+    const claudePlan: EasyModelPlan = {
+      requestModelId: "claude-fable-5-2",
+      claimedModelId: "anthropic/claude-fable-5.2",
+      blindOnly: false,
+      hasImplicitCanary: true,
+      primaryPreset: "standard",
+      includeStealth: false,
+      autoStage2: false,
+      estimatedCalls: 60,
+    };
+
+    const mkSignedSample = (i: number, prefix: string) => ({
+      trial_key: `hex_ocean|en|r${i}`,
+      task_id: "hex_ocean",
+      format: "hex" as const,
+      condition: "ocean" as const,
+      lang: "en" as const,
+      rep: i,
+      claimed_model: "claude-fable-5-2",
+      reported_model: "claude-fable-5-2",
+      provider: "relay",
+      raw_text: "#003366",
+      explicit_reasoning: "",
+      finish_reason: "end_turn",
+      latency_ms: 400,
+      parsed: {
+        parser_version: "3.0" as const,
+        visible_text: "#003366",
+        has_reasoning_trace: true,
+        reasoning_char_len: 0,
+        first_think_word: null,
+        status: "valid" as const,
+        rgb: [0, 51, 102] as [number, number, number],
+        voxel_bin_8: "0,1,3",
+        canonical_hex: "#003366",
+        syntax: null,
+      },
+      anthropic_telemetry: {
+        has_thinking_block: true,
+        thinking_signature_kind: "anthropic_proto" as const,
+        thinking_signature_len: 1120,
+        thinking_signature_prefix: prefix,
+      },
+    });
+
+    const signedPayload = makeFakeAuditPayload({
+      verdict: "match",
+      matchScore: 93,
+      claimedModelInput: "claude-fable-5-2",
+      anomalies: [],
+    });
+    signedPayload.protocolUsed = "anthropic-messages";
+    signedPayload.samples = [
+      mkSignedSample(1, "CAQSuAUKEAgTGAI4"),
+      mkSignedSample(2, "CAQSuAUKEAgTGAI4"),
+      mkSignedSample(3, "CAQSyQYKEAgUGAI4"),
+      mkSignedSample(4, "CAQSiQYKEAgkGAI4"),
+    ];
+
+    const signedOutcome = synthesizeModelOutcome({
+      plan: claudePlan,
+      standardResult: signedPayload,
+      locale: "zh-CN",
+    });
+    const signedEval = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["unsure"],
+      modelOutcomes: [signedOutcome],
+      locale: "zh-CN",
+    });
+    expect(signedEval.checklist[0].status).toBe("clear");
+    const fNote = signedEval.accessNotes.find((n) => n.code === "anthropic_signature_f_values");
+    expect(fNote).toBeDefined();
+    expect(fNote?.title).toBe("Claude 思考签名 f 值");
+    expect(fNote?.detail).toContain("f1=19 (2)");
+    expect(fNote?.detail).toContain("f1=20 (1)");
+    expect(fNote?.detail).toContain("f1=36 (1)");
+    expect(fNote?.detail).not.toContain("\u00b7");
+
+    // Stripped Claude endpoint (samples present, 0 signatures) surfaces stripped note in accessNotes
+    const strippedPayload = makeFakeAuditPayload({
+      verdict: "match",
+      matchScore: 93,
+      claimedModelInput: "claude-fable-5-2",
+      anomalies: [],
+    });
+    strippedPayload.protocolUsed = "anthropic-messages";
+    strippedPayload.samples = [
+      {
+        ...mkSignedSample(1, "CAQSiQYKEAgkGAI4"),
+        anthropic_telemetry: {
+          has_thinking_block: false,
+          thinking_signature_kind: "none",
+          thinking_signature_len: 0,
+          thinking_signature_prefix: null,
+        },
+      },
+    ];
+    const strippedOutcome = synthesizeModelOutcome({
+      plan: claudePlan,
+      standardResult: strippedPayload,
+      locale: "zh-CN",
+    });
+    const strippedEval = evaluateSuspicionChecklist({
+      scenario: "third_party_relay",
+      suspicions: ["unsure"],
+      modelOutcomes: [strippedOutcome],
+      locale: "zh-CN",
+    });
+    expect(strippedEval.checklist[0].status).toBe("clear");
+    const strippedNote = strippedEval.accessNotes.find((n) => n.code === "anthropic_signature_f_values");
+    expect(strippedNote?.detail).toContain("剥离");
   });
 });

@@ -28,7 +28,7 @@ export type NormalizedProtocol =
   | "cloudflare"
   | "cloudflare-gateway";
 
-export type ReasoningMode = "disabled" | "auto" | "low" | "medium" | "high";
+export type ReasoningMode = "disabled" | "auto" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export type ParseStatus = "valid" | "empty" | "refusal" | "invalid";
 
@@ -70,11 +70,56 @@ export type ThinkingSignatureKind =
   | "other"
   | "none";
 
+export interface AnthropicSignatureHeader {
+  /** Outer Protobuf field 1 version: 4 = Claude 5.2/5.5 (CAQS), 2 = Claude 5.0 (CAIS), null = Claude 4.x (E...) */
+  outerVersion: number | null;
+  /** Inner header field 1: signing ring key (36 = Anthropic official API / Vertex; 18/19/20 = heterogeneous ring) */
+  f1: number | null;
+  /** Inner header field 2: hosting flag when present (2 = Google Vertex) */
+  f2: number | null;
+  /** Inner header field 3 (typically 2) */
+  f3: number | null;
+  /** Inner header field 6: plaintext model ID present on Claude 4.x / 5.0 */
+  modelPlaintext: string | null;
+  /** Inner header field 7: 0 on 4.x, 1 on 5.x */
+  f7: number | null;
+  /** Inner header field 8: block type string (e.g. "thinking") */
+  blockType: string | null;
+  /** Whether outer field 4 (trailing 32B blob) was observed in the full signature */
+  hasOuterF4: boolean;
+  /** True when decoded only from a truncated prefix rather than the complete signature */
+  fromPrefixOnly: boolean;
+}
+
+export interface SignatureFValueEntry {
+  f1: number;
+  count: number;
+}
+
+export interface SamplesSignatureFValueSummary {
+  totalSamples: number;
+  signedSamples: number;
+  protoSamples: number;
+  decodedF1Samples: number;
+  forgedUuidSamples: number;
+  unparsedSigSamples: number;
+  f1Entries: SignatureFValueEntry[];
+  f2Values: number[];
+  outerVersions: Array<number | null>;
+  plaintextModels: string[];
+  outerF4Count: number;
+  hasAnySignature: boolean;
+  hasOfficialF1: boolean;
+  hasNonOfficialF1: boolean;
+  hasVertexF2: boolean;
+}
+
 export interface AnthropicSampleTelemetry {
   has_thinking_block: boolean;
   thinking_signature_kind: ThinkingSignatureKind;
   thinking_signature_len: number;
   thinking_signature_prefix?: string | null;
+  thinking_signature_proto?: AnthropicSignatureHeader | null;
   cache_creation_tokens?: number | null;
   service_tier?: string | null;
   inference_geo?: string | null;
@@ -555,43 +600,6 @@ export interface CompositeScoreAdjustment {
   label: string;
 }
 
-type PermutationSupport = { withinZ: number; crossZ: number; normZ: number };
-type SpreadSupport = PermutationSupport & { spread: number; repeat: number; target: number };
-type RandomSupport = SpreadSupport & { gap: number; contrast: number };
-type RecurrenceSupport = RandomSupport & {
-  /** Geometric mean of within-group recurrence, excluding self-pairs. */
-  recurrence: number;
-  /** Average half squared distance between empirical color frequencies. */
-  difference: number;
-};
-type PairedSupport = RecurrenceSupport & {
-  languageGap: number;
-  formatGap: number;
-  formatSpread: number;
-};
-type StructuredSupport = PermutationSupport & {
-  langDotZ: number;
-  fmtConsistZ: number;
-  langConsistZ: number;
-  dispZ: number;
-  structNormZ: number;
-};
-type OmnibusSupport = {
-  omnibusP: number;
-  truncScore: number;
-  minComponentP: number;
-  permutations: number;
-};
-type GroupedOmnibusSupport = {
-  method: "exact-histogram" | "mc-stratified";
-  seed: number | null;
-  permutations: number;
-  pNumerator: string;
-  pDenominator: string;
-  omnibusP: number;
-  truncScore: number;
-  groupP: [number, number, number];
-};
 type SparseHingeSupport = {
   method: "exact-histogram" | "mc-stratified";
   seed: number | null;
@@ -614,22 +622,8 @@ export type StandardScoreEvidence = {
   /** Limit on color and confidence combined, before channel deductions. */
   ceiling: number;
   reason: "coverage" | "color" | "exact";
-} & (
-  | { version: "standard60-v1" }
-  | { version: "standard60-v3" | "standard60-v4"; target: number }
-  | ({ version: "standard60-v5" } & PermutationSupport)
-  | ({ version: "standard60-v6" } & SpreadSupport)
-  | ({ version: "standard60-v7" } & RandomSupport)
-  | ({ version: "standard60-v8" } & RecurrenceSupport)
-  | ({ version: "standard60-v9" } & PairedSupport)
-  | ({ version: "standard60-v10"; hexMismatch: number } & PairedSupport)
-  | ({ version: "standard60-v11" } & StructuredSupport)
-  | ({ version: "standard60-v12" } & OmnibusSupport)
-  | ({ version: "standard60-v13" } & GroupedOmnibusSupport)
-  | ({ version: "standard60-v14" } & SparseHingeSupport)
-  | ({ version: "standard60-v15" } & SparseHingeSupport)
-  | ({ version: "standard60-v16" } & SparseHingeSupport)
-);
+  version: "standard60-v16";
+} & SparseHingeSupport;
 
 export interface CompositeScoreBreakdown {
   /** Absent in legacy reports, non-standard schedules and non-match verdicts. */

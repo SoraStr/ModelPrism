@@ -70,6 +70,7 @@ export interface WebStrings {
     deepseekV41FlashVersionWarn: string;
     blindStandardHint: string;
     autoRecheckLabel: string;
+    enableThinkingLabel: string;
     foldSystemLabel: string;
     moreOptions: string;
     protocolLabel: string;
@@ -102,6 +103,7 @@ export interface WebStrings {
     pongRetryFold: string;
     sigPrompt: string;
     sigBtn: string;
+    sigStrippedDisabled: string;
     sigChecking: string;
     sigPassed: string;
     sigForged: string;
@@ -542,6 +544,7 @@ const ZH_CN: WebStrings = {
     blindStandardHint:
       "未知型号盲测建议使用标准模式（60 题），快速模式误指向其他候选的概率更高。",
     autoRecheckLabel: "拿不准时自动加测",
+    enableThinkingLabel: "思考（Adaptive 强制最高档）",
     foldSystemLabel: "换种问法（防接口拦截）",
     moreOptions: "高级选项",
     protocolLabel: "接口协议",
@@ -572,8 +575,9 @@ const ZH_CN: WebStrings = {
     pongBanner: "接口拦截了测试题，可换伪装模式或换种问法重测。",
     pongRetryStealth: "伪装模式重测",
     pongRetryFold: "换种问法重测",
-    sigPrompt: "可顺手验证此 Claude 接口是否具备官方思考签名。",
+    sigPrompt: "查看本次采样返回的 Claude 思考签名 Protobuf 头部 f 值分布。",
     sigBtn: "Claude 官方签名验证",
+    sigStrippedDisabled: "该接口签名被剥离，无法执行。",
     sigChecking: "验证中…",
     sigPassed: "思考签名自检通过：原样签名被接受（200），1-bit 篡改被严格拒收（400）。单端自检无法排除中转自签自验，确认官方同源请用官方端跨端互验。",
     sigForged: "疑似伪造签名：返回的签名格式并非官方生成。",
@@ -1070,6 +1074,7 @@ const EN_US: WebStrings = {
     blindStandardHint:
       "Standard mode (60 calls) is recommended for unlisted blind tests; Quick mode has a higher chance of pointing to a wrong candidate.",
     autoRecheckLabel: "Auto re-check when borderline",
+    enableThinkingLabel: "Thinking (Adaptive max effort)",
     foldSystemLabel: "Alternate prompt format (bypass interception)",
     moreOptions: "Advanced",
     protocolLabel: "Protocol",
@@ -1100,8 +1105,9 @@ const EN_US: WebStrings = {
     pongBanner: "Endpoint intercepted test prompts. Retry with Stealth mode or an alternate prompt format.",
     pongRetryStealth: "Retry Stealth",
     pongRetryFold: "Alternate Prompt",
-    sigPrompt: "Verify whether this Claude endpoint uses genuine official thinking signatures.",
+    sigPrompt: "Inspect decoded Protobuf header f-values from collected Claude thinking signatures.",
     sigBtn: "Claude Signature Check",
+    sigStrippedDisabled: "Thinking signatures were stripped by this endpoint; cannot run.",
     sigChecking: "Checking…",
     sigPassed: "Thinking signature self-check passed: unmodified signature accepted (200) and 1-bit flip rejected (400). Single-endpoint checks cannot rule out self-signed relays; cross-verify against an official endpoint to confirm shared keys.",
     sigForged: "Suspected forged signature: format does not match official Anthropic signing.",

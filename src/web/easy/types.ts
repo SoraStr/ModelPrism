@@ -116,7 +116,8 @@ export interface NeutralAccessNote {
     | "thinking_signature_size_anomaly"
     | "leaked_control_tag"
     | "impossible_token_arithmetic"
-    | "constant_pegged_output_tokens";
+    | "constant_pegged_output_tokens"
+    | "anthropic_signature_f_values";
   title: string;
   detail: string;
   affectedModels: string[];

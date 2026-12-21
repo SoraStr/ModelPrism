@@ -1432,7 +1432,7 @@ async function callModelEndpoint(
  */
 export async function collectProbes(options: CollectOptions): Promise<CollectResult> {
   const battery = options.promptsBattery ?? (await loadPrompts());
-  const preset = options.preset ?? "quick";
+  const preset = options.preset ?? "standard";
   const initialProtocol = normalizeProtocol(
     options.target.protocol,
     options.target.baseUrl,

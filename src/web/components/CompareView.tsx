@@ -93,6 +93,7 @@ interface EndpointFieldsState {
   model: string;
   protocol: ApiProtocol;
   accountId: string;
+  enableThinking: boolean;
   customHeaders: CustomHeaderRow[];
   showKey: boolean;
   urlInvalid: boolean;
@@ -149,6 +150,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     model: "gpt-4o",
     protocol: "auto",
     accountId: "",
+    enableThinking: false,
     customHeaders: [],
     showKey: false,
     urlInvalid: false,
@@ -162,6 +164,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     model: "gpt-4o",
     protocol: "auto",
     accountId: "",
+    enableThinking: false,
     customHeaders: [],
     showKey: false,
     urlInvalid: false,
@@ -180,6 +183,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
   const [deepTab, setDeepTab] = useState<DeepInspectionTab>("space");
   const [aborted, setAborted] = useState(false);
+  const [scrollTopToken, setScrollTopToken] = useState(0);
   const [crossSigRunning, setCrossSigRunning] = useState(false);
   const [crossSigResult, setCrossSigResult] = useState<{
     aToB: CrossSignatureCheckResult;
@@ -224,6 +228,15 @@ export const CompareView: React.FC<CompareViewProps> = ({
   }, [running]);
 
   useEffect(() => {
+    if (scrollTopToken === 0) return;
+    const raf = requestAnimationFrame(() => {
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, left: 0, behavior: reduced ? "auto" : "smooth" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [scrollTopToken]);
+
+  useEffect(() => {
     if (!injectedCompare || lastInjectedTokenRef.current === injectedCompare.token) return;
     lastInjectedTokenRef.current = injectedCompare.token;
     runSeqRef.current += 1;
@@ -241,6 +254,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       model: injectedCompare.endpointA.model,
       protocol: injectedCompare.endpointA.protocol,
       accountId: injectedCompare.endpointA.accountId ?? "",
+      enableThinking: false,
       customHeaders: extraHeadersToRows(injectedCompare.endpointA.extraHeaders),
       showKey: false,
       urlInvalid: false,
@@ -253,6 +267,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       model: injectedCompare.endpointB.model,
       protocol: injectedCompare.endpointB.protocol,
       accountId: injectedCompare.endpointB.accountId ?? "",
+      enableThinking: false,
       customHeaders: extraHeadersToRows(injectedCompare.endpointB.extraHeaders),
       showKey: false,
       urlInvalid: false,
@@ -272,6 +287,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     setSelectedCell(null);
     setResult(injectedCompare.payload);
     setShowSetup(false);
+    setScrollTopToken((t) => t + 1);
   }, [injectedCompare, onTransportChange]);
 
   useEffect(() => {
@@ -372,6 +388,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             model: sideA.model.trim(),
             protocol: sideA.protocol,
             accountId: sideA.accountId.trim() || undefined,
+            reasoningMode: sideA.enableThinking ? "max" : undefined,
             extraHeaders: rowsToExtraHeaders(sideA.customHeaders),
           },
           endpointB: {
@@ -380,6 +397,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             model: sideB.model.trim(),
             protocol: sideB.protocol,
             accountId: sideB.accountId.trim() || undefined,
+            reasoningMode: sideB.enableThinking ? "max" : undefined,
             extraHeaders: rowsToExtraHeaders(sideB.customHeaders),
           },
           preset,
@@ -573,6 +591,18 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
       {showAdv && (
         <div style={{ display: "flex", flexDirection: "column", gap: "8px", paddingTop: "6px", borderTop: "1px solid var(--line-2)" }}>
+          <div className="switch-row" style={{ marginTop: 0 }}>
+            <label htmlFor={`${prefix}-enable-thinking`}>{strings.check.enableThinkingLabel}</label>
+            <input
+              id={`${prefix}-enable-thinking`}
+              type="checkbox"
+              className="switch"
+              checked={state.enableThinking}
+              disabled={running}
+              onChange={(e) => setState((s) => ({ ...s, enableThinking: e.target.checked }))}
+            />
+          </div>
+
           <div>
             <label className="fl" htmlFor={`${prefix}-proto`} style={{ marginTop: 0 }}>
               <span>{strings.check.protocolLabel}</span>
@@ -1164,6 +1194,21 @@ export const CompareView: React.FC<CompareViewProps> = ({
               <span>
                 B: <b className="mono">{sideB.model.trim() ? shortModelId(sideB.model.trim()) : "—"}</b>
               </span>
+              {(sideA.enableThinking || sideB.enableThinking) && (
+                <small style={{ color: "var(--accent-text)", fontWeight: 550 }}>
+                  {sideA.enableThinking && sideB.enableThinking
+                    ? isZh
+                      ? "A/B 思考：最高档"
+                      : "A/B Thinking: Max"
+                    : sideA.enableThinking
+                      ? isZh
+                        ? "A 思考：最高档"
+                        : "A Thinking: Max"
+                      : isZh
+                        ? "B 思考：最高档"
+                        : "B Thinking: Max"}
+                </small>
+              )}
             </div>
             <button
               type="button"

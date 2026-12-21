@@ -43,6 +43,7 @@ import type {
   Locale,
   ProbePreset,
   ProbeSample,
+  ReasoningMode,
   PromptsBatteryData,
   ReferenceCell,
   ReferenceLibraryData,
@@ -400,6 +401,7 @@ function resolveBrowserTarget(
     protocol?: ApiProtocol;
     accountId?: string;
     foldSystemIntoUser?: boolean;
+    reasoningMode?: ReasoningMode;
     extraHeaders?: Record<string, string>;
   },
   transport: TransportMode
@@ -442,6 +444,7 @@ function resolveBrowserTarget(
     protocol: protocolRaw,
     accountId,
     ...(raw.foldSystemIntoUser ? { foldSystemIntoUser: true } : {}),
+    ...(raw.reasoningMode ? { reasoningMode: raw.reasoningMode } : {}),
     ...(extraHeaders ? { extraHeaders } : {}),
   };
 }
@@ -704,6 +707,7 @@ export async function runAuditStream(
     stage2Mode?: "independent" | "append";
     transport?: TransportMode;
     foldSystemIntoUser?: boolean;
+    reasoningMode?: ReasoningMode;
     extraHeaders?: Record<string, string>;
   },
   callbacks: SseCallbacks<AuditResultPayload>,
@@ -750,7 +754,7 @@ export async function runAuditStream(
   const preset: ProbePreset =
     isStage2 && (!requestedPreset || requestedPreset === "stage2")
       ? resolveStage2Preset(undefined, previousSamples, effectiveStage2Mode ?? "append")
-      : ((requestedPreset || "quick") as ProbePreset);
+      : ((requestedPreset || "standard") as ProbePreset);
   const rawRefModelId = (body.refModelId ?? "").trim();
   const rawClaimedBinding = body.claimedBinding;
   const concurrency =
@@ -903,6 +907,7 @@ export async function runCompareStream(
       model: string;
       protocol?: ApiProtocol;
       accountId?: string;
+      reasoningMode?: ReasoningMode;
       extraHeaders?: Record<string, string>;
     };
     endpointB: {
@@ -911,6 +916,7 @@ export async function runCompareStream(
       model: string;
       protocol?: ApiProtocol;
       accountId?: string;
+      reasoningMode?: ReasoningMode;
       extraHeaders?: Record<string, string>;
     };
     preset: ProbePreset;
@@ -926,7 +932,7 @@ export async function runCompareStream(
   const targetA = resolveBrowserTarget(body.endpointA, transport);
   const targetB = resolveBrowserTarget(body.endpointB, transport);
 
-  const presetCandidate = (body.preset ?? "quick").trim();
+  const presetCandidate = (body.preset ?? "standard").trim();
   if (!isValidProbePreset(presetCandidate)) {
     throw new Error(
       `Invalid preset "${presetCandidate}". Expected one of: ${VALID_PROBE_PRESETS.join(", ")}.`
@@ -1347,6 +1353,7 @@ export async function runBlindConfirmationAudit(
     accountId?: string;
     extraHeaders?: Record<string, string>;
     foldSystemIntoUser?: boolean;
+    reasoningMode?: ReasoningMode;
     reasoningProfileUsed?: "standard" | "cot_low";
     mainSamples: readonly ProbeSample[];
     concurrency?: number;
@@ -1415,10 +1422,18 @@ export async function runBlindConfirmationAudit(
       });
 
   const baseTarget = resolveBrowserTarget(body, "relay");
+  const isUpperThink = body.reasoningMode === "max" || body.reasoningMode === "xhigh";
   const target = {
     ...baseTarget,
     ...(body.foldSystemIntoUser ? { foldSystemIntoUser: true } : {}),
-    maxTokens: useStealthConfirmation ? 1024 : preferCot ? 512 : 128,
+    ...(body.reasoningMode ? { reasoningMode: body.reasoningMode } : {}),
+    maxTokens: isUpperThink
+      ? 4096
+      : useStealthConfirmation
+        ? 1024
+        : preferCot
+          ? 512
+          : 128,
   };
 
   if (plan.length < 2) {

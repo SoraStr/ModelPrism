@@ -5,7 +5,7 @@ import {
   summarizeReferenceCell,
 } from "./metrics.js";
 import { resolveReferenceModel } from "./library.js";
-import { distanceToMatchScore } from "./verdict.js";
+import { distanceToCompositeColorScore } from "./verdict.js";
 import type {
   CellDistanceMetrics,
   CellSummary,
@@ -133,8 +133,6 @@ function getModelProfileCells(
   return raw;
 }
 
-const ATTRIBUTION_U_SQRT_SCALE = 0.72;
-
 function computePureColorRatio(
   metrics: CellDistanceMetrics,
   cutoffs: ThresholdsData["cutoffs"]["B3v3"]
@@ -145,10 +143,9 @@ function computePureColorRatio(
   const uSqrt = metrics.u_reg_sqrt_mean;
   if (uSqrt != null && Number.isFinite(uSqrt) && tauU > 0) {
     return (
-      (0.25 * (metrics.energy_reg / tauE) +
-        0.35 * (uSqrt / tauU) +
-        0.4 * (metrics.hybrid / tauH)) /
-      ATTRIBUTION_U_SQRT_SCALE
+      0.25 * (metrics.energy_reg / tauE) +
+      0.35 * (uSqrt / tauU) +
+      0.4 * (metrics.hybrid / tauH)
     );
   }
   return 0.5 * (metrics.energy_reg / tauE) + 0.5 * (metrics.hybrid / tauH);
@@ -201,7 +198,7 @@ export function scorePureColorAgainstLibrary(
       });
       if (!agg || agg.sharedCells.length < minShared) continue;
       const ratio = computePureColorRatio(agg.metrics, cutoffs);
-      const pureColorScore = distanceToMatchScore(ratio * tauE, tauE);
+      const pureColorScore = distanceToCompositeColorScore(ratio * tauE, tauE);
       const alignedCells = agg.cellMetrics.filter(
         (cm) => cm.energy_reg <= tauE && cm.hybrid <= tauH * 1.05
       ).length;
@@ -376,11 +373,11 @@ export function detectSplitChannels(
     const highMatchesClaimed = (sc: number | null, p: number | null) =>
       sc != null && sc >= 75 && (p == null || p >= 0.05);
     const lowRejectsClaimed = (sc: number | null, p: number | null) =>
-      sc != null && sc <= 55 && (p == null || p <= 0.05);
+      sc != null && sc <= 62 && (p == null || p <= 0.05);
 
     const selectiveProbeRoutingSuspected =
       claimedScoreGap != null &&
-      claimedScoreGap >= 22 &&
+      claimedScoreGap >= 20 &&
       ((highMatchesClaimed(scoreA, pA) && lowRejectsClaimed(scoreB, pB)) ||
         (highMatchesClaimed(scoreB, pB) && lowRejectsClaimed(scoreA, pA)));
 
@@ -582,7 +579,7 @@ export function evaluateCamouflageInvariance(
       : null;
 
   const tauE = thresholds.cutoffs.B3v3.energy_reg?.tau_mid ?? 0.1307;
-  const directScore = direct ? distanceToMatchScore(direct.metrics.energy_reg, tauE) : null;
+  const directScore = direct ? distanceToCompositeColorScore(direct.metrics.energy_reg, tauE) : null;
 
   const cellRows: CamouflageInvarianceCell[] = [];
   if (direct) {

@@ -97,7 +97,7 @@ export function seenIdentities(library: ReferenceLibraryData, routes: Iterable<s
 
 export async function compare(opts: VerifyOptions) {
   const legacy = await verifyEndpoint({ ...opts, standardScorePolicy: "legacy" });
-  const next = await verifyEndpoint({ ...opts, standardScorePolicy: "standard60-v1" });
+  const next = await verifyEndpoint({ ...opts, standardScorePolicy: "standard60-v16" });
   assert.equal(next.verdict, legacy.verdict);
   assert.equal(next.recommendStage2, legacy.recommendStage2);
   assert.equal(next.attributionConfirmed, legacy.attributionConfirmed);
