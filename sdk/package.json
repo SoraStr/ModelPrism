@@ -1,0 +1,72 @@
+{
+  "name": "modelprism",
+  "version": "2.0.0",
+  "description": "Universal zero-dependency TypeScript/JavaScript SDK for ModelPrism (HuePrint) LLM identity verification, A/B comparison, and forensics — with embedded v2.0.0 reference library.",
+  "author": "Kirarin <kirarin@kirarin.dev>",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.mjs",
+      "require": "./dist/core.cjs"
+    },
+    "./data": {
+      "types": "./dist/data.d.ts",
+      "import": "./dist/data.mjs",
+      "require": "./dist/data.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README-ZH.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "modelprism",
+    "hueprint",
+    "llm",
+    "fingerprint",
+    "model-verification",
+    "api-audit",
+    "ai-safety",
+    "openai",
+    "anthropic",
+    "claude"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SoraStr/ModelPrism.git",
+    "directory": "sdk"
+  },
+  "homepage": "https://modelprism.ink",
+  "scripts": {
+    "sync": "node scripts/sync.mjs",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm run build && npm test",
+    "prepare": "npm run build"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
